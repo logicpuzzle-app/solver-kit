@@ -113,7 +113,7 @@ try {
     assert.ok(result.svg); console.log(JSON.stringify({ test: url, ...result }));
   }
   const detour = await submit("p?numlin/5/5/l1q1l");
-  assert.equal(detour.label, "解が複数あります"); assert.match(detour.sub, /迂回/);
+  assert.equal(detour.label, "解が複数あります"); assert.equal(detour.sub, "トポロジーによる複数解があります");
   assert.match(detour.detail, /解の数\(上限 2\)2 以上/);
   assert.equal(await evaluate("document.querySelectorAll('polyline.answer-detour').length"), 1);
   console.log(JSON.stringify({ test: "detour", ...detour }));
@@ -262,6 +262,49 @@ try {
     if (label === "解が複数あります") assert.equal((await evaluate(detailsMap))["解の数(上限 2)"], "2 以上");
   }
   console.log("PASS DFS no solution and multiple solutions");
+
+  // Outcome pages end to end on both engines: verdict, board, details; NUMLIN_SHOTS=<dir> saves each result.
+  const checked = await evaluate("({engine:document.querySelector('[name=engine]:checked').value,threads:document.querySelector('[name=threads]:checked').value})");
+  const outcomes = [
+    { name: "no-solution", url: "p?numlin/2/2/1221", label: "解がありません", detour: false, count: () => "0" },
+    { name: "multiple", url: "p?numlin/5/5/3i23l21o1g", label: "解が複数あります", detour: false,
+      count: engine => engine === "dfs" ? "2 以上" : "2" },
+    { name: "detour", url: "https://puzz.link/p?numlin/5/5/l1q1l", label: "解が複数あります", detour: true, count: () => "2 以上" },
+  ];
+  for (const engine of ["dfs", "sat"]) {
+    await chooseEngine(engine);
+    for (const o of outcomes) {
+      const r = await submit(o.url);
+      const board = await evaluate(`(()=>{const svg=document.querySelector('#board svg');return {
+        tone:document.querySelector('#verdict').className, aria:svg?.getAttribute('aria-label'),
+        paths:svg.querySelectorAll('polyline.answer-path').length, dashed:svg.querySelectorAll('polyline.answer-detour').length,
+        clues:[...svg.querySelectorAll('text')].map(t=>t.textContent).sort().join(',')}})()`);
+      const details = await evaluate(detailsMap);
+      const tag = `${engine} ${o.name}`;
+      assert.equal(r.label, o.label, tag); assert.equal(r.error, "", tag); assert.equal(r.hidden, false, tag);
+      assert.equal(board.tone, "bad", tag);
+      assert.equal(r.sub, o.detour ? "トポロジーによる複数解があります"
+        : "難易度判定は未対応(解の有無と唯一性のみ)", tag);
+      assert.equal(details["解の数(上限 2)"], o.count(engine), tag);
+      assert.equal(details["盤面サイズ"], o.name === "no-solution" ? "2×2" : "5×5", tag);
+      assert.match(details["エンジン"], engine === "dfs" ? /rowscan_dfs/ : /cspuz_core fork/, tag);
+      assert.equal(board.dashed, o.detour ? 1 : 0, tag);
+      if (o.name === "no-solution") {
+        assert.equal(board.paths, 0, tag); assert.equal(board.clues, "1,1,2,2", tag);
+      } else {
+        assert.equal(board.paths, o.detour ? 1 : 3, tag); assert.equal(board.aria, "解答図", tag);
+      }
+      if (process.env.NUMLIN_SHOTS) {
+        await evaluate("document.querySelector('#detail-box').open=true;document.querySelector('#output').scrollIntoView()");
+        const clip = await evaluate("(()=>{const b=document.querySelector('#output').getBoundingClientRect();return {x:b.x,y:b.y+scrollY,width:b.width,height:b.height,scale:1}})()");
+        const { data } = await send("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: true });
+        await writeFile(`${process.env.NUMLIN_SHOTS}/numlin-${engine}-${o.name}.png`, Buffer.from(data, "base64"));
+        await evaluate("document.querySelector('#detail-box').open=false");
+      }
+    }
+  }
+  await chooseEngine(checked.engine); await chooseThreads(checked.threads);
+  console.log("PASS outcome pages on DFS and SAT: no solution, multiple solutions, detour (verdict, board, details)");
   const dfsApi = await evaluate(`(async()=>{
     const {solveNumlin}=await import('./numlin.js');const stoppedController=new AbortController();stoppedController.abort();
     const before=testWorkers.length;const stopped=await solveNumlin('p?numlin/3/3/1m1',{engine:'dfs',threads:4,signal:stoppedController.signal});

@@ -366,8 +366,8 @@ export const I18N = {
     "en": "Solutions (up to 2)"
   },
   "detour_note": {
-    "ja": "経路の形が異なる解は 1 つですが、赤の破線のように線を迂回させた別解があります",
-    "en": "Only one solution differs in path topology, but a path can be rerouted as shown by the red dashed line"
+    "ja": "トポロジーによる複数解があります",
+    "en": "Multiple solutions exist due to topology"
   },
   "at_least_two": {
     "ja": "2 以上",
