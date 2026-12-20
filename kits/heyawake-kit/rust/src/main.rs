@@ -16,7 +16,7 @@ const UNIQUENESS_NODES: u64 = 2_000_000;
 
 fn read_problem(source: &str) -> Result<heyawake_kit::board::Board, String> {
     let trimmed = source.trim();
-    if trimmed.contains("heyawake/") {
+    if heyawake_kit::puzzlink::is_heyawake_url(trimmed) {
         return decode_url(trimmed);
     }
     let text = std::fs::read_to_string(trimmed)

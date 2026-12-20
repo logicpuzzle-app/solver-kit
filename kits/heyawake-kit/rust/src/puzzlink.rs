@@ -145,12 +145,29 @@ fn room_count(
     rooms
 }
 
-/// `heyawake/W/H/<境界部><数字部>` または puzz.link の URL 全体を読む。
+/// puzz.link での種類の名前。`heyawacky`(不定形へやわけ)は pzpr で `heyawake` の別名で、
+/// 盤面の書き方も規則も同じ。部屋が長方形でなくても、部屋を仕切らない太線があってもよい。
+pub const URL_KINDS: [&str; 2] = ["heyawake/", "heyawacky/"];
+
+/// へやわけ(不定形を含む)の URL か。
+pub fn is_heyawake_url(source: &str) -> bool {
+    URL_KINDS.iter().any(|kind| source.contains(kind))
+}
+
+/// `heyawake/W/H/<境界部><数字部>`(`heyawacky/` でも同じ)または puzz.link の URL 全体を読む。
 pub fn decode_url(source: &str) -> Result<Board, String> {
-    let body = source
-        .rsplit_once("heyawake/")
+    let body = URL_KINDS
+        .iter()
+        .find_map(|kind| source.rsplit_once(kind))
         .map(|(_, rest)| rest)
         .ok_or_else(|| format!("heyawake の URL ではありません: {source}"))?;
+    // puzz.link の `v:` は「追加ルールつきの変種」の印。追加ルールは URL に載っていないので、
+    // 標準ルールで解いた答えを出さない。
+    if body.starts_with("v:") {
+        return Err(
+            "変種(v:)の印がついた URL です。追加ルールは URL から読めないため解けません".into(),
+        );
+    }
     let mut parts = body.split('/');
     let cols: i32 = parts
         .next()
@@ -263,6 +280,23 @@ mod tests {
                 None
             ]
         );
+    }
+
+    /// `heyawacky`(不定形へやわけ)は `heyawake` の別名で、同じ盤面として読む。
+    #[test]
+    fn heyawacky_is_read_as_heyawake() {
+        let alias = CSPUZ_URL.replace("heyawake/", "heyawacky/");
+        assert!(is_heyawake_url(&alias) && is_heyawake_url(CSPUZ_URL));
+        assert!(!is_heyawake_url("https://puzz.link/p?nurikabe/5/5/g1"));
+        assert_eq!(decode_url(&alias).unwrap(), decode_url(CSPUZ_URL).unwrap());
+        assert_eq!(decode_url("heyawacky/2/1/g").unwrap().rooms.len(), 2);
+    }
+
+    /// 変種の印(`v:`)がついた URL は、標準ルールの問題として読まない。
+    #[test]
+    fn a_variant_flag_is_refused() {
+        let error = decode_url("https://puzz.link/p?heyawake/v:/2/1/g").unwrap_err();
+        assert!(error.contains("変種"), "{error}");
     }
 
     #[test]

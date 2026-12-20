@@ -949,13 +949,15 @@ struct HeyawakeResult {
     /// 手筋が尽きた時点で残っていた未確定マス
     unknown: usize,
     rating_hundredths: Option<i32>,
+    /// 最大充填の型として割り引いたか(数字のある部屋が 1 つで、格子点の勘定が効いた)
+    packing_pattern: bool,
     difficulty_version: u32,
 }
 
 fn solve_heyawake(input: &str) -> Result<String, String> {
     use heyawake_kit::difficulty::{
-        difficulty as hw_difficulty, puzsq_rating_hundredths as hw_rating,
-        DIFFICULTY_VERSION as HW_VERSION,
+        difficulty as hw_difficulty, is_packing_pattern as hw_pattern,
+        puzsq_rating_hundredths as hw_rating, DIFFICULTY_VERSION as HW_VERSION,
     };
     use heyawake_kit::puzzlink::decode_url as hw_decode_url;
     use heyawake_kit::solver::{judge as hw_judge, SolveOptions as HwOptions, SolveStatus as HwStatus};
@@ -1011,6 +1013,7 @@ fn solve_heyawake(input: &str) -> Result<String, String> {
         unknown: outcome.answer.unknown_count(),
         // 「一意でないと分かった」ときだけ評価を伏せる(CLI と同じ規則)。
         rating_hundredths: count.may_be_unique().then(|| hw_rating(score)),
+        packing_pattern: hw_pattern(&board, &outcome),
         difficulty_version: HW_VERSION,
     };
     serde_json::to_string(&out).map_err(|e| e.to_string())
@@ -1033,7 +1036,8 @@ pub fn solve_url(input: &str) -> Result<String, JsError> {
         solve_akari(input)
     } else if ["mashu/", "masyu/", "pearl/"].iter().any(|p| query.starts_with(p)) {
         solve_masyu(input)
-    } else if query.starts_with("heyawake/") {
+    } else if query.starts_with("heyawake/") || query.starts_with("heyawacky/") {
+        // heyawacky(不定形へやわけ)は pzpr で heyawake の別名。盤面の書き方も規則も同じ
         solve_heyawake(input)
     } else {
         Err(format!(

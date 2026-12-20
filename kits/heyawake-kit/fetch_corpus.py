@@ -7,7 +7,12 @@ usage: python3 fetch_corpus.py [--max-cells 900]
 
 API は 1 回で全件返す。返るのは
 `{"<id>": {"kind":18, "difficulty":3, "variation":0, "url":"https://puzz.link/p?heyawake/..."}}`
-という id をキーにした辞書。`variation != 0` は Regional / RGB などの変種なので落とす。
+という id をキーにした辞書。`variation != 0` は追加ルールつきの変種なので落とす。
+
+**不定形へやわけは入れる。**部屋が長方形でないもの・部屋を仕切らない太線があるものは、
+標準ルール(白の並びが太線を 2 本またがない)でそのまま解ける。puzz.link の `heyawacky/` も
+`heyawake/` の別名なので読む。変種として投稿されていても、違いが「3 部屋またぎ禁を太線
+2 本またぎ禁と読む」だけのものは `testdata/included.tsv`(`id<TAB>理由`)に載せて入れる。
 
 `testdata/excluded.tsv`(`id<TAB>理由`)にある問題も落とす。標準ルールで読めない
 もの(変種・壊れた URL)と、全探索で答えが 1 つでないと分かったものを載せてある。
@@ -27,14 +32,16 @@ KIND = 7
 API = f"https://puzsq.logicpuzzle.app/api/problem/kind/{KIND}"
 OUT = Path(__file__).parent / "testdata/corpus.tsv"
 EXCLUDED = Path(__file__).parent / "testdata/excluded.tsv"
+INCLUDED = Path(__file__).parent / "testdata/included.tsv"
+KINDS = ("heyawake/", "heyawacky/")
 
 
-def excluded_ids():
-    if not EXCLUDED.exists():
+def listed_ids(path):
+    if not path.exists():
         return set()
     return {
         int(line.split("\t")[0])
-        for line in EXCLUDED.read_text().splitlines()
+        for line in path.read_text().splitlines()
         if line and not line.startswith("#")
     }
 
@@ -48,18 +55,19 @@ def main():
     print(f"{len(data)} 件")
 
     rows = []
-    excluded = excluded_ids()
+    excluded = listed_ids(EXCLUDED)
+    included = listed_ids(INCLUDED)
     skipped_variant = skipped_big = skipped_listed = 0
     for pid, row in data.items():
         if int(pid) in excluded:
             skipped_listed += 1
             continue
-        if row.get("variation"):
+        if row.get("variation") and int(pid) not in included:
             skipped_variant += 1
             continue
         difficulty = row.get("difficulty")
         url = row.get("url") or ""
-        if not difficulty or "heyawake/" not in url:
+        if not difficulty or not any(kind in url for kind in KINDS):
             skipped_variant += 1
             continue
         code = url.split("?", 1)[-1]

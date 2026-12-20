@@ -374,4 +374,41 @@ mod tests {
         assert_eq!(board.row_lines()[0].boundaries, vec![true]);
         assert_eq!(board.col_lines()[0].boundaries, vec![false]);
     }
+
+    /// 不定形へやわけ。部屋は太線で仕切られた連結成分で、長方形でなくてよい。
+    /// 白の並びの規則は部屋の数ではなく、またいだ太線の本数で数える。
+    #[test]
+    fn a_bent_room_counts_borders_not_rooms() {
+        // 3×2。上の段のまん中だけが別の部屋で、残りの 5 マスはコの字の 1 部屋。
+        //   A | B | A
+        //   A   A   A      (B の下にも太線)
+        let board = Board::new(
+            3,
+            2,
+            vec![true, true, false, false],
+            vec![false, true, false],
+            vec![None, None],
+        )
+        .unwrap();
+        assert_eq!(board.room_ids, vec![0, 1, 0, 0, 0, 0]);
+        assert_eq!(board.rooms.len(), 2);
+        // 上の段は A→B→A で部屋は 2 つだが、太線を 2 本またぐので黒が要る。
+        assert_eq!(board.windows(), &[vec![0, 1, 2]]);
+    }
+
+    /// 部屋を仕切らない太線(部屋の中で途切れる線)も、太線 1 本として数える。
+    #[test]
+    fn a_border_inside_a_room_still_counts() {
+        // 4×2 が 1 部屋。上の段の 1・2 列目の間と 3・4 列目の間にだけ太線がある。
+        let board = Board::new(
+            4,
+            2,
+            vec![true, false, true, false, false, false],
+            vec![false; 4],
+            vec![None],
+        )
+        .unwrap();
+        assert_eq!(board.rooms.len(), 1);
+        assert_eq!(board.windows(), &[vec![0, 1, 2, 3]]);
+    }
 }

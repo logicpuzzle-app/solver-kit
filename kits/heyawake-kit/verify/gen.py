@@ -125,4 +125,5 @@ def main():
     open(dst, "w").writelines(out)
     print(len(out), "boards,", tries, "tries")
 
-main()
+if __name__ == "__main__":
+    main()

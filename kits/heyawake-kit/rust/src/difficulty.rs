@@ -25,12 +25,14 @@
 //! 重みは `fit_weights.py` が出す(非負の最小二乗)。単位は ★1 つ = 1,000,000。
 
 use crate::board::Board;
+use crate::reasons::{ROOM_PENALTY_BLACK, ROOM_PENALTY_WHITE};
 use crate::solver::{SolveOutcome, SolveStatus, TIER_COUNT};
 
 /// 難易度モデルの版。手筋セットや重みを変えたら上げる。
 /// 2: 段階を 9 段 + 仮置き 4 段に組み直した(2026-12-20)。
 /// 3: 段階を 12 段にし、式を残りマス数と盤面の足し合わせに替えた(2026-12-20)。
-pub const DIFFICULTY_VERSION: u32 = 3;
+/// 4: 最大充填の型で解ける問題を、下限つきで割り引いた(2026-12-20)。
+pub const DIFFICULTY_VERSION: u32 = 4;
 
 /// 段階 n の手筋が止まった時点の未確定マス数にかける重み(添字は n − 1)。
 ///
@@ -61,6 +63,24 @@ pub const TRIAL_STEP: i32 = 300_000;
 
 pub const MAX_DIFFICULTY: i32 = 6_499_999;
 
+/// 最大充填の型で解ける問題の下限。★4 の下端(レーティング 3.5 の境界)に置く。
+///
+/// 数字のある部屋が 1 つだけで、その部屋に「格子点を無駄にできない」勘定が効く問題は、
+/// 大部屋に入る黒の最大数とその並べ方を知っていれば、盤面の広さに関係なくすぐ埋まる。
+/// 上の式は「段階 8 まで全マスが残っていた」と数えるので、こういう問題をいちばん難しい側に
+/// 置いていた(推定の上位 4 問のうち 3 問)。
+///
+/// puzsq のコメントに書かれた解答時間で確かめた(2026-12-20、`testdata/times.tsv`)。
+/// 該当する 15 問のうち時間のある 13 問は中央 67 秒・0.26 秒/マスで、申告 ★2 の中央(53 秒)に
+/// 近い。数字が 1 つでも勘定が出ない段階 8 以上の 31 問は 1.86 秒/マス。勘定が出ても数字の
+/// ある部屋が 2 つ以上の段階 8 の 7 問は中央 244 秒で、こちらは割り引かない。
+///
+/// 型を知っていること自体が要るので、★4 の下端より下には下げない(申告は ★4 が 9 問、
+/// ★5 が 5 問、★3 が 1 問)。下限を超えたぶんは `PATTERN_SHARE` 分の 1 だけ残す。
+/// 残す割合は当てはめではなく決めごと。
+pub const PATTERN_FLOOR: i32 = 3_416_985;
+pub const PATTERN_SHARE: i32 = 4;
+
 /// スコアを puzzle-square の 1〜5 に写すアンカー。`[スコア, レーティング×100]`。
 ///
 /// 較正(2026-12-20、puzsq 6,931 問)。境界は「四捨五入で申告と一致する数を最大化する
@@ -69,7 +89,7 @@ pub const MAX_DIFFICULTY: i32 = 6_499_999;
 /// 出力は 0.50〜5.49 で、これは四捨五入すると 1〜5 になる区間そのもの。
 /// 小数は「バンドの中のどのあたりか」であって、細かい評価として読むものではない。
 ///
-/// ★5 と表示されるのは 35 問で、申告 ★5 の 223 問のうち 25 問しか拾わない。境界を
+/// ★5 と表示されるのは 29 問で、申告 ★5 の 223 問のうち 22 問しか拾わない。境界を
 /// 下げれば拾えるが、そのぶん ★4 を ★5 と表示する。申告 ★5 かどうかの見分け(AUC 0.938)は、
 /// 手筋ごとの回数や時間まで使った勾配ブースティングと同じで、これ以上はこの特徴では出ない。
 ///
@@ -78,7 +98,7 @@ const PUZSQ_RATING_POINTS: [(i32, i32); 6] = [
     (0, 50),
     (1_618_281, 150),
     (2_571_821, 250),
-    (3_416_985, 350),
+    (PATTERN_FLOOR, 350),
     (TRIAL_FLOOR, 450),
     (MAX_DIFFICULTY, 549),
 ];
@@ -173,12 +193,33 @@ pub fn terms(board: &Board, outcome: &SolveOutcome) -> Vec<Term> {
     rows
 }
 
+/// 最大充填の型で解ける問題か。数字のある部屋が 1 つだけで、その部屋に格子点の勘定が効き、
+/// 仮置きなしで解けたもの。
+pub fn is_packing_pattern(board: &Board, outcome: &SolveOutcome) -> bool {
+    let fired = |reason| outcome.recorder.counts.get(reason).copied().unwrap_or(0) > 0;
+    outcome.level <= TIER_COUNT
+        && board.clue_rooms().len() == 1
+        && (fired(ROOM_PENALTY_BLACK) || fired(ROOM_PENALTY_WHITE))
+}
+
+/// 型の割り引き。下限を超えたぶんを `PATTERN_SHARE` 分の 1 にする。
+fn pattern_discount(score: i32) -> i32 {
+    if score <= PATTERN_FLOOR {
+        score
+    } else {
+        PATTERN_FLOOR + (score - PATTERN_FLOOR) / PATTERN_SHARE
+    }
+}
+
 pub fn difficulty(board: &Board, outcome: &SolveOutcome) -> i32 {
     if outcome.status == SolveStatus::Broken {
         return 0;
     }
     let sum: i32 = terms(board, outcome).iter().map(|term| term.points).sum();
     let mut score = (BASE + sum).max(0);
+    if is_packing_pattern(board, outcome) {
+        score = pattern_discount(score);
+    }
     if outcome.level > TIER_COUNT {
         score = score.max(TRIAL_FLOOR) + i32::from(outcome.level - TIER_COUNT) * TRIAL_STEP;
     }
@@ -190,6 +231,14 @@ pub fn format_breakdown(board: &Board, outcome: &SolveOutcome) -> String {
     out.push_str(&format!("  基準\t-\t{BASE}\n"));
     for term in terms(board, outcome) {
         out.push_str(&format!("  {}\t{}\t{:+}\n", term.label, term.count, term.points));
+    }
+    if is_packing_pattern(board, outcome) {
+        let sum: i32 = terms(board, outcome).iter().map(|term| term.points).sum();
+        let plain = (BASE + sum).max(0);
+        out.push_str(&format!(
+            "  最大充填の型\t下限 {PATTERN_FLOOR}、超えたぶんの 1/{PATTERN_SHARE}\t{:+}\n",
+            pattern_discount(plain) - plain
+        ));
     }
     if outcome.level > TIER_COUNT {
         out.push_str(&format!(
@@ -236,6 +285,34 @@ mod tests {
         let score = difficulty(&board, &outcome);
         assert!(score < PUZSQ_RATING_POINTS[1].0, "{score}");
         assert!(puzsq_rating_hundredths(score) < 150);
+    }
+
+    /// 型と数えるのは、数字のある部屋が 1 つ・格子点の勘定が出た・仮置きなし、の 3 つが
+    /// そろったときだけ。
+    #[test]
+    fn a_packing_pattern_needs_one_clued_room_and_the_lattice_count() {
+        let one = Board::new(2, 1, vec![false], vec![], vec![Some(0)]).unwrap();
+        let mut outcome = run_all(&one, SolveOptions::default());
+        assert!(!is_packing_pattern(&one, &outcome));
+        outcome.recorder.counts.insert(ROOM_PENALTY_WHITE, 2);
+        assert!(is_packing_pattern(&one, &outcome));
+        let plain = BASE + terms(&one, &outcome).iter().map(|t| t.points).sum::<i32>();
+        assert_eq!(difficulty(&one, &outcome), pattern_discount(plain.max(0)));
+        outcome.level = TIER_COUNT + 1;
+        assert!(!is_packing_pattern(&one, &outcome));
+
+        let two = Board::new(2, 1, vec![true], vec![], vec![Some(0), Some(0)]).unwrap();
+        let mut outcome = run_all(&two, SolveOptions::default());
+        outcome.recorder.counts.insert(ROOM_PENALTY_BLACK, 1);
+        assert!(!is_packing_pattern(&two, &outcome));
+    }
+
+    #[test]
+    fn the_pattern_discount_keeps_the_floor_and_the_order() {
+        assert_eq!(pattern_discount(PATTERN_FLOOR - 1), PATTERN_FLOOR - 1);
+        assert_eq!(pattern_discount(PATTERN_FLOOR), PATTERN_FLOOR);
+        assert_eq!(pattern_discount(PATTERN_FLOOR + 400), PATTERN_FLOOR + 100);
+        assert!(pattern_discount(MAX_DIFFICULTY) < TRIAL_FLOOR);
     }
 
     #[test]

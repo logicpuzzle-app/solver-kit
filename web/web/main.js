@@ -408,7 +408,7 @@ function renderYajilin(r) {
     const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
     starCount = rating != null ? starsOf(rating) : null;
     label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
-    notes.push(`${levelLabel(r.level)}(${r.band})`);
+    notes.push(`${hardestTechnique(levelLabel(r.level))}(${r.band})`);
     if (r.solutions === "?") {
       tone = "warn";
       notes.push(t("uniqueness_stopped"));
@@ -427,7 +427,7 @@ function renderYajilin(r) {
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
-    [t("reasoning"), levelLabel(r.level)],
+    [t("hardest_technique_label"), levelLabel(r.level)],
     [t("within_level"), (r.dp % 1_000_000).toLocaleString()],
     [t("band"), r.band],
     [t("solver_status"), r.status],
@@ -441,6 +441,12 @@ function renderYajilin(r) {
  * ヤジリンの難易度は「解くのに要った読みの段階」が主軸なので、生スコアではなく
  * その段階を見せる。スコアは同じ段階の中の順序でしかないので、詳細側に回す。
  */
+/** 判定の下に出す「最高手筋: 〇〇」。手筋で解けなかったときは、そのことだけを出す。 */
+function hardestTechnique(label) {
+  if (label === t("techniques_incomplete") || label === t("unknown")) return label;
+  return t("hardest_technique", { name: label });
+}
+
 function levelLabel(level) {
   return (
     {
@@ -471,7 +477,7 @@ function renderNurikabe(r) {
     const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
     starCount = rating != null ? starsOf(rating) : null;
     label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
-    notes.push(nurikabeLevelLabel(r.level));
+    notes.push(hardestTechnique(nurikabeLevelLabel(r.level)));
     if (r.solutions === "?") {
       tone = "warn";
       notes.push(t("uniqueness_stopped"));
@@ -490,7 +496,7 @@ function renderNurikabe(r) {
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
-    [t("reasoning"), nurikabeLevelLabel(r.level)],
+    [t("hardest_technique_label"), nurikabeLevelLabel(r.level)],
     [t("within_level"), (r.dp % 1_000_000).toLocaleString()],
     [t("solver_status"), r.status],
     [t("solution_count"), r.solutions],
@@ -520,7 +526,7 @@ function renderAkari(r) {
     const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
     starCount = rating != null ? starsOf(rating) : null;
     label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
-    notes.push(akariLevelLabel(r.level));
+    notes.push(hardestTechnique(akariLevelLabel(r.level)));
     if (r.solutions === "?") {
       tone = "warn";
       notes.push(t("uniqueness_stopped"));
@@ -539,7 +545,7 @@ function renderAkari(r) {
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
-    [t("reasoning"), akariLevelLabel(r.level)],
+    [t("hardest_technique_label"), akariLevelLabel(r.level)],
     [t("within_level"), (r.dp % 1_000_000).toLocaleString()],
     [t("solver_status"), r.status],
     [t("solution_count"), r.solutions],
@@ -564,7 +570,7 @@ function renderMasyu(r) {
     const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
     starCount = rating != null ? starsOf(rating) : null;
     label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
-    notes.push(masyuLevelLabel(r.level));
+    notes.push(hardestTechnique(masyuLevelLabel(r.level)));
     if (r.solutions === "?") {
       tone = "warn";
       notes.push(t("uniqueness_stopped"));
@@ -583,7 +589,7 @@ function renderMasyu(r) {
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
-    [t("reasoning"), masyuLevelLabel(r.level)],
+    [t("hardest_technique_label"), masyuLevelLabel(r.level)],
     [t("within_level"), (r.dp % 1_000_000).toLocaleString()],
     [t("solver_status"), r.status],
     [t("solution_count"), r.solutions],
@@ -613,7 +619,8 @@ function renderHeyawake(r) {
     const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
     starCount = rating != null ? starsOf(rating) : null;
     label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
-    notes.push(heyawakeLevelLabel(r.level));
+    notes.push(hardestTechnique(heyawakeLevelLabel(r.level)));
+    if (r.packing_pattern) notes.push(t("hw_packing_pattern"));
     if (r.solutions === "?") {
       tone = "warn";
       notes.push(t("uniqueness_stopped"));
@@ -632,7 +639,7 @@ function renderHeyawake(r) {
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
-    [t("techniques_reached"), heyawakeLevelLabel(r.level)],
+    [t("hardest_technique_label"), heyawakeLevelLabel(r.level)],
     [t("score"), r.dp.toLocaleString()],
     [t("solver_status"), r.status],
     [t("solution_count"), r.solutions],

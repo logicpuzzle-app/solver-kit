@@ -10,7 +10,7 @@ puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解く�
 - ぬりかべ: `kits/nurikabe-kit`
 - 美術館: `kits/akari-kit`
 - ましゅ: `kits/masyu-kit`
-- へやわけ: `kits/heyawake-kit`(難易度 v3)
+- へやわけ: `kits/heyawake-kit`(難易度 v4)
 - ナンバーリンク: cspuz_core fork の SAT cube-and-conquer / rowscan_dfs の Row-scan DFS(ともに MIT、難易度判定なし)
 - 一般パズル: cspuz_core（MIT、プリビルド済み wasm を共有）
 - 生成機能は初期スコープ外(エンジン側には存在する)
@@ -47,9 +47,9 @@ scripts/parity.mjs  ネイティブ CLI と wasm の出力一致検証
 - **スリザーリンク**: slitherlink-kit の正規化スコア DPN とバンド(1,585 問、Spearman 0.74)。
   バンド→★対応: intro/easy=★1, medium=★2, hard=★3, expert=★4, fiendish=★5。
   手詰まり時のみ探索で唯一解判定(CLI と同じ 200,000 ノード上限)。
-- **へやわけ**: heyawake-kit のスコアと puzsq 1〜5 レーティング推定(難易度モデル v3、puzsq 6,931 問、
-  完全一致 65.0%)。ほかのキットと違い、スコアは到達した手筋の段階ではなく、段階ごとの止まり方と
-  盤面の大きさから出す(`kits/heyawake-kit/README_JA.md`)。詳細欄には使った手筋の段階とスコアを出す。
+- **へやわけ**: heyawake-kit のスコアと puzsq 1〜5 レーティング推定(難易度モデル v4、puzsq 7,357 問、
+  完全一致 64.8%)。不定形へやわけ(部屋が長方形でない盤面、部屋を仕切らない太線のある盤面、puzz.link の `heyawacky/` の URL)も同じ手筋と式で扱う。規則は「白マスの並びが太線を 2 本またがない」。変種の印(`v:`)がついた URL は解かない。v4 は、数字のある部屋が 1 つで最大充填の型で解ける問題を ★4 の下側まで割り引く。ほかのキットと違い、スコアは到達した手筋の段階ではなく、段階ごとの止まり方と
+  盤面の大きさから出す(`kits/heyawake-kit/README_JA.md`)。判定の下と詳細欄には「最高手筋」(いちばん上の段階の手筋)を出し、詳細欄にはスコアも出す。
   手筋だけで解き切れなかったときは、先に探索で解の数を数える(CLI と同じ `judge`。100 マスまで
   2,000,000 ノード、広い盤面はマス数に反比例)。仮置きで難易度を測るのは一意と分かったときだけ。
   解が複数あるときは、キット対応の前と同じく cspuz の解の一例を表示する。数え切れなかったときは
@@ -185,7 +185,7 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.6.0"`）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
+- `VERSION`: SDK のバージョン文字列（現在 `"1.7.0"`）。1.7.0 で `supportedKind` が puzz.link の `heyawacky`(不定形へやわけ)にも `heyawake` を返すようになった（結果の形は同じ）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
   なった（それまでは `cspuz`。引数と結果の形は同じ）。1.4.0 でナンバーリンクの `engine: "auto"` が
   全サイズでハイブリッドになった（引数と結果の形は 1.3.0 と同じ。協調 SAT が解いたときは
   `raw.winner` が `"coop"` になる）。

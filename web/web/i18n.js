@@ -170,8 +170,8 @@ export const I18N = {
     "en": "2,712 puzzles"
   },
   "heyawake_calibration": {
-    "ja": "6,931 問",
-    "en": "6,931 puzzles"
+    "ja": "7,357 問",
+    "en": "7,357 puzzles"
   },
   "unsupported": {
     "ja": "未対応",
@@ -180,6 +180,22 @@ export const I18N = {
   "numberlink": {
     "ja": "ナンバーリンク",
     "en": "Numberlink"
+  },
+  "news_heyawacky_title": {
+    "ja": "不定形へやわけに対応しました。",
+    "en": "Irregular Heyawake (Heyawacky) is now supported."
+  },
+  "news_heyawacky": {
+    "ja": "部屋が長方形でない盤面や、部屋を仕切らない太線のある盤面も、手筋で解いて難易度を推定します。白マスの並びは太線を 2 本またげません。puzz.link の heyawacky の URL も貼れます。",
+    "en": " Boards with non-rectangular rooms, or with thick lines that do not close off a room, are solved by techniques and rated too. A run of unshaded cells may not cross two thick lines. puzz.link heyawacky URLs are accepted."
+  },
+  "news_heyawake_v4_title": {
+    "ja": "へやわけの難易度を v4 に更新しました。",
+    "en": "Updated Heyawake difficulty to v4."
+  },
+  "news_heyawake_v4": {
+    "ja": "大部屋 1 つに最大数の黒が入る型の問題を、★5 ではなく ★4 として扱います。",
+    "en": " Puzzles built on one large room packed with the maximum number of shaded cells now rate ★4 instead of ★5."
   },
   "news_rating_scale_title": {
     "ja": "難易度の数値の表記を変えました。",
@@ -469,10 +485,6 @@ export const I18N = {
     "ja": "判定不能",
     "en": "Unable to rate"
   },
-  "reasoning": {
-    "ja": "要った読み",
-    "en": "Reasoning required"
-  },
   "within_level": {
     "ja": "段階内のスコア",
     "en": "Score within level"
@@ -529,6 +541,18 @@ export const I18N = {
     "ja": "入れ子の仮置き",
     "en": "Nested assumptions"
   },
+  "hardest_technique": {
+    "ja": "最高手筋: {name}",
+    "en": "Hardest technique: {name}"
+  },
+  "hardest_technique_label": {
+    "ja": "最高手筋",
+    "en": "Hardest technique"
+  },
+  "hw_packing_pattern": {
+    "ja": "最大充填の型",
+    "en": "Maximum-packing pattern"
+  },
   "hw_clues": {
     "ja": "数字と黒の隣接",
     "en": "Clues and adjacent shaded cells"
@@ -580,10 +604,6 @@ export const I18N = {
   "hw_trial_cases": {
     "ja": "仮置き+場合分け",
     "en": "Assumptions with cases"
-  },
-  "techniques_reached": {
-    "ja": "使った手筋",
-    "en": "Techniques used"
   },
   "score": {
     "ja": "スコア",

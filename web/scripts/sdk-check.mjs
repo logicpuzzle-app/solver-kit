@@ -201,7 +201,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.6.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.7.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -290,6 +290,14 @@ try {
       assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(result)})`), null);
     }
     assert.equal(await evaluate("sdk.supportedKind('https://puzz.link/p?__unsupported__/2/2/0')"), null);
+    // heyawacky (irregular Heyawake) is pzpr's alias of heyawake and is solved by the same kit.
+    assert.equal(await evaluate("sdk.supportedKind('https://puzz.link/p?heyawacky/6/6/aa66aapv0fu0g2i3k')"), "heyawake");
+    const wacky = await evaluate("sdk.solve('https://puzz.link/p?heyawacky/6/6/aa66aapv0fu0g2i3k')");
+    const plain = await evaluate("sdk.solve('https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k')");
+    assert.equal(wacky.kind, "heyawake"); assert.equal(wacky.status, plain.status); assert.equal(wacky.rating, plain.rating);
+    // A puzz.link variant flag (v:) means extra rules the URL does not carry, so it is not solved as plain Heyawake.
+    const variant = await evaluate("sdk.solve('https://puzz.link/p?heyawake/v:/6/6/aa66aapv0fu0g2i3k')");
+    assert.notEqual(variant.status, "ok"); assert.equal(variant.rating, null);
     for (const options of [{ engine: "invalid" }, { threads: 0 }]) {
       assert.equal((await evaluate(`sdk.solve('p?numlin/2/2/1h1',${JSON.stringify(options)})`)).status, "invalid");
     }

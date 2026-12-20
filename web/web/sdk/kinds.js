@@ -5,6 +5,8 @@ const legacy = new Map([
   ["sudoku", "sudoku"], ["slither", "slitherlink"], ["yajilin", "yajilin"],
   ["nurikabe", "nurikabe"], ["akari", "akari"], ["mashu", "masyu"],
   ["masyu", "masyu"], ["pearl", "masyu"], ["numlin", "numlin"], ["heyawake", "heyawake"],
+  // heyawacky (irregular Heyawake) is an alias of heyawake in pzpr: same encoding, same rules.
+  ["heyawacky", "heyawake"],
 ]);
 const aliases = createCspuzAliasMap();
 export const cspuzKinds = new Map(CSPUZ_KINDS.map(kind => [kind.key, kind]));
