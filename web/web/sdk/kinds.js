@@ -1,10 +1,10 @@
 import { CSPUZ_KINDS, createCspuzAliasMap } from "./cspuz-kinds.js";
 
-export const KIT_KINDS = new Set(["sudoku", "slitherlink", "yajilin", "nurikabe", "akari", "masyu"]);
+export const KIT_KINDS = new Set(["sudoku", "slitherlink", "yajilin", "nurikabe", "akari", "masyu", "heyawake"]);
 const legacy = new Map([
   ["sudoku", "sudoku"], ["slither", "slitherlink"], ["yajilin", "yajilin"],
   ["nurikabe", "nurikabe"], ["akari", "akari"], ["mashu", "masyu"],
-  ["masyu", "masyu"], ["pearl", "masyu"], ["numlin", "numlin"],
+  ["masyu", "masyu"], ["pearl", "masyu"], ["numlin", "numlin"], ["heyawake", "heyawake"],
 ]);
 const aliases = createCspuzAliasMap();
 export const cspuzKinds = new Map(CSPUZ_KINDS.map(kind => [kind.key, kind]));

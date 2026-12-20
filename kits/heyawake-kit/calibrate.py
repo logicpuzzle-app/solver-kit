@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""puzsq の人手評価コーパスで難易度を較正する(美術館)。
+"""puzsq の人手評価コーパスで難易度を較正する(へやわけ)。
 
-usage: python3 calibrate.py [件数]
+usage: python3 calibrate.py [件数] [--jobs N] [--dump ファイル]
 
 やること:
-1. コーパスの各問題を `nurikabe solve` にかけ、DP と状態を集める
+1. コーパスの各問題を `heyawake solve` にかけ、DP と状態を集める
 2. 人手評価との Spearman 順位相関を出す
 3. ★1〜5 のバンド閾値を「一致数を最大化する単調な境界」(区間 DP)で当てはめる
 4. 5-fold 交差検証で過学習していないか確かめる
@@ -61,17 +61,25 @@ def check_binary_did_not_change(built_before):
             "別のコードのものが混ざっているので破棄してください。"
         )
 
-UNFINISHED_BASE = 6_000_000  # 段階 7 の開始点
+TOP_SCORE = 6_499_999  # difficulty.rs の MAX_DIFFICULTY
 
 
 def score(code: str, timeout: int = 90):
-    """1 問解いて (状態, DP, 未確定マス数) を返す。時間切れは None。"""
+    """1 問解いて (状態, DP, 未確定マス数) を返す。
+
+    時間切れはスコアの上限として数える。以前は外していたが、時間切れになるのは
+    入れ子の仮置きで粘る難問(19 問中 18 問が申告 ★5)で、外すといちばん難しい側の
+    サンプルが消える(いまの版は全問が仮置きなしで解けるので、時間切れは出ない)。
+    """
     try:
         out = subprocess.run(
-            [str(BIN), "solve", code], capture_output=True, text=True, timeout=timeout
+            [str(BIN), "solve", code, "--no-count"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
         ).stdout
     except subprocess.TimeoutExpired:
-        return None
+        return "TIMEOUT", TOP_SCORE, None
     status = dp = unknown = None
     solutions = None
     for line in out.splitlines():
@@ -163,7 +171,7 @@ def band(value, cuts):
 
 
 def main():
-    limit = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+    limit = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 0
     rows = []
     lines = CORPUS.read_text().strip().split("\n")
     if limit:
@@ -173,8 +181,17 @@ def main():
         result = score(code)
         return None if result is None else (int(declared), result[1], result[0], result[2])
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    jobs = int(sys.argv[sys.argv.index("--jobs") + 1]) if "--jobs" in sys.argv else 8
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
         rows = [r for r in pool.map(run, lines) if r is not None]
+
+    # 段階の並べ替えなどを後から試せるよう、問題ごとの値も残す(--dump <ファイル>)。
+    if "--dump" in sys.argv:
+        dump = Path(sys.argv[sys.argv.index("--dump") + 1])
+        dump.write_text(
+            "declared\tdp\tstatus\tunknown\n"
+            + "".join(f"{d}\t{p}\t{s}\t{u}\n" for d, p, s, u in rows)
+        )
 
     skipped = len(lines) - len(rows)
     print(f"採点 {len(rows)} 問  (一意解でない/時間切れで除外 {skipped} 問)")

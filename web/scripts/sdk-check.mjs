@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { boards: boardBaseline } = JSON.parse(await readFile(new URL("./fixtures/board-layout.json", import.meta.url), "utf8"));
 const cspuzFixtures = JSON.parse(await readFile(new URL("./fixtures/cspuz-puzzles.json", import.meta.url), "utf8"));
+const sampleFixtures = JSON.parse(await readFile(new URL("./fixtures/samples.json", import.meta.url), "utf8"));
 const candidates = process.env.CHROME ? [process.env.CHROME] : [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser",
@@ -199,17 +200,16 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.3.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.5.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
-    const html = await (await fetch(base)).text();
-    const urls = [...html.matchAll(/data-url="([^"]+)"/g)].map(m => m[1]);
+    const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
     const samples = {};
     for (const url of urls) {
       const kind = await evaluate(`sdk.supportedKind(${JSON.stringify(url)})`);
       if (kind && !samples[kind]) samples[kind] = url;
     }
-    assert.equal(Object.keys(samples).length, 7);
+    assert.equal(Object.keys(samples).length, 8);
     const sdkBoards = {}, sdkAppearance = {};
     for (const [kind, url] of Object.entries(samples)) {
       const result = await evaluate(`(async()=>{
@@ -276,7 +276,7 @@ try {
         .every(r=>sdk.renderAnswer(r)===null)&&['unsupported','invalid','aborted','error']
         .every(status=>sdk.renderAnswer({status,raw:renderResults.sudoku.raw})===null);
     })()`), true);
-    console.log("PASS renderAnswer: 7 SVG boards, white backgrounds, labels, custom Document, CSS-free SAT/DFS paths and problem fallback");
+    console.log("PASS renderAnswer: 8 SVG boards, white backgrounds, labels, custom Document, CSS-free SAT/DFS paths and problem fallback");
     assert.ok(!requests.some(url => url.includes("i18n.js")), "SDK imported i18n.js");
     assert.ok(await evaluate("testWorkers.length>0 && testWorkers.every(w=>w.testUrl.startsWith('blob:'))"));
     assert.equal(await evaluate("blobs.size"), 0);
@@ -519,7 +519,7 @@ try {
     })()`), true);
     console.log("PASS cspuz multiple examples/common cells, no answer, invalid URL, aliases, all renderer items/styles and fallback predicates");
 
-    const cspuzUrl=cspuzFixtures.unique.heyawake;
+    const cspuzUrl=cspuzFixtures.unique.hitori;
     for (const url of [cspuzUrl]) {
       const r=await evaluate(`(async()=>{const c=new AbortController();const p=sdk.solve(${JSON.stringify(url)},{signal:c.signal});c.abort();return p})()`);
       assert.equal(r.status,"aborted");
@@ -532,7 +532,7 @@ try {
       try{return await sdk.solve(${JSON.stringify(cspuzUrl)})}finally{URL.createObjectURL=create}
     })()`);
     assert.equal(cspuzLoadFailure.status,"error");
-    contract(await evaluate(`sdk.solve(${JSON.stringify(cspuzUrl)})`),"heyawake");
+    contract(await evaluate(`sdk.solve(${JSON.stringify(cspuzUrl)})`),"hitori");
     assert.equal(await evaluate("blobs.size"),0);
     console.log("PASS cspuz abort, replacement, worker load failure/recovery and blob cleanup");
     const fallbackResult=await evaluate(`(async()=>{
@@ -576,7 +576,7 @@ try {
     await evaluate("import('./main.js')");
     assert.equal(await evaluate("document.querySelector('#url').value"), samples.sudoku);
     assert.equal(await evaluate("document.querySelector('#form').elements.threads.value"), "4");
-    await evaluate("document.querySelector('.example[data-url*=sudoku]').click()");
+    await evaluate("document.querySelector('#form').requestSubmit()");
     await mainBoardReady();
     assert.ok(await evaluate("!!document.querySelector('#board svg') && !!document.querySelector('#verdict .rating-bar') && document.querySelector('#error').hidden"));
     assert.ok(await evaluate("testWorkers.every(w=>!w.testUrl.startsWith('blob:'))"));
@@ -592,10 +592,10 @@ try {
       assert.deepEqual(await evaluate("boardAppearance(document.querySelector('#board svg'))"), sdkAppearance[kind], `Main/SDK appearance mismatch: ${kind}`);
       assert.ok(await evaluate("document.querySelector('#error').hidden"));
     }
-    console.log("PASS main page: all 7 boards match pre-extraction element counts/viewBox/width and CSS-free SDK appearance");
+    console.log("PASS main page: all 8 boards match pre-extraction element counts/viewBox/width and CSS-free SDK appearance");
     assert.equal(await evaluate("document.querySelector('#supported-puzzles') instanceof HTMLDetailsElement && document.querySelector('#supported-kinds').children.length===141"), true);
     for (const [url, heading] of [
-      [cspuzFixtures.unique.heyawake, null],
+      [cspuzFixtures.unique.hitori, null],
       [cspuzFixtures.multiple.enumerable, "解の一例"],
       [cspuzFixtures.multiple.common, "確定しているマスのみ"],
     ]) {

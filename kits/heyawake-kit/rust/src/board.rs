@@ -39,8 +39,16 @@ pub struct Board {
     pub room_ids: Vec<usize>,
     pub rooms: Vec<Room>,
     neighbours: Vec<Vec<usize>>,
+    diagonals: Vec<Vec<usize>>,
+    /// マスが盤面の外周に触れる「ひと続きの区間」の数。内側は 0、辺と角は 1。
+    /// 幅 1 の盤面の途中のマスだけ 2(両側の辺に別々に触れる)。
+    border_arcs: Vec<u8>,
     row_lines: Vec<LineScan>,
     col_lines: Vec<LineScan>,
+    /// 3 連続禁の最小窓(隣り合う境界 2 本の、左のマス〜右のマス)。行・列の全部。
+    windows: Vec<Vec<usize>>,
+    /// マスごとの、そのマスを含む最小窓の番号。
+    cell_windows: Vec<Vec<usize>>,
 }
 
 impl Board {
@@ -177,8 +185,12 @@ impl Board {
             room_ids,
             rooms,
             neighbours: Vec::new(),
+            diagonals: Vec::new(),
+            border_arcs: Vec::new(),
             row_lines: Vec::new(),
             col_lines: Vec::new(),
+            windows: Vec::new(),
+            cell_windows: Vec::new(),
         };
         board.neighbours = (0..count)
             .map(|index| board.compute_neighbours(index))
@@ -199,6 +211,51 @@ impl Board {
                     .collect(),
             })
             .collect();
+        board.diagonals = (0..count)
+            .map(|index| {
+                let (x, y) = board.position(index);
+                [(1, 1), (1, -1), (-1, 1), (-1, -1)]
+                    .into_iter()
+                    .filter(|&(dx, dy)| board.in_board(x + dx, y + dy))
+                    .map(|(dx, dy)| board.index(x + dx, y + dy))
+                    .collect()
+            })
+            .collect();
+        board.border_arcs = (0..count)
+            .map(|index| {
+                let (x, y) = board.position(index);
+                let on_x = x == 0 || x == cols - 1;
+                let on_y = y == 0 || y == rows - 1;
+                if !on_x && !on_y {
+                    0
+                } else if (cols == 1 && rows > 1 && !on_y) || (rows == 1 && cols > 1 && !on_x) {
+                    2
+                } else {
+                    1
+                }
+            })
+            .collect();
+        let mut windows: Vec<Vec<usize>> = Vec::new();
+        for line in board.row_lines.iter().chain(&board.col_lines) {
+            let mut previous: Option<usize> = None;
+            for (at, &is_boundary) in line.boundaries.iter().enumerate() {
+                if !is_boundary {
+                    continue;
+                }
+                if let Some(start) = previous {
+                    windows.push(line.cells[start..=at + 1].to_vec());
+                }
+                previous = Some(at);
+            }
+        }
+        let mut cell_windows = vec![Vec::new(); count];
+        for (id, window) in windows.iter().enumerate() {
+            for &index in window {
+                cell_windows[index].push(id);
+            }
+        }
+        board.windows = windows;
+        board.cell_windows = cell_windows;
         Ok(board)
     }
 
@@ -242,6 +299,23 @@ impl Board {
 
     pub fn neighbours(&self, index: usize) -> &[usize] {
         &self.neighbours[index]
+    }
+
+    /// ナナメに隣り合うマス。黒のナナメ連なり(アース・ループ)をたどるのに使う。
+    pub fn diagonals(&self, index: usize) -> &[usize] {
+        &self.diagonals[index]
+    }
+
+    pub fn border_arcs(&self, index: usize) -> u8 {
+        self.border_arcs[index]
+    }
+
+    pub fn windows(&self) -> &[Vec<usize>] {
+        &self.windows
+    }
+
+    pub fn cell_windows(&self, index: usize) -> &[usize] {
+        &self.cell_windows[index]
     }
 
     fn compute_neighbours(&self, index: usize) -> Vec<usize> {

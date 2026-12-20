@@ -1,29 +1,35 @@
 #!/usr/bin/env python3
-"""難易度スコアの係数を puzsq の人手評価に当てはめる。
+"""難易度スコアの重みを puzsq の人手評価に当てはめる(へやわけ)。
 
-usage: python3 fit_weights.py [--refresh] [--descend]
+usage: python3 fit_weights.py [--jobs N] [--refresh]
 
 difficulty.rs のスコアは
 
-    work = Σ weight(手筋) × 発火数
-         + TRIAL_DEDUCTION_COST × 仮置き回数
-         + TRIAL_DEPTH_COST × 仮置き深さ²
-         + PURE_UNKNOWN_WEIGHT × 手筋だけで進めなくなった時点の未確定マス
-    手筋切れなら work += STOPPED_UNKNOWN_WEIGHT × 未確定マス
-    DP = (要った読みの段階 - 1) × LEVEL_SCALE + min(work, LEVEL_SCALE - 1)
+    DP = BASE + Σ STALL_WEIGHTS[n-1] × L(段階 n が止まった時点の未確定マス数)
+              + CELLS_WEIGHT × L(マス数) + CLUE_SUM_WEIGHT × L(数字の合計)
+              − ROOMS_WEIGHT × L(部屋の数) − CLUED_WEIGHT × L(数字のある部屋の数)
+    L(n) = log2(1 + n) × 256 (2 のべきの間は直線。整数)
 
-## へやわけでの前提(2026-08-07 較正開始時)
+ここでは申告の ★(1〜5)を目的変数にして、重みを**非負の最小二乗**で求める。
+非負にするのは、「残りマスが多いほど難しい」「盤面が広いほど難しい」「手がかりが
+多いほどやさしい」という向きを式の形で固定するため。符号を自由にすると、隣り合う段階の
+残りマス数がよく似ているせいで、片方が負になって打ち消し合う(説明がつかなくなる)。
+固定しても当てはまりは落ちなかった。
 
-係数はすべて 1 の暫定値から始める。ぬりかべ・美術館で得た教訓をそのまま持ち込む:
+評価は 5-fold 交差検証で、**重みも ★ の境界も fold ごとに当てはめ直す**。
 
-- **手筋の発火数は難易度をほとんど説明しない**(発火数は盤面の広さで決まる)。
-  多パラメータの座標降下は過学習するので、1 つずつ走査して CV で採否を決める
-- 効くのは「手筋だけで進めなくなった時点の未確定マス数」の方
-- サイズ補正は入れない(広い盤面は実際に難しいので、補正すると信号を消す)
+やってみて分かったこと(2026-12-20、6,931 問):
 
-へやわけ固有の論点は**段階 7(解けない)が 1,342 問と多い**こと。
-ここに申告★3 が 36% 混ざっているので、STOPPED_UNKNOWN_WEIGHT の走査が
-★3 と★4-5 の分離にどう効くかが焦点になる。
+- 到達した段階を主軸にする式(以前の `段階 × 1,000,000 + 手間`)は順位相関 0.572・
+  一致 59.8%。段階の中の順序をこの式の値に替えても 0.615・62.4% で、段階を主軸に
+  するかぎり届かない
+- 残りマス数は対数で入れる。そのままだと 0.706・62.7%、平方根で 0.734・64.4%、
+  対数で 0.735・65.0%
+- 盤面の 4 つの数を外すと 0.699・62.6%。マス数だけ入れると 0.696・62.7%
+- 手筋ごとの確定マス数・呼び出し回数を全部足すと 0.766・66.0%(CV 65.5%)まで上がるが、
+  項が 37 増える。1 つずつ足しても CV は 0.4 ポイントずつしか動かないので入れていない
+- 手筋ごとの所要時間まで入れた勾配ブースティングで 0.780・67.4%。この特徴で出せる
+  上限はこのあたり
 """
 
 import random
@@ -32,226 +38,209 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from calibrate import band, fit_cuts, spearman
+from calibrate import (
+    band,
+    check_binary_did_not_change,
+    check_binary_is_fresh,
+    fit_cuts,
+    spearman,
+)
 
 HERE = Path(__file__).parent
 BIN = HERE / "rust/target/release/heyawake"
 CORPUS = HERE / "testdata/corpus.tsv"
-
-def check_binary_is_fresh():
-    """ソースより古いバイナリで測るのを防ぐ。
-
-    room_capacity を却下した回に、`cargo test` だけしてビルドを忘れ、
-    削除したはずの手筋が入ったバイナリで較正を一度まるごと走らせた。
-    測定結果は「いつのコードのものか」が言えなければ意味がない。
-    """
-    if not BIN.exists():
-        sys.exit(f"バイナリがありません: {BIN}\n  cargo build --release --manifest-path rust/Cargo.toml")
-    built = BIN.stat().st_mtime
-    newer = [
-        p for p in (HERE / "rust/src").rglob("*.rs") if p.stat().st_mtime > built
-    ]
-    if newer:
-        names = ", ".join(p.name for p in sorted(newer)[:5])
-        sys.exit(
-            f"バイナリがソースより古いです({len(newer)} ファイル: {names})\n"
-            f"  cargo build --release --manifest-path rust/Cargo.toml"
-        )
-    return built
-
-
-def check_binary_did_not_change(built_before):
-    """走っている最中に別のビルドで差し替えられていないかを見る。
-
-    較正の途中で係数を変えてビルドし直し、前半と後半で別のバイナリの結果を
-    混ぜたことがある。開始時のチェックだけでは防げない。
-    """
-    if BIN.stat().st_mtime != built_before:
-        sys.exit(
-            "\n⚠ 実行中にバイナリが差し替わりました。結果は前半と後半で"
-            "別のコードのものが混ざっているので破棄してください。"
-        )
-
 CACHE = HERE / "testdata/features.tsv"
 
-LEVEL_SCALE = 1_000_000
-
-# reasons.rs の weight()。較正しても改善しなかったので暫定値のまま。
-CURRENT = {
-    "部屋の黒が数字ぶん": 1,
-    "部屋の残りが必要黒数ぶん": 1,
-    "黒マスの隣": 1,
-    "部屋のどの置き方でも黒": 1,
-    "部屋のどの置き方でも白": 1,
-    "白の三部屋連続を止める黒": 1,
-    "白を分断する位置": 1,
-}
-REASONS = list(CURRENT)
-
-# difficulty.rs の係数。走査するのはこちら。
-EXTRA = {
-    "TRIAL_DEDUCTION_COST": 10,
-    "PURE_UNKNOWN_WEIGHT": 20,
-    "NESTED_TRIAL_COST": 0,
-    "SHALLOW_UNKNOWN_WEIGHT": 60,
-    "STOPPED_UNKNOWN_WEIGHT": 60,
-}
-GRID = {
-    "TRIAL_DEDUCTION_COST": [0, 5, 10, 20, 40, 60, 100, 160, 240],
-    "PURE_UNKNOWN_WEIGHT": [0, 2, 4, 6, 8, 10, 12, 15, 20, 25, 30, 40],
-    "NESTED_TRIAL_COST": [0, 1, 2, 4, 8, 16, 40, 80, 160],
-    "SHALLOW_UNKNOWN_WEIGHT": [0, 10, 20, 40, 60, 90, 120, 180, 250, 350],
-    "STOPPED_UNKNOWN_WEIGHT": [0, 15, 30, 45, 60, 90, 120, 180, 240, 320],
-}
-SEEDS = (1, 2, 3, 4, 5, 6, 7)
+TIERS = 12
+# 当てはめに使う段階。段階 12 で止まる問題はコーパスにないので外す。
+FITTED_TIERS = 11
+STAR = 1_000_000
 
 
-def collect(timeout=90, jobs=8):
+def log_units(n):
+    """difficulty.rs の `log_units` と同じ値。"""
+    value = max(0, n) + 1
+    power = value.bit_length() - 1
+    return power * 256 + (((value - (1 << power)) << 8) >> power)
+
+
+def collect(jobs, timeout=120):
     rows = [line.split("\t") for line in CORPUS.read_text().strip().split("\n")]
 
     def one(row):
         pid, declared, code = row
         try:
             out = subprocess.run(
-                [str(BIN), "solve", code], capture_output=True, text=True, timeout=timeout
+                [str(BIN), "solve", code, "--no-count"],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
             ).stdout
         except subprocess.TimeoutExpired:
             return None
-        counts = {}
-        status = unknown = None
-        deductions = pure = nested = shallow = 0
-        level = 1
+        found = {}
         for line in out.splitlines():
             parts = line.split()
-            if not parts:
-                continue
-            if parts[0] == "STATUS":
-                status = parts[1]
-            elif parts[0] == "UNKNOWN":
-                unknown = int(parts[1])
-            elif parts[0] == "LEVEL":
-                level = int(parts[1])
-            elif parts[0] == "TRIAL":
-                deductions, nested, pure, shallow = (int(x) for x in parts[1:5])
-            elif line.startswith("  ") and len(parts) == 2 and parts[1].isdigit():
-                counts[parts[0]] = int(parts[1])
-        if status is None or unknown is None:
+            if parts and parts[0] in ("STATUS", "LEVEL", "BOARD", "STALL"):
+                found[parts[0]] = parts[1:]
+        if len(found) < 4:
             return None
+        cols, rows_, rooms, clued, clue_sum = (int(x) for x in found["BOARD"])
         return (
-            pid, int(declared), status, unknown, deductions, pure, nested, shallow,
-            level, counts,
+            [pid, int(declared), found["STATUS"][0], int(found["LEVEL"][0])]
+            + [cols * rows_, clue_sum, rooms, clued]
+            + [int(x) for x in found["STALL"]]
         )
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         return [r for r in pool.map(one, rows) if r is not None]
 
 
-HEAD = [
-    "id", "declared", "status", "unknown", "deductions", "pure", "nested",
-    "shallow", "level",
+HEAD = ["id", "declared", "status", "level", "cells", "clue_sum", "rooms", "clued"] + [
+    f"stall{n}" for n in range(1, TIERS + 1)
 ]
 
 
 def save(features):
-    lines = ["\t".join(HEAD + REASONS)]
-    for pid, declared, status, unknown, ded, pure, nested, shallow, level, counts in features:
-        lines.append(
-            "\t".join(
-                [pid, str(declared), status, str(unknown), str(ded), str(pure),
-                 str(nested), str(shallow), str(level)]
-                + [str(counts.get(r, 0)) for r in REASONS]
-            )
-        )
-    CACHE.write_text("\n".join(lines) + "\n")
+    CACHE.write_text(
+        "\t".join(HEAD) + "\n" + "".join("\t".join(map(str, r)) + "\n" for r in features)
+    )
 
 
 def load():
-    lines = CACHE.read_text().strip().split("\n")
-    reasons = lines[0].split("\t")[len(HEAD) :]
-    out = []
-    for line in lines[1:]:
-        f = line.split("\t")
-        counts = {r: int(v) for r, v in zip(reasons, f[len(HEAD) :])}
-        out.append(
-            (f[0], int(f[1]), f[2], int(f[3]), int(f[4]), int(f[5]), int(f[6]), int(f[7]),
-             int(f[8]), counts)
-        )
-    return out
+    features = []
+    for line in CACHE.read_text().strip().split("\n")[1:]:
+        c = line.split("\t")
+        features.append([c[0], int(c[1]), c[2], int(c[3])] + [int(x) for x in c[4:]])
+    return features
 
 
-def score(row, extra, weights=CURRENT):
-    _, _, status, unknown, deductions, pure, nested, shallow, level, counts = row
-    work = sum(weights[r] * c for r, c in counts.items() if r in weights)
-    work += extra["TRIAL_DEDUCTION_COST"] * deductions
-    work += extra["PURE_UNKNOWN_WEIGHT"] * pure
-    work += extra["NESTED_TRIAL_COST"] * nested
-    work += extra["SHALLOW_UNKNOWN_WEIGHT"] * shallow
-    if status != "COMPLETED":
-        work += extra["STOPPED_UNKNOWN_WEIGHT"] * unknown
-    # 段階が主、手間が従(difficulty.rs と同じ形)
-    return (level - 1) * LEVEL_SCALE + min(work, LEVEL_SCALE - 1)
+def design(row):
+    """1 問の説明変数。引く項(部屋の数・数字のある部屋の数)は符号を反転しておく。"""
+    cells, clue_sum, rooms, clued = row[4:8]
+    stall = row[8 : 8 + FITTED_TIERS]
+    return [log_units(n) for n in stall] + [
+        log_units(cells),
+        log_units(clue_sum),
+        -log_units(rooms),
+        -log_units(clued),
+    ]
 
 
-def train_agreement(rows, extra):
-    return fit_cuts([(score(r, extra), r[1]) for r in rows])
+NAMES = [f"stall{n}" for n in range(1, FITTED_TIERS + 1)] + [
+    "cells",
+    "clue_sum",
+    "-rooms",
+    "-clued",
+]
 
 
-def cross_validate(rows, extra, seeds=SEEDS):
-    """各 fold でバンド境界だけ引き直す。係数は動かさない。"""
-    out = []
-    for seed in seeds:
-        shuffled = rows[:]
-        random.Random(seed).shuffle(shuffled)
-        accs = []
-        for f in range(5):
-            test = shuffled[f::5]
-            train = [r for i, r in enumerate(shuffled) if i % 5 != f]
-            cuts, _ = train_agreement(train, extra)
-            accs.append(sum(1 for r in test if band(score(r, extra), cuts) == r[1]) / len(test))
-        out.append(sum(accs) / 5)
-    return out
+def fit(rows):
+    """非負の最小二乗。切片は自由。座標降下で解く(変数は 15 個)。"""
+    xs = [design(r) for r in rows]
+    ys = [float(r[1]) for r in rows]
+    n, k = len(xs), len(xs[0])
+    mean_x = [sum(x[j] for x in xs) / n for j in range(k)]
+    mean_y = sum(ys) / n
+    gram = [[0.0] * k for _ in range(k)]
+    moment = [0.0] * k
+    for x, y in zip(xs, ys):
+        centred = [x[j] - mean_x[j] for j in range(k)]
+        dy = y - mean_y
+        for a in range(k):
+            ca = centred[a]
+            if ca == 0.0:
+                continue
+            moment[a] += ca * dy
+            row = gram[a]
+            for b in range(a, k):
+                row[b] += ca * centred[b]
+    for a in range(k):
+        for b in range(a):
+            gram[a][b] = gram[b][a]
+    w = [0.0] * k
+    for _ in range(20_000):
+        moved = 0.0
+        for j in range(k):
+            if gram[j][j] <= 0.0:
+                continue
+            rest = moment[j] - sum(gram[j][i] * w[i] for i in range(k) if i != j)
+            new = max(0.0, rest / gram[j][j])
+            moved = max(moved, abs(new - w[j]))
+            w[j] = new
+        if moved < 1e-13:
+            break
+    base = mean_y - sum(w[j] * mean_x[j] for j in range(k))
+    weights = [round(v * STAR) for v in w]
+    return weights, round(base * STAR)
 
 
-def scan(rows, extra):
-    """1 係数ずつ走査して、訓練一致率と CV 一致率を並べて出す。
+def score(row, weights, base):
+    return max(0, base + sum(wj * xj for wj, xj in zip(weights, design(row))))
 
-    採るかどうかは目で決める。CV が平坦な高原になっていたら、その真ん中を採る。
-    最大値をそのまま採るとシードの揺らぎを拾う。
-    """
-    for name, values in GRID.items():
-        keep = extra[name]
-        print(f"\n{name}  (現在 {keep})")
-        print("     値    訓練一致    CV一致(5シード平均)")
-        for value in values:
-            extra[name] = value
-            cuts, agree = train_agreement(rows, extra)
-            cvs = cross_validate(rows, extra)
-            mark = "  ←現在" if value == keep else ""
-            print(
-                f"  {value:5d}    {agree / len(rows):6.1%}      {sum(cvs) / len(cvs):6.2%}{mark}"
-            )
-        extra[name] = keep
+
+def report(rows, weights, base, label):
+    pairs = [(score(r, weights, base), r[1]) for r in rows]
+    cuts, agree = fit_cuts(pairs)
+    near = sum(1 for p, d in pairs if abs(band(p, cuts) - d) <= 1)
+    rho = spearman([p for p, _ in pairs], [d for _, d in pairs])
+    print(
+        f"{label}: Spearman {rho:.4f}  完全一致 {agree / len(rows):.1%}"
+        f"  ±1 以内 {near / len(rows):.1%}"
+    )
+    return cuts, pairs
+
+
+def cross_validate(rows):
+    shuffled = rows[:]
+    random.Random(1).shuffle(shuffled)
+    hits, rhos = [], []
+    for fold in range(5):
+        test = shuffled[fold::5]
+        train = [r for i, r in enumerate(shuffled) if i % 5 != fold]
+        weights, base = fit(train)
+        cuts, _ = fit_cuts([(score(r, weights, base), r[1]) for r in train])
+        scores = [score(r, weights, base) for r in test]
+        hits.append(sum(1 for s, r in zip(scores, test) if band(s, cuts) == r[1]) / len(test))
+        rhos.append(spearman(scores, [r[1] for r in test]))
+    print(
+        f"5-fold CV(重みも境界も当てはめ直す): 一致 {sum(hits) / 5:.1%}"
+        f"  Spearman {sum(rhos) / 5:.4f}"
+    )
 
 
 def main():
-    args = sys.argv[1:]
-    if "--refresh" in args or not CACHE.exists():
-        print("全問を解いて特徴量を集めています…")
-        save(collect())
+    jobs = int(sys.argv[sys.argv.index("--jobs") + 1]) if "--jobs" in sys.argv else 8
+    if "--refresh" in sys.argv or not CACHE.exists():
+        built = check_binary_is_fresh()
+        features = collect(jobs)
+        check_binary_did_not_change(built)
+        save(features)
+        print(f"{len(features)} 問を集めて {CACHE.name} に保存")
     rows = load()
-    extra = dict(EXTRA)
-    cuts, agree = train_agreement(rows, extra)
-    cvs = cross_validate(rows, extra)
-    sp = spearman([score(r, extra) for r in rows], [r[1] for r in rows])
-    print(f"{len(rows)} 問  (完解 {sum(1 for r in rows if r[2] == 'COMPLETED')})")
-    print(
-        f"現在の係数: 訓練一致 {agree / len(rows):.1%}  "
-        f"CV {sum(cvs) / len(cvs):.2%}  Spearman {sp:.4f}  バンド {cuts}"
-    )
-    scan(rows, extra)
+    print(f"{len(rows)} 問")
+
+    weights, base = fit(rows)
+    cuts, pairs = report(rows, weights, base, "全問で当てはめ")
+    cross_validate(rows)
+
+    stall = weights[:FITTED_TIERS] + [weights[FITTED_TIERS - 1]] * (TIERS - FITTED_TIERS)
+    cells, clue_sum, rooms, clued = weights[FITTED_TIERS:]
+    print("\ndifficulty.rs に写す値")
+    print(f"  STALL_WEIGHTS = {stall}")
+    print(f"  CELLS_WEIGHT = {cells}  CLUE_SUM_WEIGHT = {clue_sum}")
+    print(f"  ROOMS_WEIGHT = {rooms}  CLUED_WEIGHT = {clued}")
+    print(f"  BASE = {base}")
+    print(f"  境界(1.5 / 2.5 / 3.5 / 4.5) = {cuts}")
+    print(f"  スコアの最大 = {max(p for p, _ in pairs)}")
+
+    print("\n申告(行)と推定(列)")
+    table = [[0] * 5 for _ in range(5)]
+    for p, d in pairs:
+        table[d - 1][band(p, cuts) - 1] += 1
+    for d, line in enumerate(table, 1):
+        print(f"  ★{d}: " + "".join(f"{v:6d}" for v in line))
 
 
 if __name__ == "__main__":
-    _built = check_binary_is_fresh()
     main()
-    check_binary_did_not_change(_built)

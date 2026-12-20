@@ -1,9 +1,7 @@
 export function resolveEngine(url, engine = "auto") {
-  if (engine !== "auto") return engine;
-  const m = /numlin\/(\d+)\/(\d+)\//.exec(url || "");
-  if (!m) return "sat";
-  // 400 マス以下は行走査 DFS が最速。それより大きい盤面は DFS と SAT を並走させる（solver-kit#15）
-  return Number(m[1]) * Number(m[2]) <= 400 ? "dfs" : "portfolio";
+  // 自動はハイブリッド: 行走査 DFS と協調 SAT を並走させ、先に結論を出した方を採る。
+  // 400 マス以下では DFS を先に始め、SAT は少し待ってから加える（numlin/portfolio.js の PORTFOLIO_SAT）。
+  return engine === "auto" ? "portfolio" : engine;
 }
 
 export function snapThreads(target) {

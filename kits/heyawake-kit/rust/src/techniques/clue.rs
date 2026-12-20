@@ -17,25 +17,25 @@ pub fn clue(answer: &mut AnswerMethods<'_>) -> Status {
             .iter()
             .filter(|&&index| answer.answer.is_black(index))
             .count() as i32;
-        let unknown: Vec<usize> = cells
+        let unknown = cells
             .iter()
-            .copied()
-            .filter(|&index| answer.answer.is_unknown(index))
-            .collect();
-        if black > want || black + (unknown.len() as i32) < want {
+            .filter(|&&i| answer.answer.is_unknown(i))
+            .count();
+        if black > want || black + (unknown as i32) < want {
             return Status::Broken;
         }
         let fill = if black == want {
             Some((CellState::White, CLUE_FULL))
-        } else if black + unknown.len() as i32 == want {
+        } else if black + unknown as i32 == want {
             Some((CellState::Black, CLUE_SATURATED))
         } else {
             None
         };
         if let Some((state, reason)) = fill {
-            result = merge_status(result, answer.set_many(unknown, state, reason));
-            if result == Status::Broken {
-                return result;
+            for &cell in cells {
+                if answer.answer.is_unknown(cell) {
+                    result = merge_status(result, answer.set(cell, state, reason));
+                }
             }
         }
     }

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const sampleFixtures = JSON.parse(await readFile(new URL("./fixtures/samples.json", import.meta.url), "utf8"));
 const base = process.env.BASE || "http://localhost:8964/";
 const profile = await mkdtemp(root + ".numlin-chrome-");
 const chrome = spawn(process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", [
@@ -78,6 +79,10 @@ try {
   await send("Runtime.enable"); await send("Page.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.testSamples=${JSON.stringify({ numlin: sampleFixtures.numlin, yajilin: [sampleFixtures.kit.yajilin], sudoku: [sampleFixtures.kit.sudoku] })};
+    // Fills the URL field and submits, as a visitor would.
+    window.solveSample=(kind,i=0)=>{const input=document.querySelector('#url');input.value=window.testSamples[kind][i];
+      input.dispatchEvent(new Event('input'));document.querySelector('#form').requestSubmit();};
     window.testWorkers=[]; window.testMessages=[]; const NativeWorker=window.Worker;
     window.Worker=class extends NativeWorker {
       constructor(url,options) { super(url,options); this.testUrl=String(url); this.testTerminated=false; window.testWorkers.push(this); }
@@ -86,14 +91,14 @@ try {
     };
   ` });
   await send("Page.navigate", { url: base + "index.html?lang=ja" });
-  await until("document.readyState === 'complete' && document.querySelectorAll('.example[data-url*=numlin]').length === 2");
+  await until("document.readyState === 'complete' && !!document.querySelector('#form') && !document.querySelector('#solve').disabled");
   await evaluate(`window.progress=[];new MutationObserver(()=>window.progress.push(document.querySelector('#solve-progress').textContent)).observe(document.querySelector('#solve-progress'),{childList:true})`);
-  const samples = await evaluate("[...document.querySelectorAll('.example[data-url*=numlin]')].map(a=>a.dataset.url)");
-  // Engine and workers default to "auto" (engine by board size, <= 400 cells: DFS); the SAT cases below pick SAT explicitly.
+  const samples = sampleFixtures.numlin;
+  // Engine and workers default to "auto" (hybrid: DFS and SAT side by side); the SAT cases below pick SAT explicitly.
   await evaluate("document.querySelector('[name=engine][value=sat]').click()");
   for (let i = 0; i < samples.length; i++) {
     if (i === 1 && process.env.SKIP_LARGE) continue;
-    await evaluate(`document.querySelectorAll('.example[data-url*=numlin]')[${i}].click()`);
+    await evaluate(`solveSample('numlin',${i})`);
     await until("!document.querySelector('#solve').disabled");
     const result = await evaluate(state);
     assert.equal(result.label, "唯一解"); assert.equal(result.stars, 0);
@@ -127,7 +132,7 @@ try {
     console.log(JSON.stringify({test: `portfolio ${layout}`, ...r}));
   }
   await evaluate(`import('./numlin/scheduler.js').then(m=>{Object.assign(m.defaults,${JSON.stringify(originalPortfolio)})})`);
-  // Boards over 400 cells run DFS and SAT side by side under the auto engine (solver-kit#15).
+  // The auto engine runs DFS and SAT side by side; over 400 cells SAT starts at once (solver-kit#15).
   // 21x20 board with each row's pair at its two ends: unique, solved instantly by either engine.
   await evaluate("document.querySelector('[name=engine][value=auto]').click()");
   {
@@ -136,16 +141,34 @@ try {
     assert.ok(await evaluate("window.testWorkers.filter(w=>w.testUrl.includes('/numlin/')).every(w=>w.testTerminated)"));
     console.log(JSON.stringify({test: "auto portfolio 21x20", ...r}));
   }
+  // Up to 400 cells the hybrid starts with DFS and adds SAT after a delay: with a long delay no SAT
+  // worker is created, with none SAT starts at once. Both end with every worker terminated.
+  const satDelay = await evaluate("import('./numlin/core.js').then(m=>m.PORTFOLIO_SAT.sat_delay_ms)");
+  assert.equal(satDelay, 500);
+  for (const delayMs of [60000, 0]) {
+    await evaluate(`import('./numlin/core.js').then(m=>{m.PORTFOLIO_SAT.sat_delay_ms=${delayMs}})`);
+    const before = await evaluate("window.testWorkers.length");
+    const r = await submit(samples[0]);
+    assert.equal(r.label, "唯一解"); assert.ok(r.paths > 0); assert.equal(r.error, "");
+    const sat = await evaluate(`window.testWorkers.slice(${before}).filter(w=>/\\/numlin\\/worker\\.js/.test(w.testUrl)).length`);
+    const dfs = await evaluate(`window.testWorkers.slice(${before}).filter(w=>/\\/numlin\\/dfs_worker\\.js/.test(w.testUrl)).length`);
+    assert.ok(dfs > 0);
+    if (delayMs) { assert.equal(sat, 0); assert.match(r.detail, /rowscan_dfs/); } else assert.ok(sat > 0);
+    assert.ok(await evaluate("window.testWorkers.filter(w=>w.testUrl.includes('/numlin/')).every(w=>w.testTerminated)"));
+    console.log(JSON.stringify({test: `hybrid 15x15, SAT delay ${delayMs} ms, ${dfs} DFS / ${sat} SAT workers`, ...r}));
+  }
+  await evaluate(`import('./numlin/core.js').then(m=>{m.PORTFOLIO_SAT.sat_delay_ms=${satDelay}})`);
+  assert.ok(!(await evaluate("window.progress")).some(p => /NaN|undefined|null/.test(p)));
   await evaluate("document.querySelector('[name=engine][value=sat]').click()");
   const invalid = await submit("p?numlin/2/2/1");
   assert.equal(invalid.label, "中断・エラー"); assert.ok(invalid.error); assert.equal(invalid.stars, 0);
   console.log("PASS invalid URL");
   // Abort during startup and restart in the same turn: stale completions must not replace the new board.
-  await evaluate(`document.querySelectorAll('.example[data-url*=numlin]')[1].click();document.querySelector('#cancel').click()`);
+  await evaluate(`solveSample('numlin',1);document.querySelector('#cancel').click()`);
   await until("document.querySelector('#verdict .label')?.textContent === '中断・エラー'");
   assert.ok(await evaluate("window.testWorkers.filter(w=>w.testUrl.includes('/numlin/')).every(w=>w.testTerminated)"));
   console.log("PASS cancel during worker loading");
-  await evaluate(`document.querySelectorAll('.example[data-url*=numlin]')[1].click()`);
+  await evaluate(`solveSample('numlin',1)`);
   await until("window.testWorkers.some(w=>!w.testTerminated && w.testUrl.includes('/numlin/'))");
   await delay(1000);
   await evaluate("document.querySelector('#cancel').click()");
@@ -153,13 +176,13 @@ try {
   assert.equal((await evaluate(state)).label, "中断・エラー");
   assert.ok(await evaluate("window.testWorkers.filter(w=>w.testUrl.includes('/numlin/')).every(w=>w.testTerminated)"));
   console.log("PASS cancel after startup");
-  await evaluate(`document.querySelectorAll('.example[data-url*=numlin]')[1].click(); document.querySelector('.example[data-url*=yajilin]').click()`);
+  await evaluate(`solveSample('numlin',1); solveSample('yajilin')`);
   await until("!document.querySelector('#solve').disabled");
   const yajilin = await evaluate(state);
   assert.ok(yajilin.detail.includes("yajilin-kit")); assert.equal(yajilin.error, ""); assert.ok(yajilin.svg);
   assert.ok(yajilin.stars > 0); assert.ok(!yajilin.hidden);
   console.log(JSON.stringify({ test: "switch to yajilin", ...yajilin }));
-  await evaluate(`document.querySelector('.example[data-url*=yajilin]').click();document.querySelectorAll('.example[data-url*=numlin]')[0].click()`);
+  await evaluate(`solveSample('yajilin');solveSample('numlin',0)`);
   await until("!document.querySelector('#solve').disabled");
   assert.equal((await evaluate(state)).label, "唯一解");
   console.log("PASS switch back to Numberlink");
@@ -190,7 +213,7 @@ try {
   const chooseThreads = async n => evaluate(`document.querySelector('[name=threads][value="${n}"]').click()`);
   const detailsMap = `Object.fromEntries([...document.querySelectorAll('#detail dt')].map(dt=>[dt.textContent,dt.nextElementSibling.textContent]))`;
   const allStopped = "window.testWorkers.filter(w=>w.testUrl.includes('/numlin/')).every(w=>w.testTerminated)";
-  await evaluate(`document.querySelector('#url').value=document.querySelector('.example[data-url*=sudoku]').dataset.url;document.querySelector('#url').dispatchEvent(new Event('input'))`);
+  await evaluate(`document.querySelector('#url').value=testSamples.sudoku[0];document.querySelector('#url').dispatchEvent(new Event('input'))`);
   assert.equal(await evaluate("document.querySelector('#numlin-settings').hidden"), true);
   assert.equal(await evaluate("document.querySelector('#numlin-options').hidden"), true);
   await evaluate(`document.querySelector('#url').value=${JSON.stringify(samples[0])};document.querySelector('#url').dispatchEvent(new Event('input'))`);
@@ -217,7 +240,7 @@ try {
   const workersBeforeLanguageSwitch = await evaluate("testWorkers.length");
   await evaluate("document.querySelector('[name=language][value=en]').click()");
   assert.equal(await evaluate("document.querySelector('#solve').textContent"), "Solve");
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('[name=engine]')].map(i=>i.nextElementSibling.textContent)"), ["Auto", "Parallel SAT", "Row-scan DFS"]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[name=engine]')].map(i=>i.nextElementSibling.textContent)"), ["Hybrid", "Parallel SAT", "Row-scan DFS"]);
   const englishDfs = await evaluate(state);
   assert.equal(englishDfs.label, "Unique solution"); assert.ok(englishDfs.detail.includes("Engine"));
   assert.equal(await evaluate("document.documentElement.lang"), "en");
@@ -236,7 +259,7 @@ try {
   }
 
   // Poll the visible continuation estimate, including when SKIP_LARGE omits the SAT run.
-  await evaluate(`window.dfs20Progress=[];window.testMessages=[];document.querySelectorAll('.example[data-url*=numlin]')[1].click()`);
+  await evaluate(`window.dfs20Progress=[];window.testMessages=[];solveSample('numlin',1)`);
   await until(`(()=>{
     window.dfs20Progress.push(document.querySelector('#solve-progress').textContent);
     return !document.querySelector('#solve').disabled;
@@ -326,7 +349,7 @@ try {
   console.log("PASS DFS API, worker clamp, pre-abort, invalid input, startup failure");
 
   for (const loaded of [false, true]) {
-    await evaluate(`window.testMessages=[];document.querySelectorAll('.example[data-url*=numlin]')[1].click();${loaded ? "" : "document.querySelector('#cancel').click()"}`);
+    await evaluate(`window.testMessages=[];solveSample('numlin',1);${loaded ? "" : "document.querySelector('#cancel').click()"}`);
     if (loaded) {
       await until("testWorkers.some(w=>!w.testTerminated && w.testUrl.includes('/dfs_worker.js'))");
       await until("testMessages.some(m=>m.data.type==='dfs' && m.url.includes('/dfs_worker.js'))");
@@ -388,11 +411,11 @@ try {
   console.log("PASS thread toggles 1/2/4/8 and snapping of out-of-range requests");
 
   await chooseEngine("dfs");
-  await evaluate(`document.querySelectorAll('.example[data-url*=numlin]')[1].click();document.querySelector('.example[data-url*=yajilin]').click()`);
+  await evaluate(`solveSample('numlin',1);solveSample('yajilin')`);
   await until("!document.querySelector('#solve').disabled");
   assert.ok((await evaluate(state)).detail.includes("yajilin-kit")); assert.ok(await evaluate(allStopped));
   assert.equal(await evaluate("document.querySelector('#numlin-options').hidden"), true);
-  await evaluate(`document.querySelectorAll('.example[data-url*=numlin]')[0].click()`);
+  await evaluate(`solveSample('numlin',0)`);
   await until("!document.querySelector('#solve').disabled");
   assert.equal((await evaluate(state)).label, "唯一解");
   console.log("PASS switch between DFS and other puzzles");
@@ -402,7 +425,7 @@ try {
   await evaluate("document.querySelector('[name=language][value=en]').click()");
   assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
   await evaluate("document.querySelector('[name=language][value=ja]').click()");
-  await evaluate(`document.querySelectorAll('.example[data-url*=numlin]')[1].click();window.dispatchEvent(new Event('pagehide'))`);
+  await evaluate(`solveSample('numlin',1);window.dispatchEvent(new Event('pagehide'))`);
   await until("!document.querySelector('#solve').disabled");
   assert.ok(await evaluate("window.testWorkers.filter(w=>w.testUrl.includes('/numlin/')).every(w=>w.testTerminated)"));
   console.log("PASS mobile layout and pagehide cleanup");
@@ -429,20 +452,20 @@ try {
   }
   console.log("PASS language precedence, persistence, navigator fallback and unavailable storage");
 
-  // Auto engine by board size (<= 400 cells -> DFS, larger -> DFS and SAT in parallel), auto workers, settings panel behind the gear.
+  // Auto engine is the hybrid at every board size, auto workers, settings panel behind the gear.
   await evaluate("localStorage.removeItem('numlin-engine'); localStorage.removeItem('numlin-threads')");
   await navigate("");
   const typeUrl = url => evaluate(`document.querySelector('#url').value=${JSON.stringify(url)}; document.querySelector('#url').dispatchEvent(new Event('input')); document.querySelector('#form').dataset.autoEngine`);
   assert.equal(await evaluate("document.querySelector('#form').elements.engine.value"), "auto");
   assert.equal(await evaluate("document.querySelector('#form').elements.threads.value"), "auto");
-  assert.equal(await typeUrl("https://puzz.link/p?numlin/20/20/zz"), "dfs");
+  assert.equal(await typeUrl("https://puzz.link/p?numlin/20/20/zz"), "portfolio");
   assert.equal(await evaluate("document.querySelector('#numlin-settings').hidden"), false);
   assert.equal(await evaluate("document.querySelector('#numlin-options').hidden"), true);
   await evaluate("document.querySelector('#numlin-settings').click()");
   assert.equal(await evaluate("document.querySelector('#numlin-options').hidden"), false);
   assert.ok(["4","8"].includes(await evaluate("document.querySelector('#form').dataset.autoThreads")));
   assert.equal(await typeUrl("https://puzz.link/p?numlin/25/25/zz"), "portfolio");
-  assert.equal(await typeUrl("https://puzz.link/p?numlin/15/15/zz"), "dfs");
+  assert.equal(await typeUrl("https://puzz.link/p?numlin/15/15/zz"), "portfolio");
   await chooseEngine("sat");
   assert.equal(await typeUrl("https://puzz.link/p?numlin/10/10/zz"), "sat");
   await evaluate("document.querySelector('#numlin-settings').click()");
@@ -452,7 +475,7 @@ try {
   assert.equal(await evaluate("document.querySelector('#numlin-options').hidden"), false);
   await navigate("");
   assert.equal(await evaluate("document.querySelector('#form').elements.engine.value"), "dfs");
-  console.log("PASS auto engine by board size, auto workers, gear toggles the settings panel, query override wins");
+  console.log("PASS auto engine is the hybrid, auto workers, gear toggles the settings panel, query override wins");
   assert.deepEqual(exceptions, []);
   console.log(JSON.stringify({ browser: version.Browser, node: process.version, status: "PASS" }));
 } finally {

@@ -121,14 +121,6 @@ $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
   await solve($("url").value);
 });
-for (const a of document.querySelectorAll(".example")) {
-  a.addEventListener("click", async (e) => {
-    e.preventDefault();
-    $("url").value = a.dataset.url;
-    updateNumlinOptions();
-    await solve(a.dataset.url);
-  });
-}
 
 async function solve(input) {
   const text = input.trim();
@@ -191,6 +183,7 @@ function render(r) {
   else if (r.kind === "nurikabe") renderNurikabe(r);
   else if (r.kind === "akari") renderAkari(r);
   else if (r.kind === "masyu") renderMasyu(r);
+  else if (r.kind === "heyawake") renderHeyawake(r);
   else if (r.kind === "numlin") renderNumlin(r);
   else renderYajilin(r);
   $("output").hidden = false;
@@ -302,7 +295,7 @@ function renderNumlin(r) {
   details([
     [t("board_size"), r.width ? `${r.width}×${r.height}` : "—"],
     [t("answers_limit"), complete ? r.detour || r.engine === "dfs" && r.answers >= 2 ? t("at_least_two") : String(r.answers) : t("search_incomplete", { n: Math.min(r.answers, 2) })],
-    ...(r.engine === "dfs" ? [] : [[t("winner"), r.winner === "plain" ? t("plain_sat") : r.winner === "cubes" ? t("cube_split") : "—"]]),
+    ...(r.engine === "dfs" ? [] : [[t("winner"), r.winner === "plain" ? t("plain_sat") : r.winner === "cubes" ? t("cube_split") : r.winner === "coop" ? t("coop_sat") : "—"]]),
     [t("elapsed"), `${(r.wall_ms / 1000).toFixed(3)} s`],
     [t("workers"), r.threads],
     ...(r.engine === "dfs" ? [
@@ -598,6 +591,79 @@ function renderMasyu(r) {
     [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
     [t("engine"), "masyu-kit"],
   ]);
+}
+
+/**
+ * へやわけ。黒マスは塗り、白と確定したマスは点、部屋の境界は太線。
+ *
+ * ほかのキットと違い、難易度は「使った手筋の段階」を主軸にしていない
+ * (段階ごとの止まり方と盤面の大きさから出す)。だからスコアは全体をそのまま見せる。
+ */
+function renderHeyawake(r) {
+  replaceBoard(r);
+
+  let tone = "";
+  let starCount = null;
+  let label;
+  const notes = [];
+  if (r.solutions === "0") {
+    tone = "bad"; label = t("none_short");
+  } else if (r.solutions === "2+") {
+    tone = "bad"; label = t("multiple_short");
+  } else {
+    const rating = r.rating_hundredths != null ? r.rating_hundredths / 100 : null;
+    starCount = rating != null ? Math.round(rating) : null;
+    label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
+    notes.push(heyawakeLevelLabel(r.level));
+    if (r.solutions === "?") {
+      tone = "warn";
+      notes.push(t("uniqueness_stopped"));
+    }
+    if (r.status === "STOPPED") {
+      tone = "warn";
+      notes.push(t(filled(r, "remaining_cells"), { n: r.unknown }));
+    }
+  }
+  verdict({
+    starCount,
+    label,
+    sub: notes.join(" / "),
+    tone,
+    rating: starCount != null ? r.rating_hundredths / 100 : null,
+  });
+  details([
+    [t("board"), `${r.cols}×${r.rows}`],
+    [t("techniques_reached"), heyawakeLevelLabel(r.level)],
+    [t("score"), r.dp.toLocaleString()],
+    [t("solver_status"), r.status],
+    [t("solution_count"), r.solutions],
+    [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
+    [t("engine"), "heyawake-kit"],
+  ]);
+}
+
+function heyawakeLevelLabel(level) {
+  return (
+    {
+      1: t("hw_clues"),
+      2: t("hw_room_patterns"),
+      3: t("hw_three_rooms"),
+      4: t("hw_connectivity"),
+      5: t("hw_large_rooms"),
+      6: t("hw_room_cases"),
+      7: t("hw_window_cases"),
+      8: t("hw_penalty"),
+      9: t("hw_sweep"),
+      10: t("hw_board_count"),
+      11: t("hw_narrow_bands"),
+      12: t("hw_wide_bands"),
+      13: t("shallow"),
+      14: t("hw_trial_cases"),
+      15: t("nested"),
+      16: t("nested"),
+      17: t("techniques_incomplete"),
+    }[level] ?? t("unknown")
+  );
 }
 
 function masyuLevelLabel(level) {

@@ -3,15 +3,15 @@ import { CSPUZ_KINDS } from "./sdk/cspuz-kinds.js";
 export const I18N = {
   "other_cspuz_puzzles": {"ja": "その他（対応パズル一覧を参照）", "en": "Others (see supported puzzles)"},
   "supported_puzzles": {"ja": "対応パズル（日英名）", "en": "Supported puzzles (Japanese / English)"},
-  "cspuz_support": {"ja": "ナンバーリンクと、cspuz が対応する{n}種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅは難易度も推定します。", "en": "Numberlink and the {n} types supported by cspuz. Difficulty is also estimated for Sudoku, Slitherlink, Yajilin, Nurikabe, Akari and Masyu."},
+  "cspuz_support": {"ja": "ナンバーリンクと、cspuz が対応する{n}種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけは難易度も推定します。", "en": "Numberlink and the {n} types supported by cspuz. Difficulty is also estimated for Sudoku, Slitherlink, Yajilin, Nurikabe, Akari, Masyu and Heyawake."},
   "common_cells": {"ja": "確定しているマスのみ", "en": "Cells determined in all solutions"},
   "example_solution": {"ja": "解の一例", "en": "One example solution"},
   "undetermined": {"ja": "判定できず", "en": "Could not determine uniqueness"},
   "unsupported_puzzle": {"ja": "対応していないパズルです。", "en": "Unsupported puzzle type."},
 
   "lead": {
-    "ja": "puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は{total}種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。",
-    "en": "Paste a puzz.link URL to solve the puzzle, check whether its solution is unique and view the answer. {total} puzzle types are supported. For Sudoku, Slitherlink, Yajilin, Nurikabe, Akari and Masyu, difficulty is also estimated. Everything runs in your browser (WebAssembly)."
+    "ja": "puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は{total}種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。",
+    "en": "Paste a puzz.link URL to solve the puzzle, check whether its solution is unique and view the answer. {total} puzzle types are supported. For Sudoku, Slitherlink, Yajilin, Nurikabe, Akari, Masyu and Heyawake, difficulty is also estimated. Everything runs in your browser (WebAssembly)."
   },
   "solve": {
     "ja": "解く",
@@ -33,6 +33,10 @@ export const I18N = {
     "ja": "行走査DFS + 並列SAT の並走",
     "en": "Row-scan DFS and parallel SAT in parallel"
   },
+  "hybrid": {
+    "ja": "ハイブリッド",
+    "en": "Hybrid"
+  },
   "workers": {
     "ja": "ワーカー数",
     "en": "Workers"
@@ -50,20 +54,12 @@ export const I18N = {
     "en": "Auto: {engine} · {threads} workers"
   },
   "engine_hint": {
-    "ja": "20×20 以下は行走査DFS が最速（puzsq の盤面で検証）。400 マスを超える盤面は行走査DFS と並列SAT を並走させ、先に解けた方を使う。既定は盤面サイズで自動選択。",
-    "en": "Row-scan DFS is fastest up to 20×20 (verified on puzsq boards). Boards over 400 cells run row-scan DFS and parallel SAT side by side and use whichever finishes first. The default follows the board size."
-  },
-  "examples_intro": {
-    "ja": "例(数独・スリザーリンク・ヤジリンは自動生成、ぬりかべとナンバーリンク 20×20 は",
-    "en": "Examples (Sudoku, Slitherlink and Yajilin are generated; Nurikabe and 20×20 Numberlink are from "
+    "ja": "既定のハイブリッドは、行走査DFS と協調SAT（学習節を交換する並列 SAT）を並走させ、先に解けた方を使う。400 マス以下の盤面では DFS を先に始め、0.5 秒で終わらなければ SAT を加える。",
+    "en": "Hybrid, the default, runs row-scan DFS and cooperative SAT (parallel SAT workers that exchange learned clauses) side by side and uses whichever finishes first. Up to 400 cells it starts with DFS and adds SAT if DFS has not finished within 0.5 s."
   },
   "puzzle_square": {
     "ja": "パズルスクエア",
     "en": "Puzzle Square"
-  },
-  "examples_source": {
-    "ja": "の実問題。括弧内が出典):",
-    "en": "; sources are in parentheses):"
   },
   "sudoku": {
     "ja": "数独",
@@ -88,6 +84,10 @@ export const I18N = {
   "masyu": {
     "ja": "ましゅ",
     "en": "Masyu"
+  },
+  "heyawake": {
+    "ja": "へやわけ",
+    "en": "Heyawake"
   },
   "solving": {
     "ja": "解析中…",
@@ -169,6 +169,10 @@ export const I18N = {
     "ja": "2,712 問",
     "en": "2,712 puzzles"
   },
+  "heyawake_calibration": {
+    "ja": "6,931 問",
+    "en": "6,931 puzzles"
+  },
   "unsupported": {
     "ja": "未対応",
     "en": "Not supported"
@@ -176,6 +180,14 @@ export const I18N = {
   "numberlink": {
     "ja": "ナンバーリンク",
     "en": "Numberlink"
+  },
+  "news_heyawake_title": {
+    "ja": "へやわけの難易度推定に対応しました。",
+    "en": "Added Heyawake difficulty ratings."
+  },
+  "news_heyawake": {
+    "ja": "パズルスクエアの 6,931 問すべてを手筋で解き切ります。人手評価との一致は 65.0%(±1 以内 98.9%)です。",
+    "en": " Techniques solve all 6,931 Puzzle Square puzzles. Difficulty ratings match human ratings in 65.0% of cases (98.9% within one star)."
   },
   "news_numlin_title": {
     "ja": "ナンバーリンクに対応しました。",
@@ -278,16 +290,16 @@ export const I18N = {
     "en": "LogicPuzzle Solver — {total} puzzle types"
   },
   "description": {
-    "ja": "puzz.link の URL から{total}種のパズルを解き、唯一解かどうかと解答を示すソルバー。数独など6種は難易度も推定。ブラウザ内で動作。",
-    "en": "Solve {total} puzzle types from a puzz.link URL, check uniqueness and view the answer. Difficulty is also estimated for six types including Sudoku. Runs in your browser."
+    "ja": "puzz.link の URL から{total}種のパズルを解き、唯一解かどうかと解答を示すソルバー。数独など7種は難易度も推定。ブラウザ内で動作。",
+    "en": "Solve {total} puzzle types from a puzz.link URL, check uniqueness and view the answer. Difficulty is also estimated for seven types including Sudoku. Runs in your browser."
   },
   "og_title": {
     "ja": "LogicPuzzle Solver — {total}種のパズルに対応",
     "en": "LogicPuzzle Solver — {total} puzzle types"
   },
   "og_description": {
-    "ja": "puzz.link の URL から{total}種のパズルを解き、唯一解かどうかと解答を示します。数独など6種は難易度も推定。",
-    "en": "Solve {total} puzzle types from a puzz.link URL and check uniqueness. Difficulty is also estimated for six types including Sudoku."
+    "ja": "puzz.link の URL から{total}種のパズルを解き、唯一解かどうかと解答を示します。数独など7種は難易度も推定。",
+    "en": "Solve {total} puzzle types from a puzz.link URL and check uniqueness. Difficulty is also estimated for seven types including Sudoku."
   },
   "placeholder": {
     "ja": "https://puzz.link/p?sudoku/9/9/… または p?numlin/15/15/…",
@@ -296,26 +308,6 @@ export const I18N = {
   "puzzle_url": {
     "ja": "問題URL",
     "en": "Puzzle URL"
-  },
-  "source_374": {
-    "ja": "パズルスクエア #374 by K.N.Y.",
-    "en": "Puzzle Square #374 by K.N.Y."
-  },
-  "source_5505": {
-    "ja": "パズルスクエア #5505 by 結城",
-    "en": "Puzzle Square #5505 by 結城"
-  },
-  "source_3720": {
-    "ja": "パズルスクエア #3720 by mlph",
-    "en": "Puzzle Square #3720 by mlph"
-  },
-  "source_127124": {
-    "ja": "パズルスクエア #127124 by 名無し",
-    "en": "Puzzle Square #127124 by 名無し"
-  },
-  "source_2592": {
-    "ja": "パズルスクエア #2592 by willow",
-    "en": "Puzzle Square #2592 by willow"
   },
   "language": {
     "ja": "言語",
@@ -384,6 +376,10 @@ export const I18N = {
   "cube_split": {
     "ja": "cube 分割",
     "en": "Cubes"
+  },
+  "coop_sat": {
+    "ja": "協調 SAT",
+    "en": "Cooperative SAT"
   },
   "elapsed": {
     "ja": "解析時間",
@@ -524,6 +520,66 @@ export const I18N = {
   "nested": {
     "ja": "入れ子の仮置き",
     "en": "Nested assumptions"
+  },
+  "hw_clues": {
+    "ja": "数字と黒の隣接",
+    "en": "Clues and adjacent shaded cells"
+  },
+  "hw_room_patterns": {
+    "ja": "部屋の置き方",
+    "en": "Room placements"
+  },
+  "hw_three_rooms": {
+    "ja": "三連続禁",
+    "en": "Three-room rule"
+  },
+  "hw_connectivity": {
+    "ja": "分断禁",
+    "en": "Connectivity"
+  },
+  "hw_large_rooms": {
+    "ja": "大部屋と部屋の外",
+    "en": "Large rooms and their surroundings"
+  },
+  "hw_room_cases": {
+    "ja": "部屋の場合分け",
+    "en": "Room cases"
+  },
+  "hw_window_cases": {
+    "ja": "窓の場合分け",
+    "en": "Window cases"
+  },
+  "hw_penalty": {
+    "ja": "ペナルティの勘定",
+    "en": "Penalty counting"
+  },
+  "hw_sweep": {
+    "ja": "置き方の総当たり",
+    "en": "Exhaustive placements"
+  },
+  "hw_board_count": {
+    "ja": "盤面全体の勘定",
+    "en": "Whole-board counting"
+  },
+  "hw_narrow_bands": {
+    "ja": "幅 6 の帯",
+    "en": "Width-6 bands"
+  },
+  "hw_wide_bands": {
+    "ja": "全盤と広い帯",
+    "en": "Whole board and wide bands"
+  },
+  "hw_trial_cases": {
+    "ja": "仮置き+場合分け",
+    "en": "Assumptions with cases"
+  },
+  "techniques_reached": {
+    "ja": "使った手筋",
+    "en": "Techniques used"
+  },
+  "score": {
+    "ja": "スコア",
+    "en": "Score"
   },
   "clues_lamps": {
     "ja": "数字と相互照射禁",

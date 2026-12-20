@@ -133,6 +133,11 @@ export function fallbackReason(result) {
   return raw.unknown > 0 || raw.unsolved > 0 || raw.status === "STOPPED" ? "incomplete" : null;
 }
 
+// Heyawake showed one of the answers (cspuz enumeration) before it had a kit; keep that when the kit finds several.
+export function multipleReason(result, kind) {
+  return kind === "heyawake" && result.status === "ok" && result.raw.solutions === "2+" ? "multiple" : null;
+}
+
 export function shouldFallback(result) {
   return fallbackReason(result) !== null;
 }
@@ -195,7 +200,7 @@ export async function solveRaw(url, { signal, onProgress, engine = "auto", threa
       if (isKitUrl(url)) {
         result = await solveInWorker(url, controller.signal);
         result.engine = "kit";
-        const reason = fallbackReason(result);
+        const reason = fallbackReason(result) ?? multipleReason(result, kind);
         if (reason && !controller.signal.aborted) {
           result = mergeFallback(result, await solveCspuz(url, controller.signal, kind), reason);
         }

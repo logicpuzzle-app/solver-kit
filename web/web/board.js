@@ -15,6 +15,7 @@ export function boardSVG(raw, { doc = document, labels = {} } = {}) {
   const renderers = {
     sudoku: sudokuSVG, slitherlink: slitherSVG, yajilin: yajilinSVG,
     nurikabe: nurikabeSVG, akari: akariSVG, masyu: masyuSVG, numlin: numlinSVG,
+    heyawake: heyawakeSVG,
   };
   const render = renderers[raw.kind];
   if (typeof render !== "function" || !Object.hasOwn(renderers, raw.kind)) return null;
@@ -25,7 +26,7 @@ export function boardSVG(raw, { doc = document, labels = {} } = {}) {
     sudoku: ["problem", "solution"], slitherlink: ["clues", "hlines", "vlines"],
     yajilin: ["clues", "blacks", "hlines", "vlines"], nurikabe: ["clues", "blacks", "whites"],
     akari: ["cells", "lit", "empties", "lamps"], masyu: ["whites", "blacks", "hlines", "vlines"],
-    numlin: ["clues"],
+    numlin: ["clues"], heyawake: ["vborders", "hborders", "clues", "blacks", "whites"],
   };
   if (!arrays[raw.kind].every(key => Array.isArray(raw[key]))) return null;
   if (raw.kind === "numlin" && raw.answer &&
@@ -252,6 +253,68 @@ function nurikabeSVG(r, svgEl) {
   for (let i = 0; i <= r.rows; i++) {
     svg.append(svgEl("line", { x1: 0, y1: i * CELL, x2: w, y2: i * CELL, stroke: "#aaa", "stroke-width": i === 0 || i === r.rows ? 2.5 : 1 }));
   }
+  return svg;
+}
+
+function heyawakeSVG(r, svgEl) {
+  const w = r.cols * CELL;
+  const h = r.rows * CELL;
+  const svg = svgEl("svg", { viewBox: `-2 -2 ${w + 4} ${h + 4}`, width: Math.min(w, 480) });
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "#fff" }));
+
+  // 解なし・複数解のときは途中の確定マークを描かない(誤解のもとになる)
+  const drawMarks = r.solutions === "1" || r.solutions === "?";
+  const black = new Set();
+  if (drawMarks) {
+    for (const [x, y] of r.blacks) {
+      black.add(y * r.cols + x);
+      svg.append(svgEl("rect", {
+        x: x * CELL, y: y * CELL, width: CELL, height: CELL, fill: "#26262e",
+      }));
+    }
+    for (const [x, y] of r.whites) {
+      svg.append(svgEl("circle", {
+        cx: x * CELL + CELL / 2, cy: y * CELL + CELL / 2, r: 2.5, fill: "#b9b9c4",
+      }));
+    }
+  }
+
+  // 数字は部屋の左上のマスに書く。そのマスが黒なら白抜きにする。白の点とは重ねない
+  for (const [x, y, clue] of r.clues) {
+    const onBlack = black.has(y * r.cols + x);
+    if (!onBlack) {
+      svg.append(svgEl("rect", {
+        x: x * CELL + 6, y: y * CELL + 6, width: CELL - 12, height: CELL - 12, fill: "#fff",
+      }));
+    }
+    svg.append(svgEl("text", {
+      x: x * CELL + CELL / 2, y: y * CELL + CELL / 2 + 1,
+      "text-anchor": "middle", "dominant-baseline": "central",
+      "font-size": clue >= 100 ? 12 : 16, fill: onBlack ? "#f2f2f5" : "#111",
+    }, clue < 0 ? "?" : String(clue)));
+  }
+
+  for (let i = 1; i < r.cols; i++) {
+    svg.append(svgEl("line", { x1: i * CELL, y1: 0, x2: i * CELL, y2: h, stroke: "#aaa", "stroke-width": 1 }));
+  }
+  for (let i = 1; i < r.rows; i++) {
+    svg.append(svgEl("line", { x1: 0, y1: i * CELL, x2: w, y2: i * CELL, stroke: "#aaa", "stroke-width": 1 }));
+  }
+  // 部屋の境界は細い罫線の上に太線で重ねる
+  const border = { stroke: "#111", "stroke-width": 2.5, "stroke-linecap": "square" };
+  for (let y = 0; y < r.rows; y++) {
+    for (let x = 0; x + 1 < r.cols; x++) {
+      if (!r.vborders[y * (r.cols - 1) + x]) continue;
+      svg.append(svgEl("line", { x1: (x + 1) * CELL, y1: y * CELL, x2: (x + 1) * CELL, y2: (y + 1) * CELL, ...border }));
+    }
+  }
+  for (let y = 0; y + 1 < r.rows; y++) {
+    for (let x = 0; x < r.cols; x++) {
+      if (!r.hborders[y * r.cols + x]) continue;
+      svg.append(svgEl("line", { x1: x * CELL, y1: (y + 1) * CELL, x2: (x + 1) * CELL, y2: (y + 1) * CELL, ...border }));
+    }
+  }
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "none", stroke: "#111", "stroke-width": 2.5 }));
   return svg;
 }
 

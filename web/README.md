@@ -1,6 +1,6 @@
 # solver-web — LogicPuzzle Solver
 
-puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解くツール。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅは難易度も推定する。cspuz の141種は唯一性判定と解答に対応（上記6種を含む）。ナンバーリンクも解の有無・唯一性判定と解答図に対応。
+puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解くツール。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけは難易度も推定する。cspuz の141種は唯一性判定と解答に対応（上記7種を含む）。ナンバーリンクも解の有無・唯一性判定と解答図に対応。
 
 - 本番: https://solver.logicpuzzle.app
   (App Hosting URL: https://solver--puzzle-square.asia-east1.hosted.app)
@@ -10,6 +10,7 @@ puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解く�
 - ぬりかべ: `kits/nurikabe-kit`
 - 美術館: `kits/akari-kit`
 - ましゅ: `kits/masyu-kit`
+- へやわけ: `kits/heyawake-kit`(難易度 v3)
 - ナンバーリンク: cspuz_core fork の SAT cube-and-conquer / rowscan_dfs の Row-scan DFS(ともに MIT、難易度判定なし)
 - 一般パズル: cspuz_core（MIT、プリビルド済み wasm を共有）
 - 生成機能は初期スコープ外(エンジン側には存在する)
@@ -43,6 +44,14 @@ scripts/parity.mjs  ネイティブ CLI と wasm の出力一致検証
 - **スリザーリンク**: slitherlink-kit の正規化スコア DPN とバンド(1,585 問、Spearman 0.74)。
   バンド→★対応: intro/easy=★1, medium=★2, hard=★3, expert=★4, fiendish=★5。
   手詰まり時のみ探索で唯一解判定(CLI と同じ 200,000 ノード上限)。
+- **へやわけ**: heyawake-kit のスコアと puzsq 1〜5 レーティング推定(難易度モデル v3、puzsq 6,931 問、
+  完全一致 65.0%)。ほかのキットと違い、スコアは到達した手筋の段階ではなく、段階ごとの止まり方と
+  盤面の大きさから出す(`kits/heyawake-kit/README_JA.md`)。詳細欄には使った手筋の段階とスコアを出す。
+  手筋だけで解き切れなかったときは、先に探索で解の数を数える(CLI と同じ `judge`。100 マスまで
+  2,000,000 ノード、広い盤面はマス数に反比例)。仮置きで難易度を測るのは一意と分かったときだけ。
+  解が複数あるときは、キット対応の前と同じく cspuz の解の一例を表示する。数え切れなかったときは
+  cspuz に回す。コーパスを崩した 13,659 盤面と乱数の 4,000 盤面で、ネイティブの最長は 7.1 秒。
+  コーパスでいちばん重い問題は wasm で約 3 秒(ネイティブで遅い 7 問を Node の wasm で計測)。
 
 ## ビルド
 
@@ -59,7 +68,8 @@ wasm-pack build --release --target web --out-dir ../web/pkg
 npm install && npm start   # http://localhost:8964
 ```
 
-パリティ検証(数独はpuzsq較正コーパス全211問、ヤジリンはコーパスから40問サンプル):
+パリティ検証(数独はpuzsq較正コーパス全211問、ヤジリンなど各キットはコーパスから40問サンプル。
+各キットのネイティブ CLI を `cargo build --release` で作っておく):
 
 ```
 node scripts/parity.mjs <sudoku-raw.json> <results.tsv> 40
@@ -70,10 +80,17 @@ node scripts/parity.mjs <sudoku-raw.json> <results.tsv> 40
 Numberlink URL を入力すると、解くボタンの隣に設定アイコン(⚙)が出る。既定ではエンジンも
 ワーカー数も**自動**で、設定パネルはアイコンを押したときだけ開く(`?engine=` / `?threads=` が
 URL にあるときは開いた状態で表示)。
-自動のエンジンは盤面サイズで選ぶ: 400 セル以下(20×20 まで)は Row-scan DFS、それより大きい
-盤面は SAT cube-and-conquer(2026-11-07 の puzsq 20×20 以下のコーパス計測で DFS が全盤面で最速、
-25×25 の g34/pp26 では SAT が速い)。自動のワーカー数は `min(navigator.hardwareConcurrency || 4, 8)`
-を 1/2/4/8 に丸めた値。パネルのトグルは「自動 / 並列SAT / 行走査DFS」「自動 / 1 / 2 / 4 / 8」で、
+既定のエンジンは**ハイブリッド**（値は `auto`）で、Row-scan DFS と協調 SAT を並走させ、
+先に結論を出した方を採る。協調 SAT は、フロー制約つきの SAT を複数のワーカーで動かし、短い学習節を
+交換しながら、探索範囲(キューブ)を動的に割り直す。400 セル以下(20×20 まで)では DFS を先に始め、
+0.5 秒で終わらなければ SAT を加える。それより大きい盤面は両方を同時に始める。
+2026-12-14 に 20×20〜36×20 の難しい 11 盤面を合計 8 ワーカーで測った。それまでの版(400 セル以下は
+DFS のみ、フロー制約なし)は 4 盤面が 300 秒で打ち切りだった。協調 SAT を入れる前のハイブリッド
+(単体 SAT + cube + DFS)と比べると、10 盤面で速くなり、11 盤面の合計は 866 秒から 330 秒になった。
+残る 1 盤面は新旧とも DFS が解き、差は 1 割ほど。盤面ごとの値は `web/numlin/README.md` にある。
+易しい盤面は DFS が 0.2 秒前後で解く。
+自動のワーカー数は `min(navigator.hardwareConcurrency || 4, 8)`
+を 1/2/4/8 に丸めた値。パネルのトグルは「ハイブリッド / 並列SAT / 行走査DFS」「自動 / 1 / 2 / 4 / 8」で、
 パネルには自動が選ぶ組み合わせも表示する。`?engine=dfs&threads=4` で事前選択でき(`threads` は
 必ず 1/2/4/8 に丸める)、`url` も指定できる。最後の選択は localStorage の `numlin-engine` /
 `numlin-threads` に保存する("auto" も保存値になる)。
@@ -85,7 +102,13 @@ URL にあるときは開いた状態で表示)。
 `raw.canonical_answers: 1` を付ける。解答図には迂回経路を赤の破線で描く。
 
 `web/numlin.js` がページ内の Scheduler を駆動し、module Web Worker で探索する。
-SAT は選択したワーカー数で cube を探索する。既定では400セル以下(20×20まで)で
+ハイブリッドでは DFS に1個、協調 SAT に(選択したワーカー数 − 1)個を使う。DFS は8方向を1ワーカーで
+順に比較してから、有望な方向の探索を続ける。協調 SAT はワーカー 0 が探索と調整役(節の置き場と
+キューブの割り当て)を兼ね、ワーカー間のやり取りは postMessage で行う(SharedArrayBuffer は使わない)。
+ワーカー数が 1 のときは、400 セル以下なら DFS を 0.5 秒動かしてから SAT に引き継ぎ、それより大きい
+盤面は最初から SAT を使う。結果のワーカー数は同時に動く上限で、SAT を始める前に DFS が解いたときは
+DFS の分だけになる。
+「並列SAT」を選ぶと、選択したワーカー数で cube を探索する。400セル以下(20×20まで)では
 単体 SAT Worker を1個追加し、即時に競争させる(layout C)。それより大きい盤面は
 cube のみ(layout A)。結果のワーカー数は追加分を含む実際の作成数を表示する。
 DFS は8方向を比較して有望な方向の探索を継続する。選択したワーカー数は並列に
@@ -103,16 +126,18 @@ SAT は既定の shortcut 正規化・strong cube rules・wedge SAT rules に基
 
 - SAT: **cspuz_core fork · SAT cube-and-conquer (MIT)**。2026-11-07 から cube の釣り合い検証は
   2 分割ではなく 32 子の分割推定と DFS 進捗率推定で行う(隠れた大きな cube を実行前に割る)。
+  2026-12-14 から 225 セル以上の盤面で冗長なフロー制約を加える(`--flow auto`)。
   `web/numlin/LICENSE-cspuz_core.txt` に上流およびSATバックエンドのライセンスを同梱。
-  `numlin_web/build.sh --sat-only` でプリビルドし、`numlin_web/www/` から
-  `scheduler.js`、`worker.js`、`answer.js`、`cspuz_solver_backend.js`、
-  `cspuz_solver_backend.wasm` をまとめて `web/numlin/` にコピーする。
-- DFS: **rowscan_dfs · Row-scan DFS (MIT, wand125)**。
-  公開リポジトリ https://github.com/wand125/rowscan_dfs をソースとし、
-  `numlin_web/build.sh --dfs-only` でプリビルドする。`numlin_web/www/` から
-  `dfs_solver.js`、`dfs_solver.wasm`、`dfs_worker.js`、`dfs_scheduler.js` を
-  `web/numlin/` にコピーし、`cmp` で一致を確認する。
+- DFS: **rowscan_dfs · Row-scan DFS (MIT, wand125)**。2026-12-14 から方向比較中の断片カットと
+  外周の予約(`race-cut`・`rim-owners`)が既定で有効。
   `rowscan_dfs/LICENSE` を `web/numlin/LICENSE-rowscan_dfs.txt` に同梱する。
+
+エンジンのファイルは公開リポジトリ https://github.com/wand125/numlin-solver の `web/` から取る。
+ソースの版は `web/README.md` の表にある(現在は cspuz_core `5402d1e`、rowscan_dfs `ffceba7`)。
+`web/build.sh` で2つの wasm をプリビルドし、`web/www/` から `scheduler.js`、`worker.js`、
+`cspuz_solver_backend.js`、`cspuz_solver_backend.wasm`、`dfs_solver.js`、`dfs_solver.wasm`、
+`dfs_worker.js`、`dfs_scheduler.js` をまとめて `web/numlin/` にコピーし、`cmp` で一致を確認する。
+`answer.js` は SDK 用の描画オプションを足してあるので上書きしない。
 
 ビルドは `nice -n 15`、Cargo 4 jobs。コピーしたエンジンファイルを直接編集しない。
 ライセンスも再確認し、ローカルサーバーでmodule Worker・解答図・中断を検証する。
@@ -157,9 +182,12 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.3.0"`）。
+- `VERSION`: SDK のバージョン文字列（現在 `"1.5.0"`）。1.5.0 でへやわけが難易度つきの `kit` に
+  なった（それまでは `cspuz`。引数と結果の形は同じ）。1.4.0 でナンバーリンクの `engine: "auto"` が
+  全サイズでハイブリッドになった（引数と結果の形は 1.3.0 と同じ。協調 SAT が解いたときは
+  `raw.winner` が `"coop"` になる）。
 - `supportedKind(url)`: `sudoku` / `slitherlink` / `yajilin` / `nurikabe` / `akari` /
-  `masyu` / `numlin`、または生成一覧の `key`、未対応なら `null`。
+  `masyu` / `heyawake` / `numlin`、または生成一覧の `key`、未対応なら `null`。
   `key` は元ソースのモジュール名（例: `star_battle`、URL は `starbattle`）。
   種別の検出だけを行い、盤面のパース・解析は行わない。
   puzz.link URL と `p?kind/...`・クエリ部分を受け付ける。
@@ -219,6 +247,8 @@ type SolveResult = {
 - `engine`: 既存6種は `kit`、ナンバーリンクは `numlin`、一般パズルは `cspuz`。
   既存6種の独自探索が `solutions: "?"` になった場合だけ cspuz で再判定し、
   `solutions` を置き換えて `cspuz-fallback` を返す。この場合も難易度は `null`。
+SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独自ソルバーを持つのは7種になった。
+
 ### SDK 1.3.0 の cspuz 再判定
 
 既存6種で独自ソルバーが解ききれないとき、cspuz で解き直す。判定は `fallbackReason`（`sdk/solver.js`）。
@@ -228,6 +258,9 @@ type SolveResult = {
 | `invalid` / `error`（読めない・動かない） | cspuz で解く | cspuz が `ok` なら `engine: "cspuz-fallback"` の cspuz 結果。失敗なら独自ソルバーの結果のまま |
 | `solutions: "?"`（唯一性探索が上限） | cspuz で再判定 | 1.2.0 と同じ（`cspuz-fallback`、難易度 `null`） |
 | 唯一解だが手筋で盤面が埋まらない（`unknown` / `unsolved` / `STOPPED`。数独は仮置きで埋まるので対象外） | cspuz で解答盤面を得る | `engine: "kit"` と推定難易度はそのまま。`raw.fallback = { engine: "cspuz", board }`、`answerKind: "full"`、`renderAnswer` は cspuz の盤面を描く |
+
+へやわけだけは、独自ソルバーが `solutions: "2+"` を返したときも cspuz を呼び、解の一例を得る
+（`multipleReason`。`engine: "cspuz-fallback"`、`answerKind: "example"`）。
 
 cspuz を呼ぶときは、cspuz が知らない種類名（`pearl` など）を cspuz の key に置き換える。
 
@@ -306,9 +339,9 @@ node web/scripts/sdk-host.mjs     # http://localhost:8965/
 ホストページで URL を入力して解答盤面・解析結果の JSON・中止を確認できる。
 `?sdk=http%3A%2F%2Flocalhost%3A8964%2Fsdk%2Fv1%2Findex.js` で読み込み先を変更できる。
 自動検証は `node web/scripts/sdk-check.mjs`（Node 22以降）。両サーバーと専用 headless Chrome を
-起動・終了し、既存7種の例題の SVG・CSS 非依存の描画・CORS・中止と再解析・本体画面の
+起動・終了し、独自ソルバー7種とナンバーリンクのサンプル（`scripts/fixtures/samples.json`）の SVG・CSS 非依存の描画・CORS・中止と再解析・本体画面の
 SVG 構造（変更前の要素数・viewBox・width）を確認する。
-SDK 1.2.0 では別オリジンでの cspuz 12種、複数解（例示/共通マス）、解なし、全 item と
+SDK 1.2.0 では別オリジンでの cspuz 11種、複数解（例示/共通マス）、解なし、全 item と
 全 defaultStyle、Worker の中止・上書き・読込失敗と復帰、独自探索上限から実 cspuz への
 fallback、日英表示と対応一覧も検証する。テスト URL は `scripts/fixtures/cspuz-puzzles.json`
 に収録し、出典は cspuz_core のテスト。

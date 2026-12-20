@@ -1,7 +1,6 @@
 {
   "source": "cspuz_core/cspuz_rs_puzzles/src/puzzles/* tests (MIT); fillomino URL uses puzz.link instead of pzprxs.vercel.app",
   "unique": {
-    "heyawake": "https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k",
     "hitori": "https://puzz.link/p?hitori/6/5/111.45.2..453.3.1..2....3.3.1.",
     "lits": "https://puzz.link/p?lits/10/10/08p0i3jbhmjg5j5ik048rgtr8q1e5gkf9hnu",
     "shakashaka": "https://puzz.link/p?shakashaka/10/10/rdr70bdpdgccrczhcga",

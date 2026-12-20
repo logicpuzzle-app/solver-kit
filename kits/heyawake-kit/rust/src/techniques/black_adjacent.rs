@@ -6,11 +6,12 @@ use crate::status::Status;
 
 pub fn black_adjacent(answer: &mut AnswerMethods<'_>) -> Status {
     let board = answer.board;
-    let black: Vec<usize> = (0..board.cell_count())
-        .filter(|&index| answer.answer.is_black(index))
-        .collect();
+    // ここで増えるのは白だけなので、最初に黒を集める必要はない。
     let mut result = Status::Stopped;
-    for index in black {
+    for index in 0..board.cell_count() {
+        if !answer.answer.is_black(index) {
+            continue;
+        }
         for &next in board.neighbours(index) {
             if answer.answer.is_black(next) {
                 return Status::Broken;

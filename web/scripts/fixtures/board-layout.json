@@ -1,5 +1,5 @@
 {
-  "source": "main 9a175bd, before board.js extraction",
+  "source": "main 9a175bd, before board.js extraction; heyawake added with its kit (2026-12-20)",
   "boards": {
     "sudoku": {
       "viewBox": "-2 -2 364 364",
@@ -74,6 +74,17 @@
         "circle": 34,
         "text": 34,
         "rect": 1
+      }
+    },
+    "heyawake": {
+      "viewBox": "-2 -2 244 244",
+      "width": "240",
+      "elements": 79,
+      "tags": {
+        "rect": 14,
+        "circle": 25,
+        "text": 2,
+        "line": 38
       }
     }
   }

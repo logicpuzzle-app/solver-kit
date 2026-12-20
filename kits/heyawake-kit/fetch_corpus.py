@@ -9,6 +9,11 @@ API は 1 回で全件返す。返るのは
 `{"<id>": {"kind":18, "difficulty":3, "variation":0, "url":"https://puzz.link/p?heyawake/..."}}`
 という id をキーにした辞書。`variation != 0` は Regional / RGB などの変種なので落とす。
 
+`testdata/excluded.tsv`(`id<TAB>理由`)にある問題も落とす。標準ルールで読めない
+もの(変種・壊れた URL)と、全探索で答えが 1 つでないと分かったものを載せてある。
+変種は `variation` が立っていないものも混じっていて、標準ルールで解くと答えが
+複数あるか 1 つもないかのどちらかになる。
+
 **極端に大きい盤面が混じっている**(137x112 など)。較正には使えるが 1 問で何分も
 かかるので、既定では 900 マス(30x30 相当)までに絞る。
 """
@@ -21,6 +26,17 @@ from pathlib import Path
 KIND = 7
 API = f"https://puzsq.logicpuzzle.app/api/problem/kind/{KIND}"
 OUT = Path(__file__).parent / "testdata/corpus.tsv"
+EXCLUDED = Path(__file__).parent / "testdata/excluded.tsv"
+
+
+def excluded_ids():
+    if not EXCLUDED.exists():
+        return set()
+    return {
+        int(line.split("\t")[0])
+        for line in EXCLUDED.read_text().splitlines()
+        if line and not line.startswith("#")
+    }
 
 
 def main():
@@ -32,8 +48,12 @@ def main():
     print(f"{len(data)} 件")
 
     rows = []
-    skipped_variant = skipped_big = 0
+    excluded = excluded_ids()
+    skipped_variant = skipped_big = skipped_listed = 0
     for pid, row in data.items():
+        if int(pid) in excluded:
+            skipped_listed += 1
+            continue
         if row.get("variation"):
             skipped_variant += 1
             continue
@@ -56,7 +76,10 @@ def main():
     rows.sort()
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text("\n".join(f"{a}\t{b}\t{c}" for a, b, c in rows) + "\n")
-    print(f"変種を除外 {skipped_variant} / 大きすぎる盤面を除外 {skipped_big}")
+    print(
+        f"変種を除外 {skipped_variant} / 大きすぎる盤面を除外 {skipped_big}"
+        f" / excluded.tsv で除外 {skipped_listed}"
+    )
     print(f"{len(rows)} 問を {OUT} に書き出しました")
 
     counts = {}

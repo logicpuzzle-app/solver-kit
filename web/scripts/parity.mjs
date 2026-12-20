@@ -134,7 +134,7 @@ for (let i = 0; i < slRows.length; i += slStep) {
 }
 console.log(`slither parity: ${sok} ok / ${sbad} mismatch`);
 
-// ---------------- nurikabe / akari ----------------
+// ---------------- nurikabe / akari / masyu / heyawake ----------------
 // どちらも corpus.tsv が「id \t 申告 \t クエリ」で、CLI が
 // STATUS / SOLUTIONS / DP(一意でなければ "-")/ RATING を出す。
 function ratingText(hundredths) {
@@ -192,4 +192,9 @@ const mbad = corpusParity(
   "../../kits/masyu-kit/testdata/corpus.tsv",
   "../../kits/masyu-kit/rust/target/release/masyu"
 );
-process.exit(bad + ybad + sbad + nbad + abad + mbad === 0 ? 0 : 1);
+const hbad = corpusParity(
+  "heyawake",
+  "../../kits/heyawake-kit/testdata/corpus.tsv",
+  "../../kits/heyawake-kit/rust/target/release/heyawake"
+);
+process.exit(bad + ybad + sbad + nbad + abad + mbad + hbad === 0 ? 0 : 1);

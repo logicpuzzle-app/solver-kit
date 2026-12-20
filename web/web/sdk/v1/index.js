@@ -3,7 +3,7 @@ import { boardSVG } from "../../board.js";
 import { supportedKind, query, cspuzKinds, KIT_KINDS } from "../kinds.js";
 export { supportedKind };
 
-export const VERSION = "1.3.0";
+export const VERSION = "1.5.0";
 
 export function renderAnswer(result, options) {
   if (result?.status !== "ok" || !result.raw) return null;

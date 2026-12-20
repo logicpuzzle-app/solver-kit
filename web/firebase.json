@@ -9,7 +9,7 @@
       "scripts",
       "*.log",
       ".numlin-chrome-*",
-      "*.png",
+      "NUMLIN-*.png",
       "SPEC-*.md",
       "NUMLIN-INTEGRATION.md"
     ]

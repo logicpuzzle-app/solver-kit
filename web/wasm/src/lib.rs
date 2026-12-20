@@ -1,5 +1,6 @@
 //! puzz.link URL を受け取り、数独 (npgenerator) / スリザーリンク (slitherlink-kit) /
-//! ヤジリン (yajilin-kit) を解いて難易度判定つきの JSON を返す wasm バインディング。
+//! ヤジリン (yajilin-kit) / ぬりかべ / 美術館 / ましゅ / へやわけ(各 kit)を解いて、
+//! 難易度判定つきの JSON を返す wasm バインディング。
 //!
 //! 難易度較正の出どころ: 数独は tmp/npgen-puzsq-sudoku-fit.md(puzsq 211 問)、
 //! スリザーリンクとヤジリンは各 kit 側(1,585 問 / 8,814 問)。
@@ -921,6 +922,100 @@ fn solve_masyu(input: &str) -> Result<String, String> {
     serde_json::to_string(&out).map_err(|e| e.to_string())
 }
 
+/// へやわけの一意性判定に使うノード上限。手が尽きたときだけ走る(CLI と同じ値)。
+const HEYAWAKE_SEARCH_NODES: u64 = 2_000_000;
+
+#[derive(Serialize)]
+struct HeyawakeResult {
+    kind: &'static str,
+    cols: i32,
+    rows: i32,
+    /// 左右に隣り合うマスの間に部屋の境界があるか。行優先で `rows * (cols - 1)` 個
+    vborders: Vec<u8>,
+    /// 上下に隣り合うマスの間に部屋の境界があるか。行優先で `(rows - 1) * cols` 個
+    hborders: Vec<u8>,
+    /// 部屋の数字 `[x, y, 数]`。x・y は数字を書くマス(いちばん左の列の、いちばん上)
+    clues: Vec<[i32; 3]>,
+    /// 黒マス
+    blacks: Vec<[i32; 2]>,
+    /// 白と確定したマス
+    whites: Vec<[i32; 2]>,
+    status: &'static str,
+    solutions: &'static str,
+    dp: i32,
+    /// 使った手筋の段階(1〜12)。13〜16 は仮置き、17 は解けなかった。
+    /// ほかのキットと違い、難易度スコアの主軸ではない(スコアは段階ごとの止まり方から出す)
+    level: u8,
+    /// 手筋が尽きた時点で残っていた未確定マス
+    unknown: usize,
+    rating_hundredths: Option<i32>,
+    difficulty_version: u32,
+}
+
+fn solve_heyawake(input: &str) -> Result<String, String> {
+    use heyawake_kit::difficulty::{
+        difficulty as hw_difficulty, puzsq_rating_hundredths as hw_rating,
+        DIFFICULTY_VERSION as HW_VERSION,
+    };
+    use heyawake_kit::puzzlink::decode_url as hw_decode_url;
+    use heyawake_kit::solver::{judge as hw_judge, SolveOptions as HwOptions, SolveStatus as HwStatus};
+
+    let board = hw_decode_url(input)?;
+    // 手筋で止まったら先に途中盤面から解を数え、一意と分かったときだけ仮置きで難易度を測る
+    // (複数解の盤面で仮置きを回すと分単位で戻らない)。CLI の既定と同じ。
+    let (outcome, count) = hw_judge(&board, HwOptions::default(), HEYAWAKE_SEARCH_NODES);
+    let score = hw_difficulty(&board, &outcome);
+    let status = match outcome.status {
+        HwStatus::Completed => "COMPLETED",
+        HwStatus::Stopped => "STOPPED",
+        HwStatus::Broken => "BROKEN",
+    };
+    let solutions = count.label();
+
+    let mut clues = Vec::new();
+    for room in &board.rooms {
+        let Some(clue) = room.clue else { continue };
+        // pzpr と同じく、いちばん左の列のいちばん上のマスに書く(長方形でない部屋でも同じ場所になる)
+        let label = room
+            .cells
+            .iter()
+            .map(|&cell| board.position(cell))
+            .min()
+            .ok_or("空の部屋があります")?;
+        clues.push([label.0, label.1, clue]);
+    }
+    let mut blacks = Vec::new();
+    let mut whites = Vec::new();
+    for index in 0..board.cell_count() {
+        let (x, y) = board.position(index);
+        if outcome.answer.is_black(index) {
+            blacks.push([x, y]);
+        } else if outcome.answer.is_white(index) {
+            whites.push([x, y]);
+        }
+    }
+
+    let out = HeyawakeResult {
+        kind: "heyawake",
+        cols: board.cols,
+        rows: board.rows,
+        vborders: board.vertical_borders.iter().map(|&b| b as u8).collect(),
+        hborders: board.horizontal_borders.iter().map(|&b| b as u8).collect(),
+        clues,
+        blacks,
+        whites,
+        status,
+        solutions,
+        dp: score,
+        level: outcome.level,
+        unknown: outcome.answer.unknown_count(),
+        // 「一意でないと分かった」ときだけ評価を伏せる(CLI と同じ規則)。
+        rating_hundredths: count.may_be_unique().then(|| hw_rating(score)),
+        difficulty_version: HW_VERSION,
+    };
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
 /// puzz.link URL(または `?` 以降のクエリ)を解いて JSON を返す。
 #[wasm_bindgen]
 pub fn solve_url(input: &str) -> Result<String, JsError> {
@@ -938,9 +1033,11 @@ pub fn solve_url(input: &str) -> Result<String, JsError> {
         solve_akari(input)
     } else if ["mashu/", "masyu/", "pearl/"].iter().any(|p| query.starts_with(p)) {
         solve_masyu(input)
+    } else if query.starts_with("heyawake/") {
+        solve_heyawake(input)
     } else {
         Err(format!(
-            "対応していないパズルです(数独 / ヤジリン / スリザーリンク / ぬりかべ / 美術館 / ましゅ): {}",
+            "対応していないパズルです(数独 / ヤジリン / スリザーリンク / ぬりかべ / 美術館 / ましゅ / へやわけ): {}",
             query.chars().take(40).collect::<String>()
         ))
     };
@@ -974,5 +1071,15 @@ mod tests {
         assert!(json.contains("\"status\":\"COMPLETED\""));
         assert!(json.contains("\"dp\":849"));
         assert!(json.contains("\"band\":\"easy\""));
+    }
+
+    #[test]
+    fn heyawake_parses() {
+        // cspuz_core のテスト盤面。ネイティブ CLI: COMPLETED / DP 2392237 / RATING 2.31
+        let json = solve_heyawake("https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k").unwrap();
+        assert!(json.contains("\"kind\":\"heyawake\""));
+        assert!(json.contains("\"status\":\"COMPLETED\""));
+        assert!(json.contains("\"dp\":2392237"));
+        assert!(json.contains("\"rating_hundredths\":231"));
     }
 }

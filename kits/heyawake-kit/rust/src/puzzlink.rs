@@ -80,18 +80,15 @@ fn decode_room_clues(text: &str, count: usize) -> Result<Vec<Option<i32>>, Strin
             }
             'g'..='z' => {
                 let skip = ch.to_digit(36).unwrap() as usize - 15;
-                if at + skip > count {
-                    return Err("数字なし部屋の圧縮が部屋数を超えています".into());
-                }
-                at += skip;
+                // 末尾の「数字なし」が部屋数を超えていても、pzpr は残りを読まないだけ。
+                at = (at + skip).min(count);
                 i += 1;
             }
             _ => return Err(format!("数字部の文字が読めません: {ch}")),
         }
     }
-    if i != chars.len() {
-        return Err("数字部が部屋数より長すぎます".into());
-    }
+    // 全部屋ぶんを読み終えた後の残りは読まない。pzpr(puzz.link)も cspuz も同じ扱いで、
+    // 末尾に余分な文字のついた URL が puzsq に 9 問ある(どれも cspuz で一意解)。
     Ok(clues)
 }
 
@@ -166,10 +163,8 @@ pub fn decode_url(source: &str) -> Result<Board, String> {
     if cols <= 0 || rows <= 0 {
         return Err("盤面サイズは正でなければなりません".into());
     }
+    // 問題部の後ろに `/` で続くもの(ペンの情報など)は読まない。
     let text = parts.next().unwrap_or("");
-    if parts.next().is_some() {
-        return Err("URL の問題部に余分な区切りがあります".into());
-    }
     let vertical_count = (rows * (cols - 1)) as usize;
     let horizontal_count = ((rows - 1) * cols) as usize;
     let (vertical, rest) = decode_border_part(text, vertical_count)?;

@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LogicPuzzle Solver — 142種のパズルに対応</title>
-<meta name="description" content="puzz.link の URL から142種のパズルを解き、唯一解かどうかと解答を示すソルバー。数独など6種は難易度も推定。ブラウザ内で動作。">
+<meta name="description" content="puzz.link の URL から142種のパズルを解き、唯一解かどうかと解答を示すソルバー。数独など7種は難易度も推定。ブラウザ内で動作。">
 <meta property="og:title" content="LogicPuzzle Solver — 142種のパズルに対応">
-<meta property="og:description" content="puzz.link の URL から142種のパズルを解き、唯一解かどうかと解答を示します。数独など6種は難易度も推定。">
+<meta property="og:description" content="puzz.link の URL から142種のパズルを解き、唯一解かどうかと解答を示します。数独など7種は難易度も推定。">
 <meta property="og:url" content="https://solver.logicpuzzle.app/">
 <meta property="og:image" content="https://solver.logicpuzzle.app/icon-192.png">
 <meta property="og:type" content="website">
@@ -27,7 +27,7 @@
     </fieldset>
   </header>
   <h1>LogicPuzzle Solver</h1>
-  <p class="lead" data-i18n="lead">puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は142種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。</p>
+  <p class="lead" data-i18n="lead">puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は142種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。</p>
 
   <form id="form">
     <input id="url" type="text" inputmode="url" spellcheck="false"
@@ -38,7 +38,7 @@
   <div id="numlin-options" hidden>
     <fieldset class="toggle-group" aria-describedby="numlin-engine-hint">
       <legend data-i18n="engine">エンジン</legend>
-      <label><input type="radio" name="engine" value="auto" form="form" checked><span data-i18n="auto">自動</span></label>
+      <label><input type="radio" name="engine" value="auto" form="form" checked><span data-i18n="hybrid">ハイブリッド</span></label>
       <label><input type="radio" name="engine" value="sat" form="form"><span data-i18n="sat">並列SAT</span></label>
       <label><input type="radio" name="engine" value="dfs" form="form"><span data-i18n="dfs">行走査DFS</span></label>
     </fieldset>
@@ -51,34 +51,12 @@
       <label><input type="radio" name="threads" value="8" form="form"><span>8</span></label>
     </fieldset>
     <p id="numlin-auto"></p>
-    <p id="numlin-engine-hint" data-i18n="engine_hint">SAT は難問 (25×25〜) 向け、DFS は小〜中盤面や空白マスのない盤面で速いことが多い。</p>
+    <p id="numlin-engine-hint" data-i18n="engine_hint">既定のハイブリッドは、行走査DFS と協調SAT（学習節を交換する並列 SAT）を並走させ、先に解けた方を使う。400 マス以下の盤面では DFS を先に始め、0.5 秒で終わらなければ SAT を加える。</p>
   </div>
-
-  <p class="examples"><span data-i18n="examples_intro">例(数独・スリザーリンク・ヤジリンは自動生成、ぬりかべとナンバーリンク 20×20 は</span><a href="https://puzsq.logicpuzzle.app/"><span data-i18n="puzzle_square">パズルスクエア</span></a><span data-i18n="examples_source">の実問題。括弧内が出典):</span>
-    <span data-i18n="sudoku">数独</span> <a href="#" class="example" data-url="https://puzz.link/p?sudoku/9/9/g8g2347g5g5i94g2i8i16h4j6g96g4g8g37g3j2h69i1i3g16i5g2g8593g7g">★1</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?sudoku/9/9/2i9h85j1g73i3j4h4h76i5m6i84h9h7j8i35g8j96h2i1">★4</a> / <span data-i18n="yajilin">ヤジリン</span> <a href="#" class="example" data-url="https://puzz.link/p?yajilin/10/10/d21d40b10c21g30b1020b40c21b40v31d31b20e11f20a20e13f20b">★1</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?yajilin/10/10/h2031b10a40q40g4020l30k4020d20e40k10d1110c">★2</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?yajilin/10/10/22e23b1040a21i4210t30w40e21n32c20f">★3</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?yajilin/10/10/42b10l22g21c31c40k4031d41n20e40e40d20p31">★4</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?yajilin/10/10/41g22l41i42n30e41i31k11c40a41f10b30b20a12d">★5</a> / <span data-i18n="slitherlink">スリザーリンク</span> <a href="#" class="example" data-url="https://puzz.link/p?slither/10/10/g73dg7331c218c875ca7027883bj3756218cd888d713b2227cg37c">★1</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?slither/10/10/hbg86010321bdibg3dcl26137382272blb3bgbic32311277dgd">★3</a> / <span data-i18n="nurikabe">ぬりかべ</span> <a href="#" class="example" data-url="https://puzz.link/p?nurikabe/10/10/pepbx3j2s11p5k2g1n1g6k1i" data-i18n-title="source_374" title="パズルスクエア #374 by K.N.Y.">★1</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?nurikabe/10/10/3i3h3n3i3g3zi3h3g3h3u3s3g3h3h3m" data-i18n-title="source_5505" title="パズルスクエア #5505 by 結城">★2</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?nurikabe/10/10/.h1k1g.zi1k1n1k1n1zh.k1j./" data-i18n-title="source_3720" title="パズルスクエア #3720 by mlph">★3</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?nurikabe/10/10/k3k-19p3zg3u3k2k2zm" data-i18n-title="source_127124" title="パズルスクエア #127124 by 名無し">★4</a> <span class="source">(<a href="https://puzsq.logicpuzzle.app/puzzle/374">#374</a>・<a href="https://puzsq.logicpuzzle.app/puzzle/5505">#5505</a>・<a href="https://puzsq.logicpuzzle.app/puzzle/3720">#3720</a>・<a href="https://puzsq.logicpuzzle.app/puzzle/127124">#127124</a>)</span> / <span data-i18n="akari">美術館</span> <a href="#" class="example" data-url="https://puzz.link/p?akari/6/6/md.jahbh.hek">★1</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?akari/6/6/jb.bl.bgbi.hdg./">★2</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?akari/6/6/mcd.qcn">★3</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?akari/13/17/g.jbgbgbjcjbq..s1.bq.bq.lcjbgbgchcq.gcich.r.hcgbhcicjbo.p1.o.bi">★4</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?akari/8/12/p66bo66bo66bv7cn.h7cp">★5</a> / <span data-i18n="masyu">ましゅ</span> <a href="#" class="example" data-url="https://puzz.link/p?mashu/10/10/0ii0000090iiii2j03o1ii000c00000j00">★1</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?mashu/10/10/3090609910092103020630i0609i100910">★2</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?mashu/10/10/036209010a1300c9a0f000339390990900">★3</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?mashu/10/10/00019309400940119c40419040919ci000">★4</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?mashu/10/10/3090a00a3913a13a009030a09a09a30900">★5</a> / <span data-i18n="numberlink">ナンバーリンク</span> <a href="#" class="example" data-url="https://puzz.link/p?numlin/15/15/zg5do9-10n73h7l3h5jd4iaj-11q6hbz1k-10veap9ofm-11g6nfp8i1g2eh2ic4ici8gbw">15×15</a>
-    <a href="#" class="example" data-url="https://puzz.link/p?numlin/20/20/zzo12r3r1o4l2t5h6o7v8h8i7n9iapbcq5tdj3teqf-10pai9n-11i-10h-12veo4hdtfl-11obrcr-126zzo" data-i18n-title="source_2592" title="パズルスクエア #2592 by willow">20×20</a> <span class="source">(<a href="https://puzsq.logicpuzzle.app/puzzle/2592">#2592</a> by willow)</span>
-  </p>
 
   <details id="supported-puzzles">
     <summary data-i18n="supported_puzzles">対応パズル（日英名）</summary>
-    <p data-i18n="cspuz_support">ナンバーリンクと、cspuz が対応する141種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅは難易度も推定します。</p>
+    <p data-i18n="cspuz_support">ナンバーリンクと、cspuz が対応する141種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけは難易度も推定します。</p>
     <ul><li>ナンバーリンク / Numberlink</li></ul>
     <ul id="supported-kinds"></ul>
   </details>
@@ -99,6 +77,10 @@
   <dialog id="changelog">
     <h2 data-i18n="changelog">更新履歴</h2>
     <ol class="changelog-list">
+      <li>
+        <p class="changelog-date">2026-12-20</p>
+        <p><strong data-i18n="news_heyawake_title">へやわけの難易度推定に対応しました。</strong><span data-i18n="news_heyawake">パズルスクエアの 6,931 問すべてを手筋で解き切ります。人手評価との一致は 65.0%(±1 以内 98.9%)です。</span></p>
+      </li>
       <li>
         <p class="changelog-date">2026-11-05</p>
         <p><strong data-i18n="news_numlin_title">ナンバーリンクに対応しました。</strong><span data-i18n="news_numlin">解の有無と唯一性の判定、解答図を表示します。
@@ -222,6 +204,12 @@
           <td>masyu-kit</td>
           <td data-i18n="masyu_calibration">2,712 問</td>
           <td>v1</td>
+        </tr>
+        <tr>
+          <td data-i18n="heyawake">へやわけ</td>
+          <td>heyawake-kit</td>
+          <td data-i18n="heyawake_calibration">6,931 問</td>
+          <td>v3</td>
         </tr>
         <tr>
           <td data-i18n="numberlink">ナンバーリンク</td>

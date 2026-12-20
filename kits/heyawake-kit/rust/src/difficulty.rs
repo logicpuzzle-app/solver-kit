@@ -1,62 +1,86 @@
-//! 難易度スコア。整数演算だけで `段階 × LEVEL_SCALE + 手間` を作る。
+//! 難易度スコア。整数演算だけで作る。
 //!
-//! 係数は puzsq 6,890 問で較正(2026-08-07)。1 つずつ走査して 5-fold CV で
-//! 採否を決めた(多パラメータの降下は過学習するのでしない)。
-//! すべて 1 の暫定値から CV 59.38% → 59.97%。
+//! へやわけでは「どの段階まで要ったか」を主軸にしない。主軸にするのは
+//! **各段階の手筋が止まった時点で、盤面がどれだけ残っていたか**。
+//!
+//! ```text
+//! DP = BASE + Σ 段階の重み × L(その段階が止まった時点の未確定マス数)
+//!           + 盤面の広さ・数字の合計の重み × L(…) − 部屋の数・数字の数の重み × L(…)
+//! L(n) = log2(1 + n) × 256
+//! ```
+//!
+//! 段階が 12 まであると、到達した段階そのものは難しさをあまり分けない(段階 5・6・7 に
+//! 全体の 73% が入り、申告の平均は ★2.75・2.88・2.99 でほとんど重なる)。同じ段階 7 でも、
+//! 基本手筋でほぼ埋まって最後の数マスだけ場合分けが要る問題と、基本手筋では何も決まらない
+//! 問題がある。止まった時点の残りマス数はこの違いを見ている。
+//!
+//! puzsq 6,931 問での比較(2026-12-20。交差検証は重みも境界も fold ごとに当てはめ直す):
+//!
+//! | 式 | 順位相関 | ★の一致 | 5-fold CV |
+//! |---|---:|---:|---:|
+//! | 段階が主、手間が従(以前の式) | 0.572 | 59.8% | 59.3% |
+//! | 段階が主、下の式の値が従 | 0.615 | 62.4% | 61.9% |
+//! | **残りマス数と盤面の足し合わせ(この式)** | **0.737** | **65.0%** | **64.7%** |
+//!
+//! 重みは `fit_weights.py` が出す(非負の最小二乗)。単位は ★1 つ = 1,000,000。
 
-use crate::reasons::weight;
-use crate::solver::{SolveOutcome, SolveStatus};
+use crate::board::Board;
+use crate::solver::{SolveOutcome, SolveStatus, TIER_COUNT};
 
-pub const TRIAL_DEDUCTION_COST: i32 = 10;
+/// 難易度モデルの版。手筋セットや重みを変えたら上げる。
+/// 2: 段階を 9 段 + 仮置き 4 段に組み直した(2026-12-20)。
+/// 3: 段階を 12 段にし、式を残りマス数と盤面の足し合わせに替えた(2026-12-20)。
+pub const DIFFICULTY_VERSION: u32 = 3;
 
-/// 入れ子の仮置きの回数は難易度を説明しない。走査すると 0 が最良で、
-/// 上げるほど CV が落ちた(16 以上で 58.6%)。「入れ子まで要った」ことは
-/// 段階(`LEVEL_DEEP_TRIAL`)が既に表しているので、手間としては数えない。
-pub const NESTED_TRIAL_COST: i32 = 0;
+/// 段階 n の手筋が止まった時点の未確定マス数にかける重み(添字は n − 1)。
+///
+/// 効くのは段階 2(小部屋の置き方まで)・4(分断禁まで = 基本手筋)・5(大部屋と部屋の外)・
+/// 8(行ごとの列挙)。段階 1・7 は隣の段階とほぼ同じ値になるので 0 になった。
+/// 段階 12 は、コーパスに止まる問題がないので当てはめられない。段階 11 と同じにしてある。
+pub const STALL_WEIGHTS: [i32; TIER_COUNT as usize] =
+    [0, 420, 35, 478, 177, 95, 0, 235, 59, 60, 42, 42];
 
-/// 手筋だけで進めなくなった時点の未確定マス数。**これがいちばん効く。**
-/// 0 にすると CV が 57.8% まで落ちる(他はどれも 59% 台)。
-/// ぬりかべ・美術館と同じ結論。
-pub const PURE_UNKNOWN_WEIGHT: i32 = 20;
+/// 盤面のマス数。広い盤面は難しい。
+pub const CELLS_WEIGHT: i32 = 837;
+/// 部屋の数字の合計。黒が多いほど難しい。
+pub const CLUE_SUM_WEIGHT: i32 = 509;
+/// 部屋の数。多いほどやさしい(引く)。
+pub const ROOMS_WEIGHT: i32 = 436;
+/// 数字のある部屋の数。手がかりが多いほどやさしい(引く)。
+pub const CLUED_WEIGHT: i32 = 1047;
 
-pub const SHALLOW_UNKNOWN_WEIGHT: i32 = 60;
-pub const STOPPED_UNKNOWN_WEIGHT: i32 = 60;
+pub const BASE: i32 = 522_781;
 
-pub const LEVEL_SCALE: i32 = 1_000_000;
+/// 仮置きが要った問題の下限。レーティング 4.5 の境界に置く。
+///
+/// コーパスには仮置きの要る問題がないので、当てはめではなく決めごと。盤面全体の列挙まで
+/// 使っても決まらなかった問題は ★5 として扱う。
+pub const TRIAL_FLOOR: i32 = 4_848_485;
+/// 仮置きの段階 1 つぶんの上乗せ。
+pub const TRIAL_STEP: i32 = 300_000;
 
-/// 難易度モデルの版。手筋セットやレーティングのアンカーを変えたら上げる。
-pub const DIFFICULTY_VERSION: u32 = 1;
+pub const MAX_DIFFICULTY: i32 = 6_499_999;
 
 /// スコアを puzzle-square の 1〜5 に写すアンカー。`[スコア, レーティング×100]`。
 ///
-/// 較正(2026-08-07、puzsq 6,888 問)。下 3 境界は「四捨五入で申告と一致する数を
-/// 最大化する単調な境界」を区間 DP で求めたもの。
-///
-/// **4.5 だけは他の kit と違い、構造点に固定できない。** ヤジリン・ぬりかべ・美術館は
-/// 「解けない」段階の開始点に 4.5 を置いているが、へやわけの段階 7 は 1,337 問もあり、
-/// その内訳は★3 が 36% / ★4 が 47% / ★5 が 11%。ここを丸ごと★5 扱いにすると
-/// **★4 の 1,274/1,360 が★5 と表示され**、完全一致 52.1%・±1 以内 90.4% まで落ちる。
-///
-/// 逆に 4.5 も自由に当てはめると 6,056,000 まで動き、完全一致は 59.2% に上がるが
-/// **★5 の再現が 1/209 に潰れる**(★5 は段階 7 の中でも少数派なので、まとめて★4 に
-/// 寄せた方が数だけは合う)。
-///
-/// そこで中間の 6,015,000 を採る。完全一致 58.2%(自由から −1.0)、±1 以内 96.9%、
-/// ★5 の再現 63/209、★4 の再現 595/1,360。トレードオフ表は README_JA.md に載せた。
-///
-/// 上端 5.49 は段階 7 の DP の 99 パーセンタイル。
+/// 較正(2026-12-20、puzsq 6,931 問)。境界は「四捨五入で申告と一致する数を最大化する
+/// 単調な境界」を区間 DP で求めたもの(`calibrate.py`)。
 ///
 /// 出力は 0.50〜5.49 で、これは四捨五入すると 1〜5 になる区間そのもの。
 /// 小数は「バンドの中のどのあたりか」であって、細かい評価として読むものではない。
 ///
+/// ★5 と表示されるのは 35 問で、申告 ★5 の 223 問のうち 25 問しか拾わない。境界を
+/// 下げれば拾えるが、そのぶん ★4 を ★5 と表示する。申告 ★5 かどうかの見分け(AUC 0.938)は、
+/// 手筋ごとの回数や時間まで使った勾配ブースティングと同じで、これ以上はこの特徴では出ない。
+///
 /// レーティングは 100 倍の整数で持つ。補間を整数演算で閉じるため。
 const PUZSQ_RATING_POINTS: [(i32, i32); 6] = [
     (0, 50),
-    (3_000_072, 150),
-    (4_000_843, 250),
-    (5_010_027, 350),
-    (6_015_000, 450),
-    (6_040_460, 549),
+    (1_618_281, 150),
+    (2_571_821, 250),
+    (3_416_985, 350),
+    (TRIAL_FLOOR, 450),
+    (MAX_DIFFICULTY, 549),
 ];
 
 /// puzzle-square の 1〜5 での評価。100 倍の整数なので、273 は 2.73。
@@ -77,37 +101,104 @@ pub fn puzsq_rating_hundredths(score: i32) -> i32 {
             if span <= 0 {
                 return y1;
             }
-            return y0 + ((score - x0) * (y1 - y0) * 2 + span) / (2 * span);
+            let rise = i64::from(score - x0) * i64::from(y1 - y0) * 2 + i64::from(span);
+            return y0 + (rise / (2 * i64::from(span))) as i32;
         }
     }
     last.1
 }
 
-pub fn technique_work(outcome: &SolveOutcome) -> i32 {
-    let base: i32 = outcome
-        .recorder
-        .counts
-        .iter()
-        .map(|(reason, count)| weight(reason) * count)
-        .sum();
-    base + TRIAL_DEDUCTION_COST * outcome.stats.deductions
-        + NESTED_TRIAL_COST * outcome.stats.nested_deductions
-        + PURE_UNKNOWN_WEIGHT * outcome.stats.pure_unknown
-        + SHALLOW_UNKNOWN_WEIGHT * outcome.stats.shallow_unknown
+/// `log2(1 + n)` の 256 倍。2 のべきの間は直線でつなぐ。
+///
+/// 浮動小数点を使わないので、どの言語で書いても同じ値になる。
+pub fn log_units(n: i32) -> i32 {
+    let value = n.max(0) as u64 + 1;
+    let power = 63 - u64::from(value.leading_zeros());
+    (power * 256 + (((value - (1 << power)) << 8) >> power)) as i32
 }
 
-pub fn difficulty(outcome: &SolveOutcome) -> i32 {
+/// スコアの内訳の 1 行。
+#[derive(Clone, Debug)]
+pub struct Term {
+    pub label: String,
+    /// マス数・部屋の数など、数えた値。
+    pub count: i32,
+    /// スコアへの寄与(引く項は負)。
+    pub points: i32,
+}
+
+const TIER_LABELS: [&str; TIER_COUNT as usize] = [
+    "数字と黒の隣",
+    "小部屋の置き方",
+    "3 連続禁",
+    "分断禁",
+    "大部屋と部屋の外",
+    "部屋の場合分け",
+    "窓の場合分け",
+    "行ごとの列挙",
+    "置き方の総当たり",
+    "盤面全体の勘定",
+    "幅 6 の帯",
+    "全盤と広い帯",
+];
+
+/// 仮置きの上乗せを除いた、スコアの内訳。
+pub fn terms(board: &Board, outcome: &SolveOutcome) -> Vec<Term> {
+    let mut rows = Vec::new();
+    for (tier, &count) in outcome.stats.stall.iter().enumerate() {
+        let points = STALL_WEIGHTS[tier] * log_units(count);
+        if points != 0 {
+            rows.push(Term {
+                label: format!("段階 {}({})で止まった時点の残り", tier + 1, TIER_LABELS[tier]),
+                count,
+                points,
+            });
+        }
+    }
+    let clued = board.clue_rooms();
+    let clue_sum: i32 = clued.iter().map(|&(_, n)| n).sum();
+    let shape = [
+        ("盤面のマス数", board.cell_count() as i32, CELLS_WEIGHT),
+        ("数字の合計", clue_sum, CLUE_SUM_WEIGHT),
+        ("部屋の数", board.rooms.len() as i32, -ROOMS_WEIGHT),
+        ("数字のある部屋の数", clued.len() as i32, -CLUED_WEIGHT),
+    ];
+    for (label, count, weight) in shape {
+        rows.push(Term {
+            label: label.to_string(),
+            count,
+            points: weight * log_units(count),
+        });
+    }
+    rows
+}
+
+pub fn difficulty(board: &Board, outcome: &SolveOutcome) -> i32 {
     if outcome.status == SolveStatus::Broken {
         return 0;
     }
-    let mut work = technique_work(outcome);
-    if outcome.status == SolveStatus::Stopped {
-        work += STOPPED_UNKNOWN_WEIGHT * outcome.answer.unknown_count() as i32;
+    let sum: i32 = terms(board, outcome).iter().map(|term| term.points).sum();
+    let mut score = (BASE + sum).max(0);
+    if outcome.level > TIER_COUNT {
+        score = score.max(TRIAL_FLOOR) + i32::from(outcome.level - TIER_COUNT) * TRIAL_STEP;
     }
-    (outcome.level as i32 - 1) * LEVEL_SCALE + work.min(LEVEL_SCALE - 1)
+    score.min(MAX_DIFFICULTY)
 }
 
-pub fn format_breakdown(outcome: &SolveOutcome) -> String {
+pub fn format_breakdown(board: &Board, outcome: &SolveOutcome) -> String {
+    let mut out = format!("BREAKDOWN\n  要った読みの段階\t{}\n", outcome.level);
+    out.push_str(&format!("  基準\t-\t{BASE}\n"));
+    for term in terms(board, outcome) {
+        out.push_str(&format!("  {}\t{}\t{:+}\n", term.label, term.count, term.points));
+    }
+    if outcome.level > TIER_COUNT {
+        out.push_str(&format!(
+            "  仮置き\t{} 回(入れ子 {} 回)\t下限 {TRIAL_FLOOR} + {}\n",
+            outcome.stats.deductions,
+            outcome.stats.nested_deductions,
+            i32::from(outcome.level - TIER_COUNT) * TRIAL_STEP
+        ));
+    }
     let mut rows: Vec<(&str, i32)> = outcome
         .recorder
         .counts
@@ -115,44 +206,45 @@ pub fn format_breakdown(outcome: &SolveOutcome) -> String {
         .map(|(&reason, &count)| (reason, count))
         .collect();
     rows.sort_by_key(|&(reason, _)| reason);
-    let mut out = format!("BREAKDOWN\n  要った読みの段階\t{}\n", outcome.level);
+    out.push_str("  手筋ごとの確定マス数(スコアには入れない)\n");
     for (reason, count) in rows {
-        out.push_str(&format!(
-            "  {reason}\tx{count}\tweight {}\tsubtotal {}\n",
-            weight(reason),
-            weight(reason) * count
-        ));
+        out.push_str(&format!("    {reason}\t{count}\n"));
     }
-    out.push_str(&format!(
-        "  仮置き\t{} 回(入れ子 {} 回)\tsubtotal {}\n",
-        outcome.stats.deductions,
-        outcome.stats.nested_deductions,
-        TRIAL_DEDUCTION_COST * outcome.stats.deductions
-            + NESTED_TRIAL_COST * outcome.stats.nested_deductions
-    ));
-    out.push_str(&format!(
-        "  手筋だけで残った\t{} マス\tweight {PURE_UNKNOWN_WEIGHT}\tsubtotal {}\n",
-        outcome.stats.pure_unknown,
-        PURE_UNKNOWN_WEIGHT * outcome.stats.pure_unknown
-    ));
-    out.push_str(&format!(
-        "  浅い仮置きで残った\t{} マス\tweight {SHALLOW_UNKNOWN_WEIGHT}\tsubtotal {}\n",
-        outcome.stats.shallow_unknown,
-        SHALLOW_UNKNOWN_WEIGHT * outcome.stats.shallow_unknown
-    ));
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::Board;
     use crate::solver::{run_all, SolveOptions};
 
     #[test]
-    fn tier_one_score_stays_below_one_level() {
+    fn log_units_joins_powers_of_two_with_straight_lines() {
+        assert_eq!(log_units(0), 0);
+        assert_eq!(log_units(1), 256);
+        assert_eq!(log_units(2), 256 + 128);
+        assert_eq!(log_units(3), 512);
+        assert_eq!(log_units(255), 8 * 256);
+        assert_eq!(log_units(-5), 0);
+    }
+
+    /// すぐ解ける小さな盤面は ★1 に入る。
+    #[test]
+    fn a_trivial_board_rates_one_star() {
         let board = Board::new(2, 1, vec![false], vec![], vec![Some(0)]).unwrap();
         let outcome = run_all(&board, SolveOptions::default());
-        assert!(difficulty(&outcome) < LEVEL_SCALE);
+        let score = difficulty(&board, &outcome);
+        assert!(score < PUZSQ_RATING_POINTS[1].0, "{score}");
+        assert!(puzsq_rating_hundredths(score) < 150);
+    }
+
+    #[test]
+    fn rating_is_monotone_and_stays_in_range() {
+        let mut last = 0;
+        for score in (0..=MAX_DIFFICULTY + 100_000).step_by(50_000) {
+            let rating = puzsq_rating_hundredths(score);
+            assert!((50..=549).contains(&rating) && rating >= last, "{score} {rating}");
+            last = rating;
+        }
     }
 }
