@@ -1,9 +1,10 @@
 import { solveRaw, cancelSolve } from "../solver.js";
 import { boardSVG } from "../../board.js";
 import { supportedKind, query, cspuzKinds, KIT_KINDS } from "../kinds.js";
+import { shownRating, starsOf } from "../rating.js";
 export { supportedKind };
 
-export const VERSION = "1.5.0";
+export const VERSION = "1.6.0";
 
 export function renderAnswer(result, options) {
   if (result?.status !== "ok" || !result.raw) return null;
@@ -19,7 +20,7 @@ function normalize(kind, result, elapsedMs) {
     ? raw.answers >= 2 ? "2+" : String(raw.answers)
     : ["0", "1", "2+", "?"].includes(raw.solutions) ? raw.solutions : null;
   const rating = solutions === "1" && kind !== "numlin" && !cspuz && Number.isFinite(raw.rating_hundredths)
-    ? raw.rating_hundredths / 100 : null;
+    ? shownRating(raw.rating_hundredths) : null;
   const answerKind = status !== "ok" ? null : cspuz ? result.answerKind : kind === "numlin"
     ? raw.answer ? solutions === "1" ? "full" : "example" : null
     : solutions === "0" ? null : solutions === "1" && raw.fallback?.engine === "cspuz" ? "full"
@@ -27,7 +28,7 @@ function normalize(kind, result, elapsedMs) {
     : kind === "sudoku" && raw.solution?.every(Boolean) ? "example" : "common";
   return { kind, status, solutions, rating, engine, answerKind,
     displayName: name ? { ja: name.ja, en: name.en } : null,
-    stars: rating === null ? null : Math.min(5, Math.max(1, Math.round(rating))),
+    stars: rating === null ? null : starsOf(rating),
     difficultyVersion: !cspuz && Number.isFinite(raw.difficulty_version) ? raw.difficulty_version : null,
     elapsedMs, ...(result.error ? { error: result.error } : {}),
     ...(result.errorKey ? { errorKey: result.errorKey } : {}), raw };

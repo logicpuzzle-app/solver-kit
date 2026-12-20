@@ -110,9 +110,10 @@ function contract(r, kind) {
   if (cspuz || kind === "numlin" || r.solutions !== "1") {
     assert.equal(r.rating, null); assert.equal(r.stars, null);
   } else {
-    assert.equal(r.rating, r.raw.rating_hundredths / 100);
+    assert.equal(r.rating, (r.raw.rating_hundredths + 50) / 100);
+    assert.ok(r.rating >= 1 && r.rating <= 5.99);
     assert.ok(Number.isFinite(r.rating));
-    assert.equal(r.stars, Math.min(5, Math.max(1, Math.round(r.rating))));
+    assert.equal(r.stars, Math.min(5, Math.floor(r.rating)));
   }
   if (cspuz || kind === "numlin") assert.equal(r.difficultyVersion, null);
   else assert.equal(r.difficultyVersion, r.raw.difficulty_version);
@@ -200,7 +201,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.5.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.6.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];

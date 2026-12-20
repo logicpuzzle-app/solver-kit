@@ -4,6 +4,7 @@ import { solve as solveSDK, supportedKind } from "./sdk/v1/index.js";
 import { CSPUZ_KINDS } from "./sdk/cspuz-kinds.js";
 import { resolveEngine, resolveThreads, snapThreads } from "./sdk/options.js";
 import { boardSVG } from "./board.js";
+import { RATING_MIN, RATING_MAX, shownRating, starsOf } from "./sdk/rating.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -201,14 +202,11 @@ function stars(n) {
   return span;
 }
 
-const RATING_MIN = 0.5;
-const RATING_MAX = 5.49;
-
-// 0.5〜5.49 のスケールに ★1〜5 の範囲を示し、現在値の位置にマーカーを置くバー
+// 1.00〜5.99 のスケールに ★1〜5 の範囲を示し、現在値の位置にマーカーを置くバー(★n は n.00〜n.99)
 function ratingBar(rating) {
   const wrap = document.createElement("div");
   wrap.className = "rating-bar";
-  const active = Math.min(5, Math.max(1, Math.round(rating)));
+  const active = starsOf(rating);
   for (let k = 1; k <= 5; k++) {
     const seg = document.createElement("div");
     seg.className = `rating-seg${k === active ? " active" : ""}`;
@@ -313,7 +311,8 @@ function renderSudoku(r) {
   replaceBoard(r);
 
   let tone = "";
-  let label = `★${r.stars}(${(r.rating_hundredths / 100).toFixed(2)})`;
+  const rating = shownRating(r.rating_hundredths);
+  let label = `★${starsOf(rating)}(${rating.toFixed(2)})`;
   const notes = [];
   if (r.solutions === "2+") {
     tone = "bad"; label = t("multiple_short");
@@ -332,11 +331,11 @@ function renderSudoku(r) {
   }
   const showStars = unique || r.solutions === "?";
   verdict({
-    starCount: showStars ? r.stars : null,
+    starCount: showStars ? starsOf(rating) : null,
     label,
     sub: notes.join(" / "),
     tone,
-    rating: showStars ? r.rating_hundredths / 100 : null,
+    rating: showStars ? rating : null,
   });
   details([
     [t("board"), t("sudoku_board", { n, w: r.block_width, h: r.block_height })],
@@ -362,8 +361,8 @@ function renderSlither(r) {
   } else if (r.solutions === "2+") {
     tone = "bad"; label = t("multiple_short");
   } else {
-    starCount = r.stars;
-    label = `★${r.stars}(${(r.rating_hundredths / 100).toFixed(2)})`;
+    starCount = starsOf(shownRating(r.rating_hundredths));
+    label = `★${starCount}(${shownRating(r.rating_hundredths).toFixed(2)})`;
     notes.push(`DPN ${Math.round(r.dpn).toLocaleString()}(${r.band})`);
     if (r.solutions === "?") {
       tone = "warn";
@@ -379,7 +378,7 @@ function renderSlither(r) {
     label,
     sub: notes.join(" / "),
     tone,
-    rating: starCount != null ? r.rating_hundredths / 100 : null,
+    rating: starCount != null ? shownRating(r.rating_hundredths) : null,
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
@@ -406,8 +405,8 @@ function renderYajilin(r) {
   } else if (r.solutions === "2+") {
     tone = "bad"; label = t("multiple_short");
   } else {
-    const rating = r.rating_hundredths != null ? r.rating_hundredths / 100 : null;
-    starCount = rating != null ? Math.round(rating) : null;
+    const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
+    starCount = rating != null ? starsOf(rating) : null;
     label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
     notes.push(`${levelLabel(r.level)}(${r.band})`);
     if (r.solutions === "?") {
@@ -424,7 +423,7 @@ function renderYajilin(r) {
     label,
     sub: notes.join(" / "),
     tone,
-    rating: starCount != null ? r.rating_hundredths / 100 : null,
+    rating: starCount != null ? shownRating(r.rating_hundredths) : null,
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
@@ -469,8 +468,8 @@ function renderNurikabe(r) {
   } else if (r.solutions === "2+") {
     tone = "bad"; label = t("multiple_short");
   } else {
-    const rating = r.rating_hundredths != null ? r.rating_hundredths / 100 : null;
-    starCount = rating != null ? Math.round(rating) : null;
+    const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
+    starCount = rating != null ? starsOf(rating) : null;
     label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
     notes.push(nurikabeLevelLabel(r.level));
     if (r.solutions === "?") {
@@ -487,7 +486,7 @@ function renderNurikabe(r) {
     label,
     sub: notes.join(" / "),
     tone,
-    rating: starCount != null ? r.rating_hundredths / 100 : null,
+    rating: starCount != null ? shownRating(r.rating_hundredths) : null,
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
@@ -518,8 +517,8 @@ function renderAkari(r) {
   } else if (r.solutions === "2+") {
     tone = "bad"; label = t("multiple_short");
   } else {
-    const rating = r.rating_hundredths != null ? r.rating_hundredths / 100 : null;
-    starCount = rating != null ? Math.round(rating) : null;
+    const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
+    starCount = rating != null ? starsOf(rating) : null;
     label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
     notes.push(akariLevelLabel(r.level));
     if (r.solutions === "?") {
@@ -536,7 +535,7 @@ function renderAkari(r) {
     label,
     sub: notes.join(" / "),
     tone,
-    rating: starCount != null ? r.rating_hundredths / 100 : null,
+    rating: starCount != null ? shownRating(r.rating_hundredths) : null,
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
@@ -562,8 +561,8 @@ function renderMasyu(r) {
   } else if (r.solutions === "2+") {
     tone = "bad"; label = t("multiple_short");
   } else {
-    const rating = r.rating_hundredths != null ? r.rating_hundredths / 100 : null;
-    starCount = rating != null ? Math.round(rating) : null;
+    const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
+    starCount = rating != null ? starsOf(rating) : null;
     label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
     notes.push(masyuLevelLabel(r.level));
     if (r.solutions === "?") {
@@ -580,7 +579,7 @@ function renderMasyu(r) {
     label,
     sub: notes.join(" / "),
     tone,
-    rating: starCount != null ? r.rating_hundredths / 100 : null,
+    rating: starCount != null ? shownRating(r.rating_hundredths) : null,
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
@@ -611,8 +610,8 @@ function renderHeyawake(r) {
   } else if (r.solutions === "2+") {
     tone = "bad"; label = t("multiple_short");
   } else {
-    const rating = r.rating_hundredths != null ? r.rating_hundredths / 100 : null;
-    starCount = rating != null ? Math.round(rating) : null;
+    const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
+    starCount = rating != null ? starsOf(rating) : null;
     label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
     notes.push(heyawakeLevelLabel(r.level));
     if (r.solutions === "?") {
@@ -629,7 +628,7 @@ function renderHeyawake(r) {
     label,
     sub: notes.join(" / "),
     tone,
-    rating: starCount != null ? r.rating_hundredths / 100 : null,
+    rating: starCount != null ? shownRating(r.rating_hundredths) : null,
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],

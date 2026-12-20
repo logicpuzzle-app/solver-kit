@@ -181,6 +181,14 @@ export const I18N = {
     "ja": "ナンバーリンク",
     "en": "Numberlink"
   },
+  "news_rating_scale_title": {
+    "ja": "難易度の数値の表記を変えました。",
+    "en": "Changed how ratings are written."
+  },
+  "news_rating_scale": {
+    "ja": "★n を n.00〜n.99 で表します(これまでの数値に 0.5 を足した値です)。★の数は変わりません。",
+    "en": " ★n now reads n.00–n.99, which is the previous value plus 0.5. Star counts are unchanged."
+  },
   "news_heyawake_title": {
     "ja": "へやわけの難易度推定に対応しました。",
     "en": "Added Heyawake difficulty ratings."
@@ -254,8 +262,8 @@ export const I18N = {
     "en": ". Corrected an excessive board-size adjustment that overrated small boards (by 0.55 stars for 6×6) and underrated large ones. The bias is now within 0.13 stars at every size, and agreement with human ratings rose from 56% to 57%."
   },
   "news_v3_after": {
-    "ja": "に更新しました。v2 では最上位の目盛りを低く取りすぎて、 94 問が上限の 5.49 に張り付き、上位の順序が潰れていました。目盛りの上端を広げて 5 問まで減らしています。 ★の判定そのものは変わりません。",
-    "en": ". In v2, 94 puzzles hit the 5.49 ceiling, obscuring differences among the hardest puzzles. Expanding the upper scale reduced that number to five. Star classifications are unchanged."
+    "ja": "に更新しました。v2 では最上位の目盛りを低く取りすぎて、 94 問が上限の 5.99 に張り付き、上位の順序が潰れていました。目盛りの上端を広げて 5 問まで減らしています。 ★の判定そのものは変わりません。",
+    "en": ". In v2, 94 puzzles hit the 5.99 ceiling, obscuring differences among the hardest puzzles. Expanding the upper scale reduced that number to five. Star classifications are unchanged."
   },
   "news_v2_before": {
     "ja": "ヤジリンの",
