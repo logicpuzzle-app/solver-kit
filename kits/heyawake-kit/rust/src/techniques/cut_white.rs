@@ -10,21 +10,40 @@
 //! 両方に確定白があるときだけ、u は白と確定する。
 
 use crate::answer_methods::{merge_status, AnswerMethods};
+use crate::answer_model::AnswerModel;
+use crate::board::Board;
 use crate::reasons::CUT_WHITE;
 use crate::status::Status;
 
 pub fn cut_white(answer: &mut AnswerMethods<'_>) -> Status {
-    let board = answer.board;
+    let Ok(cut) = white_cuts(answer.board, answer.answer) else {
+        return Status::Broken;
+    };
+    let mut result = Status::Stopped;
+    for (index, is_cut) in cut.into_iter().enumerate() {
+        if !is_cut || !answer.answer.is_unknown(index) {
+            continue;
+        }
+        result = merge_status(result, answer.set_white(index, CUT_WHITE));
+        if result == Status::Broken {
+            return result;
+        }
+    }
+    result
+}
+
+/// 白を分ける関節点。取り除くマス自身は白の証人に含めない。
+pub(crate) fn white_cuts(board: &Board, answer: &AnswerModel) -> Result<Vec<bool>, ()> {
     let count = board.cell_count();
 
     let passable: Vec<bool> = (0..count)
-        .map(|index| !answer.answer.is_black(index))
+        .map(|index| !answer.is_black(index))
         .collect();
     let whites_total = (0..count)
-        .filter(|&index| answer.answer.is_white(index))
+        .filter(|&index| answer.is_white(index))
         .count() as i32;
-    if whites_total == 0 {
-        return Status::Stopped;
+    if whites_total < 2 {
+        return Ok(Vec::new());
     }
 
     let mut order = vec![usize::MAX; count];
@@ -42,13 +61,12 @@ pub fn cut_white(answer: &mut AnswerMethods<'_>) -> Status {
         // (マス, DFS 親, 何番目の隣まで見たか)。反復版 DFS。
         let mut stack: Vec<(usize, usize, usize)> = vec![(root, usize::MAX, 0)];
         let mut root_subtrees_with_white = 0;
-        let mut root_children = 0;
         while let Some(&mut (index, parent, ref mut at)) = stack.last_mut() {
             if *at == 0 {
                 order[index] = next_order;
                 low[index] = next_order;
                 next_order += 1;
-                white_below[index] = i32::from(answer.answer.is_white(index));
+                white_below[index] = i32::from(answer.is_white(index));
             }
             if *at < board.neighbours(index).len() {
                 let next = board.neighbours(index)[*at];
@@ -67,24 +85,20 @@ pub fn cut_white(answer: &mut AnswerMethods<'_>) -> Status {
             if let Some(&mut (up, _, _)) = stack.last_mut() {
                 if up == root {
                     // 根を外すと DFS の子部分木どうしは切れる(子間に辺はない)。
-                    root_children += 1;
                     if white_below[index] > 0 {
                         root_subtrees_with_white += 1;
                     }
                 } else if low[index] >= order[up]
                     && white_below[index] > 0
-                    && white_below[index] < whites_total
+                    && white_below[index] < whites_total - i32::from(answer.is_white(up))
                 {
                     // up を外すと index の部分木が切り離され、そちらにも残りにも白がある。
-                    // up 自身が白かは関係ない(白確定なら黒にできないのは自明で、
-                    // この手筋を使うのは未確定マスだけ)。
                     cut[up] = true;
                 }
                 low[up] = low[up].min(low[index]);
                 white_below[up] += white_below[index];
             }
         }
-        let _ = root_children;
         if root_subtrees_with_white >= 2 {
             cut[root] = true;
         }
@@ -95,20 +109,10 @@ pub fn cut_white(answer: &mut AnswerMethods<'_>) -> Status {
 
     // 白がすでに別々の成分に割れているなら、どう塗っても直せない。
     if components_with_white >= 2 {
-        return Status::Broken;
+        return Err(());
     }
 
-    let mut result = Status::Stopped;
-    for index in 0..count {
-        if !cut[index] || !answer.answer.is_unknown(index) {
-            continue;
-        }
-        result = merge_status(result, answer.set_white(index, CUT_WHITE));
-        if result == Status::Broken {
-            return result;
-        }
-    }
-    result
+    Ok(cut)
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use super::{residual::Residual, Colours, Move, Probe, ResidualRank, Seed, H2, H3
 use crate::human::attribute::reference;
 use crate::human::shape::ShapeKey;
 
-const LOCAL_REACH: Reach = Reach {
+pub(super) const LOCAL_REACH: Reach = Reach {
     per_search: 4_000,
     per_room: 20_000,
     listing: 4_097,

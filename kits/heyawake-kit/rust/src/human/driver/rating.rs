@@ -1,6 +1,9 @@
 use super::json_string;
 use super::{Board, Move, Outcome, Seed, ShapeKey};
 
+// HC, HN1+2, HN3 の仮レベル。
+const HC_HN_LEVELS: [u8; 3] = [3, 5, 6];
+
 impl Move {
     fn shape_key(&self, board: &Board) -> Option<ShapeKey> {
         if let Some(residual) = &self.residual {
@@ -41,6 +44,8 @@ impl Move {
             }
             "H4" if stage == "H4L" => (6, 0, "部屋と周り(長い)", "long_room"),
             "H4" => (2, 0, "部屋と周り", "room"),
+            "HC" => (HC_HN_LEVELS[0], 0, "分断の予約", "reserved_cut"),
+            "HN" => (HC_HN_LEVELS[if stage == "HN3" { 2 } else { 1 }], 0, "領域の勘定", "region_count"),
             "H5" => (
                 match rounds {
                     1 => 4,
@@ -146,10 +151,11 @@ impl Outcome {
         let mut slack_cache = HashMap::new();
         for step in &self.moves {
             let stage = step.stage();
-            let family = if stage.starts_with("H1") {
-                stage
-            } else {
-                &stage[..2]
+            let family = match stage {
+                "HN1+2" => "HN1",
+                "HN3" => "HN3",
+                _ if stage.starts_with("H1") => stage,
+                _ => &stage[..2],
             };
             *counts.entry(format!("n_{family}")).or_default() += 1;
             match family {

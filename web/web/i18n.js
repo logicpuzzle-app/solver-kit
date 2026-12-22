@@ -181,6 +181,22 @@ export const I18N = {
     "ja": "ナンバーリンク",
     "en": "Numberlink"
   },
+  "news_heyawake_v6_title": {
+    "ja": "へやわけの難易度を v6 に更新しました。",
+    "en": "Updated Heyawake difficulty to v6."
+  },
+  "news_heyawake_v6": {
+    "ja": "「どう埋めても黒がつながるので、ここは白」（分断の予約）と、「この範囲に黒がいくつ要るか」の数え上げ（領域の勘定）を、手筋として数えるようにしました。最高手筋にも表示します。",
+    "en": " Two more techniques now count: a cell that must stay unshaded because shaded cells connect whichever way a room is filled (reserved cut), and counting how many shaded cells a region needs (region count). They also appear as the hardest technique."
+  },
+  "news_heyawake_answer_first_title": {
+    "ja": "へやわけは、答えを先に表示するようにしました。",
+    "en": "Heyawake now shows the answer first."
+  },
+  "news_heyawake_answer_first": {
+    "ja": "唯一解かどうかと解答図を先に出し、難易度は測定が終わりしだい表示します。",
+    "en": " Uniqueness and the answer board appear first; the difficulty follows when its measurement finishes."
+  },
   "news_heyawacky_title": {
     "ja": "不定形へやわけに対応しました。",
     "en": "Irregular Heyawake (Heyawacky) is now supported."
@@ -485,6 +501,14 @@ export const I18N = {
     "ja": "判定不能",
     "en": "Unable to rate"
   },
+  "rating_measuring": {
+    "ja": "難易度を測定中…",
+    "en": "Measuring difficulty…"
+  },
+  "rating_stopped": {
+    "ja": "難易度の測定を中断しました",
+    "en": "Difficulty measurement stopped"
+  },
   "within_level": {
     "ja": "段階内のスコア",
     "en": "Score within level"
@@ -572,6 +596,14 @@ export const I18N = {
   "hw_top_room": {
     "ja": "部屋と周り",
     "en": "Room and surroundings"
+  },
+  "hw_top_reserved_cut": {
+    "ja": "分断の予約",
+    "en": "Reserved cut"
+  },
+  "hw_top_region_count": {
+    "ja": "領域の勘定",
+    "en": "Region count"
   },
   "hw_top_short_read": {
     "ja": "短い読み {n} 巡",

@@ -2,7 +2,7 @@
 
 ぬりかべ・美術館で確立した形をそのまま適用した 4 種め。
 解答と一意性の判定には、安い手筋から始め、止まるたびに段階を上げるソルバーを使う。
-難易度 v5 は、このソルバーと人間向けの順で選んだ手筋の両方から推定する。
+難易度 v6 は、このソルバーと人間向けの順で選んだ手筋の両方から推定する。
 土台(盤面・部屋・puzzlink・解検証・探索)は codex に委譲して作り、
 レビューと手筋・探索の設計はこちらで行った。
 
@@ -21,7 +21,7 @@
 | `techniques/` | 手筋。`room_patterns.rs` が部屋の置き方の探索、`room_patterns/rows.rs` が大部屋の行ごとの部分列挙、`cases.rs` が場合分け、`packing.rs` が盤面全体の格子点の勘定、`bands.rs` が部屋をまたぐ帯の部分列挙 |
 | `solver.rs` | 段階エスカレーション + 仮置き。同じ盤面で止まった手筋は呼び直さない |
 | `human/driver.rs` | 人間向けの順で手筋を選び、各手を記録する |
-| `rating.rs` | 両方の解き方から難易度を推定する v5 モデル |
+| `rating.rs` | 両方の解き方から難易度を推定する v6 モデル |
 | `difficulty.rs` | 比較用の旧 v4 スコアとモデルの版番号 |
 | `profile.rs` | 計測用。`solve --profile` で手筋ごとの呼び出し回数と時間を出す |
 
@@ -378,7 +378,7 @@ python3 fetch_corpus.py                                    # puzsq(kind 7)から
 python3 measure.py --timeout 90 --jobs 8                   # 解決率と段階の分布
 python3 calibrate.py --jobs 8                              # 旧 v4 と人手評価の当てはまり
 rust/target/release/heyawake human "<問題>"                # U8f の手筋とレベルを JSON で出す
-rust/target/release/heyawake rate "<問題>"                 # v5 難易度と最高手筋
+rust/target/release/heyawake rate "<問題>"                 # v6 難易度と最高手筋
 rust/target/release/heyawake rate --tsv "<ファイル>"       # id と code を含む TSV を JSONL に変換
 rust/target/release/heyawake solve "<問題>" --breakdown    # スコアの内訳
 rust/target/release/heyawake solve "<問題>" --profile      # 手筋ごとの呼び出し回数と時間(TIME 行)
@@ -561,47 +561,56 @@ cspuz(`cspuz_rs_puzzles` の heyawake)で 6,938 問すべてを解いて確か�
 だった(cspuz では全問一意)。読み込みを puzz.link と同じ扱い(全部屋ぶん読んだら残りは
 読まない)に直してある。
 
-## 難易度較正（v5）
+## 人間の順と難易度 v6
 
-仮置きなしの `solve` から 58 特徴、U8f 設定の `human` から 107 特徴を取り、
-勾配ブースティング回帰木 300 本で推定する。従来のソルバーからは盤面の大きさ・部屋と数字、
-到達段階、各段階で止まったときの未確定マス数、手筋の発火数とその比率を使う。
-人間向けの手順からは、形の大きさと余裕値、短い読みや場合分けの巡数、手筋ごとの手数などを使う。
+`human` は色を確定するたびに、基本から手筋を探し直す。基本、定石と残りの形、
+部屋と周りの手に続き、分断の予約（HC）、大部屋の最大充填、読みへ進む。
+読みの中で使うのは H1〜H4 で、各候補を最大 8 巡まで追う。
 
-`human` は手筋で色を確定するたびに基本から探し直す。設定は H1〜H4 の読みを最大 8 巡、
-余裕値の勘定と大部屋の最大充填は早い位置、残りの形は形順、入れ子の読みは直前に色が
-決まった場所の近くから。仮置きなしで、重い探索には 35 億単位の決定的な仕事量上限を使う。
-形の表と木はビルド時に組み込む。
+| 手筋 | 探す位置と条件 | 最高手筋の仮レベル |
+| --- | --- | ---: |
+| 分断の予約（HC） | 長い「部屋と周り」の後。部屋の配置（上限 8）や窓に黒を置く各場合で、白のつながりを保つために共通して白になるマスを探す。 | 3 |
+| 領域の勘定（HN1+2） | 短い読み H5 の後。窓に必要な黒マス数と部屋の残りの黒マス数を比べる。局所列挙では最大 10 マスを見る。 | 5 |
+| 領域の勘定（HN3） | H6 の後。細長い部屋の窓をその部屋の黒で満たせる数を見積もり、残りを周囲で勘定する。 | 6 |
 
-`rate` の `difficulty` は予測値を 0.50〜5.49 に収め、小数第 2 位に丸めた値。
-`rating` および Solver・Puzsq の表示はこれに 0.50 を加えた 1.00〜5.99。
-`--features` を付けると特徴量と従来ソルバーの集計も出す。
-比較用の `old` と `solve` の `DP`・`RATING`・`--breakdown` は旧 v4 の値。
-v5 のモデル出力に v4 の最大充填の割り引きは適用しない。
+余裕値の勘定と大部屋の最大充填は早い位置で使う。残りの形は形順で選び、入れ子の読みは
+直前に色が決まった場所の近くから始める。仮置きは無効とし、重い読みには 35 億単位の
+決定的な仕事量上限を使う。形の表と学習済みの木はビルド時に組み込む。
 
-最高手筋は `human` の各手に付けた Lv.1〜10 から、レベル、形のマス数または読みの巡数、
-同じ場合は日本語名の順で最大を取る。Lv.1 は基本、Lv.10 は従来の手筋を借りた手。
-`solve` が使う通常手筋の 12 段階と解答・一意性の判定は従来どおり。
+難易度 v6 は仮置きなしのソルバーの 58 特徴と `human` の 110 特徴を、勾配ブースティング回帰木
+300 本に入れて推定する。盤面・部屋と数字、到達段階、段階ごとの未確定マス数、手筋の発火数と
+比率に加え、形の大きさと余裕値、読みの巡数、手筋ごとの手数を使う。v6 で増えた特徴は
+`n_HC`、`n_HN1`、`n_HN3` で、上表の各手筋の回数を数える。
+
+`rate` の `difficulty` は予測値を 0.50〜5.49 に収めて小数第 2 位に丸めた値。
+`rating` と Solver・Puzsq の表示は、これに 0.50 を加えた 1.00〜5.99。
+`rate --features` は特徴量と採点に使ったソルバーの集計も出す。
+比較用の `old` と `solve` の `DP`・`RATING`・`--breakdown` には旧 v4 の計算を使う。
+
+最高手筋には、`human` が使った手のレベル、形のマス数または読みの巡数、日本語名の順で
+最大となる手筋を表示する。Lv.1 は基本、Lv.10 は通常ソルバーから借りる手。
+解答・一意性と画面に表示する手順は、通常ソルバーの判定と 12 段階を使う。
+Solver と SDK はその判定を先に返し、難易度と最高手筋を続けて求められる。
 
 ### 学習と照合
 
-学習時と同じコーパス 7,357 問の `hbase.tsv`、U8f の全手 JSONL.GZ、作者グループの TSV を
-ローカルに用意する。これらは学習の入力で、モデルの実行には不要。scikit-learn 1.7.2 を使う。
+7,357 問の仮置きなしの集計 `hbase.tsv`、U14 採用時の `u14-human.jsonl.gz`、
+作者グループの TSV をローカルに用意する。scikit-learn 1.7.2 を使う。
 
 ```sh
 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 python3 tools/train_rating.py \
-  --base "$U11_RESULTS/hbase.tsv" \
-  --trace "$U11_RESULTS/human-u8f-b3500000000-hmall-near-serial.jsonl.gz" \
-  --authors "$U11_AUTHORS" --output "$U11_OUTPUT"
+  --base "$U16_RESULTS/hbase.tsv" --trace "$U16_RESULTS/u14-human.jsonl.gz" \
+  --authors "$U16_AUTHORS" --output "$U16_OUTPUT" --model "$U16_OUTPUT/model"
+cmp "$U16_OUTPUT/model/schema.rs" rust/src/rating/schema.rs
+cmp "$U16_OUTPUT/model/trees.bin" rust/src/rating/trees.bin
 awk -F '\t' 'BEGIN { OFS="\t"; print "id", "code" } NF >= 3 && !/^#/ { print $1, $3 }' \
-  testdata/corpus.tsv > "$U11_OUTPUT/input.tsv"
-rust/target/release/heyawake rate --tsv "$U11_OUTPUT/input.tsv" --features > "$U11_OUTPUT/native.jsonl"
-python3 tools/check_rating.py "$U11_OUTPUT/native.jsonl" "$U11_RESULTS/u11-corpus.jsonl.gz" \
-  --python "$U11_OUTPUT/u11-python.npz"
+  testdata/corpus.tsv > "$U16_OUTPUT/input.tsv"
+rust/target/release/heyawake rate --tsv "$U16_OUTPUT/input.tsv" --features > "$U16_OUTPUT/native.jsonl"
+python3 tools/check_rating.py "$U16_OUTPUT/native.jsonl" "$U16_RESULTS/u16-corpus.jsonl.gz" \
+  --python "$U16_OUTPUT/u16-python.npz"
 ```
 
-`train_rating.py` は通常 `rust/src/rating/schema.rs` と `trees.bin` を書き換える。
-照合用に別の出力先へ生成する場合は `--model` を指定する。
+`--model` を省略すると、`train_rating.py` は `rust/src/rating/schema.rs` と `trees.bin` に書き出す。
 
 ## 段階を主軸にしていた版の較正の記録(2026-12-20 の前半、帯の部分列挙を入れる前)
 

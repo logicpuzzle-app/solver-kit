@@ -22,6 +22,8 @@ pub use maximum::{MaximumPosition, MaximumSlack};
 mod penalty;
 pub use penalty::Position as PenaltyPosition;
 mod branches;
+mod reserved_cut;
+mod region;
 mod residual;
 mod rooms;
 
@@ -33,14 +35,15 @@ pub const STAGES: [&str; 21] = [
     "H5.3", "H6.1", "H6.2", "H6.3", "H7.1", "H7.2", "H7.3", "HX",
 ];
 
-const ROOT_NAMES: [&str; 13] = [
-    "H1a", "H1b", "H1c", "H1d", "H2a", "H2b", "H2c", "H3a", "H3b", "H3c", "H4", "H4L", "HM",
+const ROOT_NAMES: [&str; 14] = [
+    "H1a", "H1b", "H1c", "H1d", "H2a", "H2b", "H2c", "H3a", "H3b", "H3c", "H4", "H4L", "HC", "HM",
 ];
 const H2: usize = 4;
 const H3: usize = 7;
 const H4: usize = 10;
 const H4L: usize = 11;
-const HM_EARLY: usize = 12;
+const HC: usize = 12;
+const HM_EARLY: usize = 13;
 const H5: usize = HM_EARLY + 1;
 const READINGS: usize = 4;
 const MAX_ROUNDS: usize = 8;
@@ -168,6 +171,9 @@ pub struct Move {
     nested: Option<branches::nested::Proof>,
     penalty: Option<penalty::Proof>,
     maximum: Option<maximum::Proof>,
+    reserved_cut: Option<reserved_cut::Proof>,
+    needed_proof: Option<region::NeededProof>,
+    strip_proof: Option<region::StripProof>,
 }
 
 impl Move {
@@ -190,6 +196,9 @@ impl Move {
             nested: None,
             penalty: None,
             maximum: None,
+            reserved_cut: None,
+            needed_proof: None,
+            strip_proof: None,
         }
     }
 
@@ -206,6 +215,8 @@ impl Move {
             H9B => "H9b",
             H8N => "H8n",
             HX => "HX",
+            region::NEEDED_STAGE => "HN1+2",
+            region::STRIP_STAGE => "HN3",
             _ => ROOT_NAMES[self.stage],
         }
     }
@@ -265,6 +276,12 @@ impl Move {
         }
         if let Some(proof) = &self.maximum {
             extra.push_str(&proof.json());
+        }
+        if let Some(proof) = &self.reserved_cut {
+            extra.push_str(&proof.json(board));
+        }
+        if let Some(proof) = self.region_json(board) {
+            extra.push_str(&format!(",\"hn\":{proof}"));
         }
         format!(
             concat!(
@@ -521,6 +538,13 @@ impl<'a> Driver<'a> {
                 return Ok(Some(step));
             }
         }
+        if stop > HC {
+            if let Some(step) = probe("HC", || {
+                reserved_cut::next(self.board, answer, &self.rooms.clues)
+            })? {
+                return Ok(Some(step));
+            }
+        }
         if stop > HM_EARLY && self.options.maximum_at == MaximumPosition::Early {
             if let Some(step) = self.maximum(answer, HM_EARLY)? {
                 return Ok(Some(step));
@@ -610,8 +634,22 @@ impl<'a> Driver<'a> {
     fn branch_move(&mut self, answer: &AnswerModel, stop: usize) -> Probe {
         let mut search =
             branches::Search::new(self.board, &mut self.rooms, answer, self.options).after_shapes();
-        if let Some(step) = self.work.probe("H5-H6", || search.split_with_seeds(stop))? {
-            return Ok(Some(step));
+        let split = self.work.probe("H5-H6", || search.split_with_seeds(stop))?;
+        if split.as_ref().is_some_and(|step| step.stage < H6) {
+            return Ok(split);
+        }
+        if stop >= H6 {
+            if let Some(step) = region::needed(self.board, answer, search.clues())? {
+                return Ok(Some(step));
+            }
+        }
+        if split.is_some() {
+            return Ok(split);
+        }
+        if stop >= H7 {
+            if let Some(step) = region::strip(self.board, answer, search.clues())? {
+                return Ok(Some(step));
+            }
         }
         if stop <= H7 {
             return Ok(None);

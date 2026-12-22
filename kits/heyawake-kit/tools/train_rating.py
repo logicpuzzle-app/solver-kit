@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""U11 モデルと照合用の Python 予想を作る。"""
+"""v6 モデルと照合用の Python 予想を作る。"""
 import argparse
 import csv
 import gzip
@@ -48,7 +48,7 @@ def matrices(base_path, trace_path, authors_path):
     base = np.array(base)
     human = np.array([[features[i].get(name, 0) for name in HUMAN_NAMES[:-1]] for i in ids])
     human = np.column_stack([human, base[:, 1] * base[:, 2]])
-    mono = [int(not name.startswith('n_H1') and name != 'cells') for name in HUMAN_NAMES]
+    mono = [int(name not in GROUPS['基本'] and name != 'cells') for name in HUMAN_NAMES]
     mono += [0] * base.shape[1]
     y = np.array([float(row['declared']) for row in rows])
     g = np.array([authors[i] for i in ids])
@@ -127,8 +127,8 @@ def monotonicity(model, x, mono, pred):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--base', type=Path, required=True, help='U11 hbase.tsv')
-    parser.add_argument('--trace', type=Path, required=True, help='U8f trace JSONL.GZ')
+    parser.add_argument('--base', type=Path, required=True, help='U16 学習用の hbase.tsv')
+    parser.add_argument('--trace', type=Path, required=True, help='U14 採用手順の JSONL.GZ')
     parser.add_argument('--authors', type=Path, required=True, help='Private author-group TSV')
     parser.add_argument('--output', type=Path, required=True, help='Directory for local verification results')
     parser.add_argument('--model', type=Path, default=MODEL, help='Directory for the exported model')
@@ -138,16 +138,17 @@ def main():
     model = fit(x, y, mono)
     trees, nodes = export(model, x, reasons, args.model)
     pred = model.predict(x)
-    np.savez_compressed(args.output / 'u11-python.npz', ids=ids, x=x, pred=pred, mono=mono)
     print(f'{len(ids)} 問、{x.shape[1]} 特徴、{trees} 木、{nodes} ノードを出力', flush=True)
     outer = np.empty_like(y)
     for train, test in GroupKFold(5).split(x, y, groups):
+        assert not set(groups[train]).intersection(groups[test])
         outer[test] = fit(x[train], y[train], mono).predict(x[test])
+    np.savez_compressed(args.output / 'u16-python.npz', ids=ids, x=x, pred=pred, mono=mono, outer=outer)
     summary = dict(sklearn=sklearn.__version__, rows=len(x), features=x.shape[1],
                    outer=metrics(y, outer), training=metrics(y, pred), trees=trees, nodes=nodes)
     print(json.dumps(summary, ensure_ascii=False), flush=True)
     summary['monotonicity'] = monotonicity(model, x, mono, pred)
-    (args.output / 'u11-training.json').write_text(json.dumps(summary, indent=2) + '\n')
+    (args.output / 'u16-training.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(json.dumps(summary['monotonicity']), flush=True)
 
 

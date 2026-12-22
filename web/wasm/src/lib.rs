@@ -955,30 +955,47 @@ struct HeyawakeResult {
     /// 手筋が尽きた時点で残っていた未確定マス
     unknown: usize,
     rating_hundredths: Option<i32>,
+    /// 難易度をこれから測る(`solve_url_first` の結果だけで真になる)。
+    rating_pending: bool,
     top_technique: Option<HeyawakeTechnique>,
     /// 旧モデルで割り引き対象だった最大充填の型。
     packing_pattern: bool,
     difficulty_version: u32,
 }
 
-fn solve_heyawake(input: &str) -> Result<String, String> {
+thread_local! {
+    /// `solve_url_first` が判定した盤面。続きの `solve_url_rating` が解き直さずに難易度を測る。
+    static HEYAWAKE_JUDGED: std::cell::RefCell<Option<(String, heyawake_kit::board::Board, heyawake_kit::rating::Judged)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn judge_heyawake(input: &str) -> Result<(heyawake_kit::board::Board, heyawake_kit::rating::Judged), String> {
+    let board = heyawake_kit::puzzlink::decode_url(input)?;
+    // 手筋で止まったら先に途中盤面から解を数え、一意と分かったときだけ仮置きで難易度を測る
+    // (複数解の盤面で仮置きを回すと分単位で戻らない)。CLI の既定と同じ。
+    let judged = heyawake_kit::rating::judge_first(&board, HEYAWAKE_SEARCH_NODES);
+    Ok((board, judged))
+}
+
+/// `rating` が `None` で `pending` が真なら、難易度はこれから測る(答えと解の数だけ先に返す)。
+fn heyawake_json(
+    board: &heyawake_kit::board::Board,
+    judged: &heyawake_kit::rating::Judged,
+    rating: Option<&heyawake_kit::rating::Rating>,
+    pending: bool,
+) -> Result<String, String> {
     use heyawake_kit::difficulty::{
         is_packing_pattern as hw_pattern, DIFFICULTY_VERSION as HW_VERSION,
     };
-    use heyawake_kit::puzzlink::decode_url as hw_decode_url;
-    use heyawake_kit::rating::judge_and_rate;
     use heyawake_kit::solver::SolveStatus as HwStatus;
 
-    let board = hw_decode_url(input)?;
-    // 手筋で止まったら先に途中盤面から解を数え、一意と分かったときだけ仮置きで難易度を測る
-    // (複数解の盤面で仮置きを回すと分単位で戻らない)。CLI の既定と同じ。
-    let (outcome, count, rating) = judge_and_rate(&board, HEYAWAKE_SEARCH_NODES)?;
+    let outcome = &judged.outcome;
     let status = match outcome.status {
         HwStatus::Completed => "COMPLETED",
         HwStatus::Stopped => "STOPPED",
         HwStatus::Broken => "BROKEN",
     };
-    let solutions = count.label();
+    let solutions = judged.solutions.label();
 
     let mut clues = Vec::new();
     for room in &board.rooms {
@@ -1014,20 +1031,76 @@ fn solve_heyawake(input: &str) -> Result<String, String> {
         whites,
         status,
         solutions,
-        dp: rating.as_ref().map_or(0, |r| r.difficulty_hundredths),
+        dp: rating.map_or(0, |r| r.difficulty_hundredths),
         level: outcome.level,
         unknown: outcome.answer.unknown_count(),
         // 「一意でないと分かった」ときだけ評価を伏せる(CLI と同じ規則)。
-        rating_hundredths: rating.as_ref().map(|r| r.difficulty_hundredths),
+        rating_hundredths: rating.map(|r| r.difficulty_hundredths),
+        rating_pending: pending,
         top_technique: rating.map(|r| HeyawakeTechnique {
             level: r.human.max_level,
             key: r.human.key,
             extent: r.human.extent,
         }),
-        packing_pattern: hw_pattern(&board, &outcome),
+        packing_pattern: hw_pattern(board, outcome),
         difficulty_version: HW_VERSION,
     };
     serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+fn solve_heyawake(input: &str) -> Result<String, String> {
+    let (board, judged) = judge_heyawake(input)?;
+    let rating = judged.rate(&board)?;
+    heyawake_json(&board, &judged, rating.as_ref(), false)
+}
+
+/// 1 段め: 答えと解の数まで。難易度を測る盤面なら `rating_pending` を真にして、判定を取っておく。
+fn solve_heyawake_first(input: &str) -> Result<String, String> {
+    let (board, judged) = judge_heyawake(input)?;
+    let pending = judged.will_rate();
+    let json = heyawake_json(&board, &judged, None, pending)?;
+    HEYAWAKE_JUDGED.with(|slot| {
+        *slot.borrow_mut() = pending.then(|| (input.to_string(), board, judged));
+    });
+    Ok(json)
+}
+
+/// 2 段め: 取っておいた判定から難易度を測る。別の盤面なら最初から解く(`solve_heyawake` と同じ結果)。
+fn solve_heyawake_rating(input: &str) -> Result<String, String> {
+    let kept = HEYAWAKE_JUDGED.with(|slot| slot.borrow_mut().take());
+    let (board, judged) = match kept {
+        Some((kept_input, board, judged)) if kept_input == input => (board, judged),
+        _ => judge_heyawake(input)?,
+    };
+    let rating = judged.rate(&board)?;
+    heyawake_json(&board, &judged, rating.as_ref(), false)
+}
+
+fn is_heyawake(query: &str) -> bool {
+    // heyawacky(不定形へやわけ)は pzpr で heyawake の別名。盤面の書き方も規則も同じ
+    query.starts_with("heyawake/") || query.starts_with("heyawacky/")
+}
+
+/// 2 段に分けて解くときの 1 段め。難易度の測定に時間がかかる種類(へやわけ)は、答えと解の数までを返す
+/// (`rating_pending` が真)。続けて同じ入力で `solve_url_rating` を呼ぶと、難易度まで入った結果が返る。
+/// ほかの種類は `solve_url` と同じ結果を返す。
+#[wasm_bindgen]
+pub fn solve_url_first(input: &str) -> Result<String, JsError> {
+    if is_heyawake(strip_query(input)) {
+        solve_heyawake_first(input).map_err(|message| JsError::new(&message))
+    } else {
+        solve_url(input)
+    }
+}
+
+/// `solve_url_first` の続き。結果は `solve_url` と同じ。
+#[wasm_bindgen]
+pub fn solve_url_rating(input: &str) -> Result<String, JsError> {
+    if is_heyawake(strip_query(input)) {
+        solve_heyawake_rating(input).map_err(|message| JsError::new(&message))
+    } else {
+        solve_url(input)
+    }
 }
 
 /// puzz.link URL(または `?` 以降のクエリ)を解いて JSON を返す。
@@ -1047,8 +1120,7 @@ pub fn solve_url(input: &str) -> Result<String, JsError> {
         solve_akari(input)
     } else if ["mashu/", "masyu/", "pearl/"].iter().any(|p| query.starts_with(p)) {
         solve_masyu(input)
-    } else if query.starts_with("heyawake/") || query.starts_with("heyawacky/") {
-        // heyawacky(不定形へやわけ)は pzpr で heyawake の別名。盤面の書き方も規則も同じ
+    } else if is_heyawake(query) {
         solve_heyawake(input)
     } else {
         Err(format!(
@@ -1096,7 +1168,8 @@ mod tests {
         assert_eq!(result["kind"], "heyawake");
         assert_eq!(result["status"], "COMPLETED");
         assert_eq!(result["level"], 5);
-        assert_eq!(result["rating_hundredths"], 186);
+        assert_eq!(result["difficulty_version"], 6);
+        assert_eq!(result["rating_hundredths"], 192);
         assert_eq!(result["top_technique"], serde_json::json!({
             "level": 2, "key": "standard", "extent": 6
         }));
@@ -1106,7 +1179,7 @@ mod tests {
     fn heyawake_ratings_follow_solution_count() {
         // Two cells in one room, with a zero clue or no clue, and an impossible one-cell clue.
         for (input, count, status, rating) in [
-            ("heyawake/2/1/00", "1", "COMPLETED", Some(91)),
+            ("heyawake/2/1/00", "1", "COMPLETED", Some(94)),
             ("heyawake/2/1/0g", "2+", "STOPPED", None),
             ("heyawake/1/1/2", "0", "BROKEN", None),
         ] {
@@ -1116,5 +1189,36 @@ mod tests {
             assert_eq!(result["rating_hundredths"], serde_json::json!(rating));
             assert_eq!(result["top_technique"].is_object(), rating.is_some());
         }
+    }
+
+    #[test]
+    fn heyawake_two_stages_match_the_single_call() {
+        for (input, pending) in [
+            ("https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k", true),
+            ("heyawake/2/1/00", true),
+            ("heyawake/2/1/0g", false),
+            ("heyawake/1/1/2", false),
+        ] {
+            let whole: serde_json::Value = serde_json::from_str(&solve_heyawake(input).unwrap()).unwrap();
+            let first: serde_json::Value = serde_json::from_str(&solve_heyawake_first(input).unwrap()).unwrap();
+            // 1 段めは答えと解の数まで。難易度と最高手筋はまだ無い。
+            assert_eq!(first["rating_pending"], pending);
+            assert!(first["rating_hundredths"].is_null() && first["top_technique"].is_null());
+            for key in ["status", "solutions", "blacks", "whites", "level", "unknown", "clues"] {
+                assert_eq!(first[key], whole[key], "{input} {key}");
+            }
+            // 2 段めは、取っておいた判定からでも、最初からでも、1 回で解いた結果と同じ。
+            assert_eq!(HEYAWAKE_JUDGED.with(|slot| slot.borrow().is_some()), pending);
+            let kept: serde_json::Value = serde_json::from_str(&solve_heyawake_rating(input).unwrap()).unwrap();
+            assert!(HEYAWAKE_JUDGED.with(|slot| slot.borrow().is_none()));
+            let fresh: serde_json::Value = serde_json::from_str(&solve_heyawake_rating(input).unwrap()).unwrap();
+            assert_eq!(kept, whole);
+            assert_eq!(fresh, whole);
+            assert_eq!(whole["rating_pending"], false);
+        }
+        // 別の盤面の判定を使い回さない。
+        solve_heyawake_first("heyawake/2/1/00").unwrap();
+        let other = "https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k";
+        assert_eq!(solve_heyawake_rating(other).unwrap(), solve_heyawake(other).unwrap());
     }
 }

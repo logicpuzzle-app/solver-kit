@@ -402,10 +402,22 @@ pub(crate) struct Listing<'a> {
 
 impl<'a> Listing<'a> {
     pub(crate) fn new(board: &'a Board, answer: &'a AnswerModel) -> Result<Self, ()> {
+        Self::prepare(board, answer, true)
+    }
+
+    pub(crate) fn new_local(board: &'a Board, answer: &'a AnswerModel) -> Result<Self, ()> {
+        Self::prepare(board, answer, false)
+    }
+
+    fn prepare(board: &'a Board, answer: &'a AnswerModel, connected: bool) -> Result<Self, ()> {
         if !crate::work::spend((7 * board.cell_count()) as u64) {
             return Err(());
         }
-        let earth = Earth::build(board, answer).ok_or(())?;
+        let earth = if connected {
+            Earth::build(board, answer).ok_or(())?
+        } else {
+            Earth::empty(board)
+        };
         let black = answer
             .cells()
             .iter()
@@ -522,7 +534,18 @@ impl<'a> Listing<'a> {
         limit: usize,
         budget: usize,
     ) -> Result<Option<Vec<Vec<(usize, CellState)>>>, ()> {
-        self.enumerate(room_id, want, limit, budget).map(|(patterns, _)| patterns)
+        self.enumerate(room_id, want, limit, budget, true).map(|(patterns, _)| patterns)
+    }
+
+    /// HC counts placements before checking windows and white connectivity.
+    pub(crate) fn local_patterns(
+        &mut self,
+        room_id: usize,
+        want: i32,
+        limit: usize,
+        budget: usize,
+    ) -> Result<Option<Vec<Vec<(usize, CellState)>>>, ()> {
+        self.enumerate(room_id, want, limit, budget, false).map(|(patterns, _)| patterns)
     }
 
     fn enumerate(
@@ -531,6 +554,7 @@ impl<'a> Listing<'a> {
         want: i32,
         limit: usize,
         budget: usize,
+        full_rules: bool,
     ) -> Result<(Option<Vec<Vec<(usize, CellState)>>>, bool), ()> {
         let reach = Reach {
             max_cells: usize::MAX,
@@ -541,7 +565,7 @@ impl<'a> Listing<'a> {
             outside: false,
             rows: 0,
         };
-        let Some(mut search) = RoomSearch::new(
+        let Some(mut search) = RoomSearch::with_rules(
             self.board,
             self.answer,
             &mut self.earth,
@@ -549,6 +573,8 @@ impl<'a> Listing<'a> {
             room_id,
             want,
             reach,
+            full_rules,
+            full_rules,
         )?
         else {
             return Ok((None, false));

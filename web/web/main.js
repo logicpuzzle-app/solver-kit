@@ -12,6 +12,8 @@ let solveController = null;
 let solveSeq = 0;
 let lastResult = null;
 let lastProgress = null;
+// 答えを先に出して、難易度を測っているあいだ(へやわけ)
+let measuring = false;
 let lastError = null;
 
 function renderProgress() {
@@ -21,7 +23,7 @@ function renderProgress() {
     done: p.done, total: p.total, threads: p.threads, direction: p.direction,
     seconds: (p.wall_ms / 1000).toFixed(1),
     estimate: p.percent == null ? "" : t("progress_estimate", { n: p.percent.toFixed(1) }),
-  }) : t("solving");
+  }) : t(measuring ? "rating_measuring" : "solving");
 }
 
 function applyLanguage() {
@@ -136,6 +138,7 @@ async function solve(input) {
   lastResult = null;
   lastProgress = null;
   lastError = null;
+  measuring = false;
   $("error").hidden = true;
   $("output").hidden = true;
   $("solving").hidden = false;
@@ -150,6 +153,13 @@ async function solve(input) {
       onProgress: p => {
         if (run !== solveSeq) return;
         lastProgress = p;
+        renderProgress();
+      },
+      // 答えと解の数を先に見せる。難易度は測り終えたら同じ場所に入る
+      onPartial: partial => {
+        if (run !== solveSeq || partial.status !== "ok") return;
+        measuring = true;
+        render(partial.raw);
         renderProgress();
       },
     });
@@ -168,6 +178,9 @@ async function solve(input) {
   } finally {
     if (run === solveSeq) {
       solveController = null;
+      measuring = false;
+      // 中断や失敗で難易度が届かなかったら、「測定中」のまま残さない
+      if (lastResult?.rating_pending) render({ ...lastResult, rating_pending: false, rating_stopped: true });
       $("solving").hidden = true;
       button.disabled = false;
       button.textContent = t("solve");
@@ -613,6 +626,10 @@ function renderHeyawake(r) {
     tone = "bad"; label = t("none_short");
   } else if (r.solutions === "2+") {
     tone = "bad"; label = t("multiple_short");
+  } else if (r.rating_pending || r.rating_stopped) {
+    // 答えと解の数だけが先に届いた状態(唯一解で、盤面は完成している)
+    label = t("unique_solution");
+    notes.push(t(r.rating_pending ? "rating_measuring" : "rating_stopped"));
   } else {
     const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
     starCount = rating != null ? starsOf(rating) : null;

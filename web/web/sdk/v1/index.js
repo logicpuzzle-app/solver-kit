@@ -4,7 +4,7 @@ import { supportedKind, query, cspuzKinds, KIT_KINDS } from "../kinds.js";
 import { shownRating, starsOf } from "../rating.js";
 export { supportedKind };
 
-export const VERSION = "1.8.0";
+export const VERSION = "1.10.0";
 
 export function renderAnswer(result, options) {
   if (result?.status !== "ok" || !result.raw) return null;
@@ -29,6 +29,8 @@ function normalize(kind, result, elapsedMs) {
   return { kind, status, solutions, rating, engine, answerKind,
     displayName: name ? { ja: name.ja, en: name.en } : null,
     stars: rating === null ? null : starsOf(rating),
+    // True only in onPartial results: the answer is ready and the rating is still being measured.
+    ratingPending: status === "ok" && raw.rating_pending === true,
     difficultyVersion: !cspuz && Number.isFinite(raw.difficulty_version) ? raw.difficulty_version : null,
     elapsedMs, ...(result.error ? { error: result.error } : {}),
     ...(result.errorKey ? { errorKey: result.errorKey } : {}), raw };
@@ -43,6 +45,11 @@ export async function solve(url, options = {}) {
   else if (typeof url !== "string" || !query(url).includes("/")) {
     result = { status: "invalid", error: "Invalid puzzle URL", errorKey: "error_url", raw: {} };
   } else if (!kind) result = { status: "unsupported", raw: {} };
-  else result = await solveRaw(kind === "numlin" ? `p?${query(url)}` : url, options);
+  else {
+    const { onPartial } = options;
+    result = await solveRaw(kind === "numlin" ? `p?${query(url)}` : url, { ...options,
+      onPartial: typeof onPartial === "function"
+        ? partial => onPartial(normalize(kind, partial, performance.now() - started)) : undefined });
+  }
   return normalize(kind, result, performance.now() - started);
 }

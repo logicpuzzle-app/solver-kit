@@ -10,7 +10,7 @@ puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解く�
 - ぬりかべ: `kits/nurikabe-kit`
 - 美術館: `kits/akari-kit`
 - ましゅ: `kits/masyu-kit`
-- へやわけ: `kits/heyawake-kit`(難易度 v4)
+- へやわけ: `kits/heyawake-kit`(難易度 v6)
 - ナンバーリンク: cspuz_core fork の SAT cube-and-conquer / rowscan_dfs の Row-scan DFS(ともに MIT、難易度判定なし)
 - 一般パズル: cspuz_core（MIT、プリビルド済み wasm を共有）
 - 生成機能は初期スコープ外(エンジン側には存在する)
@@ -185,7 +185,7 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.7.0"`）。1.7.0 で `supportedKind` が puzz.link の `heyawacky`(不定形へやわけ)にも `heyawake` を返すようになった（結果の形は同じ）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
+- `VERSION`: SDK のバージョン文字列（現在 `"1.10.0"`）。1.10.0 でへやわけの難易度が v6 になり、最高手筋に「分断の予約」と「領域の勘定」が加わった（結果の形は同じ）。1.9.0 で `solve` に `onPartial` を足した（へやわけは答えと解の数を先に渡し、難易度はあとから。`onPartial` を渡さなければ結果は 1.8.0 と同じ）。1.8.0 でへやわけの難易度が v5 になった（結果の形は同じ）。1.7.0 で `supportedKind` が puzz.link の `heyawacky`(不定形へやわけ)にも `heyawake` を返すようになった（結果の形は同じ）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
   なった（それまでは `cspuz`。引数と結果の形は同じ）。1.4.0 でナンバーリンクの `engine: "auto"` が
   全サイズでハイブリッドになった（引数と結果の形は 1.3.0 と同じ。協調 SAT が解いたときは
   `raw.winner` が `"coop"` になる）。
@@ -195,12 +195,16 @@ if (sdk.supportedKind(url)) {
   種別の検出だけを行い、盤面のパース・解析は行わない。
   puzz.link URL と `p?kind/...`・クエリ部分を受け付ける。
   スリザーリンクの URL は `slither`、ましゅは `mashu` / `masyu` / `pearl` に対応する。
-- `solve(url, { signal, onProgress, engine = "auto", threads = "auto" } = {})`:
+- `solve(url, { signal, onProgress, onPartial, engine = "auto", threads = "auto" } = {})`:
   `Promise<SolveResult>`。`engine` は `auto` / `sat` / `dfs`、`threads` は `auto` または
   1〜64 の整数（DFS は同時実行最大8）。両オプションはナンバーリンクだけに適用する。
   自動選択は上記「ナンバーリンク」節と同じ。`onProgress` もナンバーリンクのみで、
   `{status, engine, done, total, percent, threads, wall_ms}`、DFS はさらに `stage, direction` を受け取る。
   `percent` は推定不能な間 `null`。コールバックの例外は解析に影響しない。
+  `onPartial` は、難易度の測定に時間がかかる種類（いまはへやわけ）で、答えと解の数が決まった時点に
+  1 回だけ呼ばれる。引数は `SolveResult` と同じ形で、`ratingPending` が `true`、`rating`・`stars` は `null`。
+  唯一解で解答図が完成しているときだけ呼ばれる（複数解・解なし・cspuz での解き直しが要る盤面では呼ばれない）。
+  このあと `solve` の Promise が難易度の入った結果で解決する。中止したときは `aborted` で解決する。
 - `renderAnswer(result, { doc = document, labels = {} } = {})`: `SVGSVGElement | null`。
   `solve()` の結果から解答盤面を生成する。解が表示できない場合は本体ページと同じ問題盤面・
   途中盤面を返す。`status !== "ok"`・`raw` がない・描画できない場合は `null`。
@@ -216,6 +220,7 @@ type SolveResult = {
   solutions: "0" | "1" | "2+" | "?" | null;
   rating: number | null;
   stars: 1 | 2 | 3 | 4 | 5 | null;
+  ratingPending: boolean; // onPartial に渡る結果だけ true。solve の戻り値では常に false
   difficultyVersion: number | null;
   elapsedMs: number;
   engine: "kit" | "numlin" | "cspuz" | "cspuz-fallback";

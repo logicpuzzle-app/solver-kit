@@ -229,6 +229,10 @@ impl<'a, 'r> Search<'a, 'r> {
         }
     }
 
+    pub(super) fn clues(&self) -> &[(usize, i32)] {
+        &self.rooms.clues
+    }
+
     pub fn after_shapes(mut self) -> Self {
         // H2a は全マス未確定の部屋が対象。色を足す枝では新たに対象になる部屋はない。
         self.shapes_exhausted = true;

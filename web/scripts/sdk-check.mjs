@@ -186,7 +186,16 @@ try {
       URL.createObjectURL=b=>{const u=create(b);window.blobs.add(u);return u};
       URL.revokeObjectURL=u=>{window.blobs.delete(u);window.revoked.push(u);revoke(u)};
       window.Worker=class extends NativeWorker {
-        constructor(url,options){super(url,options);this.testUrl=String(url);this.testTerminated=false;window.testWorkers.push(this)}
+        constructor(url,options){
+          super(url,options);this.testUrl=String(url);this.testTerminated=false;window.testWorkers.push(this);
+          // A test can keep back the final Heyawake result (window.holdFinal) to look at the page while the rating is pending.
+          this.addEventListener('message',e=>{
+            const d=e.data;
+            if(!window.holdFinal||!d||!d.ok||d.partial||typeof d.json!=='string'||!d.json.includes('"kind":"heyawake"'))return;
+            e.stopImmediatePropagation();
+            window.releaseFinal=()=>{window.holdFinal=false;this.dispatchEvent(new MessageEvent('message',{data:d}))};
+          });
+        }
         terminate(){this.testTerminated=true;return super.terminate()}
       };
       window.boardSnapshot=svg=>({
@@ -201,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.8.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.10.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -295,11 +304,33 @@ try {
     const wacky = await evaluate("sdk.solve('https://puzz.link/p?heyawacky/6/6/aa66aapv0fu0g2i3k')");
     const plain = await evaluate("sdk.solve('https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k')");
     assert.equal(wacky.kind, "heyawake"); assert.equal(wacky.status, plain.status); assert.equal(wacky.rating, plain.rating);
+    assert.equal(plain.difficultyVersion, 6);
+    assert.equal(plain.rating, 2.42);
+    assert.deepEqual(plain.raw.top_technique, {level: 2, key: "standard", extent: 6});
     const easyHeyawake = await evaluate("sdk.solve('p?heyawake/2/1/00')");
     contract(easyHeyawake, "heyawake");
-    assert.equal(easyHeyawake.difficultyVersion, 5);
-    assert.equal(easyHeyawake.rating, 1.41);
+    assert.equal(easyHeyawake.difficultyVersion, 6);
+    assert.equal(easyHeyawake.rating, 1.44);
     assert.deepEqual(easyHeyawake.raw.top_technique, {level: 1, key: "basic", extent: 0});
+    assert.equal(easyHeyawake.ratingPending, false); assert.equal(easyHeyawake.raw.rating_pending, false);
+    // Heyawake hands over the answer and the solution count first (onPartial); the rating comes with the resolved result.
+    const staged = await evaluate(`(async()=>{
+      const parts=[];
+      const final=await sdk.solve('https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k',{onPartial:r=>parts.push({...r,svg:sdk.renderAnswer(r) instanceof SVGSVGElement})});
+      return {parts,final};
+    })()`);
+    assert.equal(staged.parts.length, 1);
+    const [part] = staged.parts;
+    assert.equal(part.kind, "heyawake"); assert.equal(part.status, "ok"); assert.equal(part.engine, "kit");
+    assert.equal(part.solutions, "1"); assert.equal(part.answerKind, "full"); assert.equal(part.svg, true);
+    assert.equal(part.rating, null); assert.equal(part.stars, null); assert.equal(part.ratingPending, true);
+    assert.deepEqual(part.raw.blacks, staged.final.raw.blacks); assert.deepEqual(part.raw.whites, staged.final.raw.whites);
+    contract(staged.final, "heyawake");
+    assert.deepEqual({ ...staged.final, elapsedMs: 0 }, { ...plain, elapsedMs: 0 });
+    // Nothing early when the kit's answer does not stand on its own, and a throwing callback changes nothing.
+    assert.equal(await evaluate(`(async()=>{let n=0;await sdk.solve('p?heyawake/2/1/0g',{onPartial:()=>n++});return n})()`), 0);
+    assert.equal(await evaluate(`(async()=>{let n=0;await sdk.solve(${JSON.stringify(samples.sudoku)},{onPartial:()=>n++});return n})()`), 0);
+    assert.equal((await evaluate("sdk.solve('p?heyawake/2/1/00',{onPartial(){throw new Error('x')}})")).rating, 1.44);
     const multipleHeyawake = await evaluate("sdk.solve('p?heyawake/2/1/0g')");
     contract(multipleHeyawake, "heyawake");
     assert.equal(multipleHeyawake.solutions, "2+");
@@ -611,6 +642,41 @@ try {
       assert.ok(await evaluate("document.querySelector('#error').hidden"));
     }
     console.log("PASS main page: all 8 boards match pre-extraction element counts/viewBox/width and CSS-free SDK appearance");
+    // Heyawake: uniqueness and the answer board come first; the rating replaces "measuring" when it arrives.
+    const submitHeld = `window.releaseFinal=null;window.holdFinal=true;document.querySelector('#url').value=${JSON.stringify(samples.heyawake)};document.querySelector('#form').requestSubmit()`;
+    await evaluate(submitHeld);
+    await until("typeof window.releaseFinal==='function' && !document.querySelector('#output').hidden");
+    assert.equal(await evaluate("document.querySelector('#verdict .label').textContent"), "唯一解");
+    assert.equal(await evaluate("document.querySelector('#verdict .sub').textContent"), "難易度を測定中…");
+    assert.equal(await evaluate("document.querySelector('#solve-progress').textContent"), "難易度を測定中…");
+    assert.ok(await evaluate("!document.querySelector('#verdict .rating-bar') && !document.querySelector('#verdict .stars') && !document.querySelector('#solving').hidden && document.querySelector('#solve').disabled"));
+    assert.match(await evaluate("document.querySelector('#detail').textContent"), /解の個数1/);
+    const pendingBoard = await evaluate("boardSnapshot(document.querySelector('#board svg'))");
+    assert.deepEqual(pendingBoard, sdkBoards.heyawake);
+    await evaluate("document.querySelector('[name=language][value=en]').click()");
+    assert.equal(await evaluate("document.querySelector('#verdict .sub').textContent"), "Measuring difficulty…");
+    assert.equal(await evaluate("document.querySelector('#solve-progress').textContent"), "Measuring difficulty…");
+    await evaluate("document.querySelector('[name=language][value=ja]').click()");
+    if (process.env.SDK_CHECK_SCREENSHOTS) {
+      const clip=await evaluate("({x:0,y:0,width:document.documentElement.clientWidth,height:Math.ceil(document.querySelector('#detail-box').getBoundingClientRect().bottom+scrollY+20),scale:1})");
+      const {data}=await send("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,clip});
+      await writeFile(join(process.env.SDK_CHECK_SCREENSHOTS,"heyawake-measuring.png"),Buffer.from(data,"base64"));
+    }
+    await evaluate("releaseFinal()");
+    await mainBoardReady();
+    assert.match(await evaluate("document.querySelector('#verdict .label').textContent"), /^★[1-5]\(\d\.\d\d\)$/);
+    assert.ok(await evaluate("!!document.querySelector('#verdict .rating-bar') && document.querySelector('#solving').hidden"));
+    assert.deepEqual(await evaluate("boardSnapshot(document.querySelector('#board svg'))"), pendingBoard);
+    // Stopping while the rating is pending keeps the answer and no longer says "measuring".
+    await evaluate(submitHeld);
+    await until("typeof window.releaseFinal==='function' && !document.querySelector('#output').hidden");
+    await evaluate("document.querySelector('#cancel').click()");
+    await until("!document.querySelector('#solve').disabled");
+    assert.equal(await evaluate("document.querySelector('#verdict .label').textContent"), "唯一解");
+    assert.equal(await evaluate("document.querySelector('#verdict .sub').textContent"), "難易度の測定を中断しました");
+    assert.ok(await evaluate("!!document.querySelector('#board svg') && document.querySelector('#solving').hidden && document.querySelector('#error').hidden"));
+    await evaluate("window.holdFinal=false");
+    console.log("PASS main page Heyawake: unique verdict and answer first, rating after, stop while measuring");
     assert.equal(await evaluate("document.querySelector('#supported-puzzles') instanceof HTMLDetailsElement && document.querySelector('#supported-kinds').children.length===141"), true);
     for (const [url, heading] of [
       [cspuzFixtures.unique.hitori, null],

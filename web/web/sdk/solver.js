@@ -9,7 +9,7 @@ let worker = null;
 let serial = 0;
 let active = null;
 
-function solveInWorker(url, signal) {
+function solveInWorker(url, signal, onPartial) {
   return new Promise(resolve => {
     let current;
     const id = ++serial;
@@ -38,6 +38,11 @@ function solveInWorker(url, signal) {
           if (data.errorKey) discard();
           finish({ status: data.errorKey ? "error" : "invalid", error: data.error,
             errorKey: data.errorKey, raw: { error: data.error } });
+          return;
+        }
+        if (data.partial) {
+          // The answer and the solution count arrive first; the rating follows in the final message.
+          try { onPartial?.({ status: "ok", raw: JSON.parse(data.json) }); } catch {}
           return;
         }
         try { finish({ status: "ok", raw: JSON.parse(data.json) }); }
@@ -171,7 +176,7 @@ export function cancelSolve() {
   active?.abort();
 }
 
-export async function solveRaw(url, { signal, onProgress, engine = "auto", threads = "auto" } = {}) {
+export async function solveRaw(url, { signal, onProgress, onPartial, engine = "auto", threads = "auto" } = {}) {
   active?.abort();
   const controller = new AbortController();
   active = controller;
@@ -198,7 +203,12 @@ export async function solveRaw(url, { signal, onProgress, engine = "auto", threa
     } else {
       const kind = supportedKind(url);
       if (isKitUrl(url)) {
-        result = await solveInWorker(url, controller.signal);
+        result = await solveInWorker(url, controller.signal, partial => {
+          // Shown early only when the kit's answer stands on its own (complete, no cspuz fallback to wait for).
+          partial.engine = "kit";
+          if (controller.signal.aborted || fallbackReason(partial) !== null || multipleReason(partial, kind) !== null) return;
+          try { onPartial?.(partial); } catch {}
+        });
         result.engine = "kit";
         const reason = fallbackReason(result) ?? multipleReason(result, kind);
         if (reason && !controller.signal.aborted) {

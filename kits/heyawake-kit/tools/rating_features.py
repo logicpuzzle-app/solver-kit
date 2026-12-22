@@ -1,4 +1,4 @@
-"""U9/U11 の手筋の特徴とはしご v1 の表示名。"""
+"""難易度の手順特徴とはしご v1 の表示名。"""
 import functools
 
 
@@ -39,6 +39,7 @@ SIZE = [5, 7, 10, 13, 17, 21, 31]
 SLACK = [1, 2, 3, 4]
 RND = [1, 2, 3, 4, 6]
 TAU = [0, 1, 2, 3]
+ROOT_COUNTS = {'HC': 'n_HC', 'HN1+2': 'n_HN1', 'HN3': 'n_HN3'}
 
 
 def move_features(moves):
@@ -59,7 +60,9 @@ def move_features(moves):
     for move in moves:
         stage = move['stage']
         family = stage[:3] if stage.startswith('H1') else stage[:2]
-        if family.startswith('H1'):
+        if stage in ROOT_COUNTS:
+            add(ROOT_COUNTS[stage])
+        elif family.startswith('H1'):
             add(f'n_{family}')
         elif family in ('H2', 'H3', 'H4'):
             add(f'n_{family}')
@@ -99,7 +102,7 @@ def move_features(moves):
 
 GROUPS = {
     '基本': ['n_H1a', 'n_H1b', 'n_H1c', 'n_H1d'],
-    '段ごとの回数': ['n_H2', 'n_H3', 'n_H4', 'n_shape', 'n_H5', 'n_H6', 'n_H7', 'n_read', 'n_HM', 'n_HP', 'n_tau', 'n_H9', 'n_H8', 'n_HX'],
+    '段ごとの回数': ['n_H2', 'n_H3', 'n_H4', 'n_shape', 'n_H5', 'n_H6', 'n_H7', 'n_read', 'n_HM', 'n_HP', 'n_tau', 'n_H9', 'n_H8', 'n_HX', *ROOT_COUNTS.values()],
     '大きさ': ['size_max', 'size_max_H2', 'size_max_H3', 'size_max_H4'] + ['size%d' % t for t in SIZE] + ['size%d_%s' % (t, f) for t in SIZE for f in ('H2', 'H3', 'H4')] + ['rare', 'rare_c'],
     '巡数': ['rnd_max', 'rnd_max_H5', 'rnd_max_H6', 'rnd_max_H7'] + ['rnd%d' % t for t in RND] + ['rnd%d_%s' % (t, f) for t in RND for f in ('H5', 'H6', 'H7')],
     '余り(形)': ['slack_max'] + ['slack%d' % t for t in SLACK] + ['slack%d_%s' % (t, f) for t in SLACK for f in ('H2', 'H3', 'H4')],
@@ -113,6 +116,8 @@ def top(move):
     rounds = move.get('rounds') or 1
     if family == 'H1':
         return 1, 0, '基本'
+    if stage in ROOT_COUNTS:
+        return move['level'], 0, '分断の予約' if stage == 'HC' else '領域の勘定'
     if family in ('H2', 'H3'):
         size = (shape(move) or (0, 0))[0]
         level = next((level for limit, level in ((9, 2), (16, 3), (20, 5), (30, 6))

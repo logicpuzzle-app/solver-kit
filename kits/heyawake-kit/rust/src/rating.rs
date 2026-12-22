@@ -1,4 +1,4 @@
-//! U11 difficulty from a fixed human trace and the kit's solve features.
+//! v6 difficulty from a fixed human trace and the kit's solve features.
 
 use std::collections::BTreeMap;
 
@@ -40,7 +40,7 @@ fn predict(features: &[f64]) -> f64 {
     value
 }
 
-/// Human options used to train the model. The stage order is the original one.
+/// Human options used to train the model. HC and HN run at the root of the human trace.
 pub(crate) fn human_options() -> driver::Options {
     driver::Options {
         no_trial: true,
@@ -81,17 +81,45 @@ pub fn rate(board: &Board) -> Result<Rating, String> {
     from_logic(board, &solve, true)
 }
 
+/// 解の判定までの結果。難易度は [`Judged::rate`] であとから測れる(画面は答えを先に出す)。
+pub struct Judged {
+    pub outcome: SolveOutcome,
+    pub solutions: Solutions,
+    /// 答えに仮置きを使ったときの、仮置きなしの記録。難易度の特徴はこちらから作る。
+    logic: Option<SolveOutcome>,
+}
+
+/// 解いて、解の個数を決めるところまで。難易度の測定(人間の順の解き直し)は含まない。
+pub fn judge_first(board: &Board, max_nodes: u64) -> Judged {
+    let (outcome, solutions, logic) = judge_with_logic(board, SolveOptions::default(), max_nodes);
+    Judged {
+        outcome,
+        solutions,
+        logic,
+    }
+}
+
+impl Judged {
+    /// 一意でないと分かった盤面では難易度を測らない。
+    pub fn will_rate(&self) -> bool {
+        self.solutions.may_be_unique()
+    }
+
+    pub fn rate(&self, board: &Board) -> Result<Option<Rating>, String> {
+        self.will_rate()
+            .then(|| from_logic(board, self.logic.as_ref().unwrap_or(&self.outcome), false))
+            .transpose()
+    }
+}
+
 /// Keep the judge's solution and reuse its trial-free trace for rating.
 pub fn judge_and_rate(
     board: &Board,
     max_nodes: u64,
 ) -> Result<(SolveOutcome, Solutions, Option<Rating>), String> {
-    let (outcome, solutions, logic) = judge_with_logic(board, SolveOptions::default(), max_nodes);
-    let rating = solutions
-        .may_be_unique()
-        .then(|| from_logic(board, logic.as_ref().unwrap_or(&outcome), false))
-        .transpose()?;
-    Ok((outcome, solutions, rating))
+    let judged = judge_first(board, max_nodes);
+    let rating = judged.rate(board)?;
+    Ok((judged.outcome, judged.solutions, rating))
 }
 
 fn from_logic(board: &Board, solve: &SolveOutcome, compare_old: bool) -> Result<Rating, String> {
