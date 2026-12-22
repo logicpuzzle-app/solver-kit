@@ -44,6 +44,29 @@ thread_local! {
     /// 調べても何も決まらなかった部屋の状態(の指紋)。
     static FRUITLESS: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
     static AFTER: RefCell<Option<After>> = const { RefCell::new(None) };
+    static HUMAN_ROWS: Cell<bool> = const { Cell::new(false) };
+    static HUMAN_FRUITLESS: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
+    static HUMAN_AFTER: RefCell<Option<After>> = const { RefCell::new(None) };
+}
+
+/// HM の先読みは通常の段階 8 の探索済みメモに影響させない。
+pub(super) fn for_human<T>(run: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HUMAN_ROWS.with(|human| human.set(self.0));
+        }
+    }
+    let _restore = Restore(HUMAN_ROWS.with(|human| human.replace(true)));
+    run()
+}
+
+fn fruitless() -> &'static std::thread::LocalKey<RefCell<HashSet<u64>>> {
+    if HUMAN_ROWS.with(Cell::get) { &HUMAN_FRUITLESS } else { &FRUITLESS }
+}
+
+fn after() -> &'static std::thread::LocalKey<RefCell<Option<After>>> {
+    if HUMAN_ROWS.with(Cell::get) { &HUMAN_AFTER } else { &AFTER }
 }
 
 /// つながりまで調べた後、残りの各マスには両色の証人がある。そのとき
@@ -136,6 +159,9 @@ impl Grid {
         let w = self.width;
         // 境界の左側は今の行、右側は上の行。境目で同じ列を上下に 2 回含むので、
         // この列も含めて 1 が連続しない並びだけで足りる。
+        if !crate::work::spend(1 << w) {
+            return None;
+        }
         let mut rank = vec![0; 2 << w];
         let mut masks = Vec::new();
         for (m, r) in rank.iter_mut().enumerate() {
@@ -146,6 +172,9 @@ impl Grid {
         }
         // Wasm でも積を作る前に上限を確認する。表の本体は最大 60 MB。
         if self.height > 15_000_000 / (masks.len() * w) {
+            return None;
+        }
+        if !crate::work::spend((masks.len() * w * self.height) as u64) {
             return None;
         }
         let mut costs = vec![vec![0i32; masks.len()]; w * self.height];
@@ -261,7 +290,7 @@ impl Walk<'_> {
 
     fn go(&mut self, column: usize, mask: u64, count: i32, wasted: i32, saved: i32) -> bool {
         self.steps += 1;
-        if self.steps > self.budget {
+        if self.steps > self.budget || !crate::work::spend(if self.connect { 8 } else { 4 }) {
             return false;
         }
         let grid = self.grid;
@@ -456,13 +485,6 @@ impl Grid {
         // 木は 1 本以上。外周・確定黒の連なりがあれば、それを含む木は閉じた木に数えないので
         // そのぶん 1 を引く。なければ閉じた木が必ず 1 本できるので引かない。
         let limit = grid.limit + (connect && grid.anchors == 0) as i32;
-        if std::env::var("HW_ROWS_DEBUG").is_ok() {
-            eprintln!(
-                "PASS connect={connect} hint={} w={} h={} need={} limit={limit} anchors={} future={} pairing={} work={}",
-                hint.is_some(), grid.width, grid.height, grid.need, grid.anchors,
-                grid.future(0, 0), grid.saving_from[0], grid.work.get()
-            );
-        }
 
         // layers[r + 1] は行 r まで置いた状態、layers[0] は「まだ何も置いていない」。
         struct Layer {
@@ -545,7 +567,9 @@ impl Grid {
                 steps = walk.steps;
                 STEPS.store(steps, std::sync::atomic::Ordering::Relaxed);
                 edge_total += walk.found.len();
-                if !finished || edge_total > crate::tuning::rows_edges() {
+                if !finished || edge_total > crate::tuning::rows_edges()
+                    || !crate::work::spend((walk.found.len() * if connect { 25 } else { 10 }) as u64)
+                {
                     return Outcome::Skipped;
                 }
                 for (mask, added, delta, groups) in walk.found {
@@ -575,20 +599,6 @@ impl Grid {
                 return Outcome::Broken;
             }
             STATES.fetch_max(states.len(), std::sync::atomic::Ordering::Relaxed);
-            if std::env::var("HW_ROWS_DEBUG").is_ok() {
-                let masks: HashSet<u64> = states.iter().map(|state| state.mask).collect();
-                let pairs: HashSet<(u64, i32)> = states
-                    .iter()
-                    .map(|state| (state.mask, state.count))
-                    .collect();
-                eprintln!(
-                    "  row {row}: states={} masks={} mask-counts={} edges={} steps={steps}",
-                    states.len(),
-                    masks.len(),
-                    pairs.len(),
-                    edges.len()
-                );
-            }
             layers.push(Layer { states, edges });
         }
 
@@ -739,10 +749,10 @@ impl RoomSearch<'_> {
         }
         self.corner_anchored.hash(&mut hasher);
         let fingerprint = hasher.finish();
-        if FRUITLESS.with(|seen| seen.borrow().contains(&fingerprint)) {
+        if fruitless().with(|seen| seen.borrow().contains(&fingerprint)) {
             return Rows::Skipped;
         }
-        if AFTER.with(|memo| {
+        if after().with(|memo| {
             memo.borrow()
                 .as_ref()
                 .is_some_and(|last| last.matches(self, &open))
@@ -750,10 +760,10 @@ impl RoomSearch<'_> {
             return Rows::Skipped;
         }
         let result = self.rows_fresh(&open, budget, connect_budget, relaxed, connect);
-        if matches!(&result, Rows::Skipped)
-            || matches!(&result, Rows::Forced(found) if found.is_empty())
+        if !crate::work::cut() && (matches!(&result, Rows::Skipped)
+            || matches!(&result, Rows::Forced(found) if found.is_empty()))
         {
-            FRUITLESS.with(|seen| {
+            fruitless().with(|seen| {
                 let mut seen = seen.borrow_mut();
                 if seen.len() > 200_000 {
                     seen.clear();
@@ -807,7 +817,7 @@ impl RoomSearch<'_> {
                             .filter(|&at| pass.can_black[at] && pass.can_white[at])
                             .map(|at| self.cells[at])
                             .collect();
-                        AFTER.with(|memo| {
+                        after().with(|memo| {
                             *memo.borrow_mut() = Some(After {
                                 cols: self.board.cols,
                                 rows: self.board.rows,
@@ -823,7 +833,7 @@ impl RoomSearch<'_> {
         }
         let mut hint = None;
         let mut result = Rows::Skipped;
-        if relaxed {
+        if relaxed && !crate::work::cut() {
             match grid.pass(count, budget, false, None, None) {
                 Outcome::Broken => return Rows::Broken,
                 Outcome::Skipped => {}
@@ -837,7 +847,7 @@ impl RoomSearch<'_> {
                 }
             }
         }
-        if connect {
+        if connect && !crate::work::cut() {
             match grid.pass(count, connect_budget, true, hint.as_ref(), None) {
                 Outcome::Broken => return Rows::Broken,
                 Outcome::Skipped => {}
@@ -1066,8 +1076,9 @@ impl Grid {
     fn best_row(&self, row: usize, usable: u64, from: usize, chosen: u64, saved: i32) -> i32 {
         self.work.set(self.work.get() + 1);
         let rest = usable >> from;
-        if rest == 0 || self.work.get() > FUTURE_WORK {
-            let below = if self.work.get() > FUTURE_WORK {
+        let limited = self.work.get() > FUTURE_WORK || !crate::work::spend(4);
+        if rest == 0 || limited {
+            let below = if limited {
                 self.saving_from[row + 1]
             } else {
                 self.future(row + 1, chosen)

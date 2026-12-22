@@ -926,6 +926,13 @@ fn solve_masyu(input: &str) -> Result<String, String> {
 const HEYAWAKE_SEARCH_NODES: u64 = 2_000_000;
 
 #[derive(Serialize)]
+struct HeyawakeTechnique {
+    level: u8,
+    key: &'static str,
+    extent: usize,
+}
+
+#[derive(Serialize)]
 struct HeyawakeResult {
     kind: &'static str,
     cols: i32,
@@ -944,29 +951,28 @@ struct HeyawakeResult {
     solutions: &'static str,
     dp: i32,
     /// 使った手筋の段階(1〜12)。13〜16 は仮置き、17 は解けなかった。
-    /// ほかのキットと違い、難易度スコアの主軸ではない(スコアは段階ごとの止まり方から出す)
     level: u8,
     /// 手筋が尽きた時点で残っていた未確定マス
     unknown: usize,
     rating_hundredths: Option<i32>,
-    /// 最大充填の型として割り引いたか(数字のある部屋が 1 つで、格子点の勘定が効いた)
+    top_technique: Option<HeyawakeTechnique>,
+    /// 旧モデルで割り引き対象だった最大充填の型。
     packing_pattern: bool,
     difficulty_version: u32,
 }
 
 fn solve_heyawake(input: &str) -> Result<String, String> {
     use heyawake_kit::difficulty::{
-        difficulty as hw_difficulty, is_packing_pattern as hw_pattern,
-        puzsq_rating_hundredths as hw_rating, DIFFICULTY_VERSION as HW_VERSION,
+        is_packing_pattern as hw_pattern, DIFFICULTY_VERSION as HW_VERSION,
     };
     use heyawake_kit::puzzlink::decode_url as hw_decode_url;
-    use heyawake_kit::solver::{judge as hw_judge, SolveOptions as HwOptions, SolveStatus as HwStatus};
+    use heyawake_kit::rating::judge_and_rate;
+    use heyawake_kit::solver::SolveStatus as HwStatus;
 
     let board = hw_decode_url(input)?;
     // 手筋で止まったら先に途中盤面から解を数え、一意と分かったときだけ仮置きで難易度を測る
     // (複数解の盤面で仮置きを回すと分単位で戻らない)。CLI の既定と同じ。
-    let (outcome, count) = hw_judge(&board, HwOptions::default(), HEYAWAKE_SEARCH_NODES);
-    let score = hw_difficulty(&board, &outcome);
+    let (outcome, count, rating) = judge_and_rate(&board, HEYAWAKE_SEARCH_NODES)?;
     let status = match outcome.status {
         HwStatus::Completed => "COMPLETED",
         HwStatus::Stopped => "STOPPED",
@@ -1008,11 +1014,16 @@ fn solve_heyawake(input: &str) -> Result<String, String> {
         whites,
         status,
         solutions,
-        dp: score,
+        dp: rating.as_ref().map_or(0, |r| r.difficulty_hundredths),
         level: outcome.level,
         unknown: outcome.answer.unknown_count(),
         // 「一意でないと分かった」ときだけ評価を伏せる(CLI と同じ規則)。
-        rating_hundredths: count.may_be_unique().then(|| hw_rating(score)),
+        rating_hundredths: rating.as_ref().map(|r| r.difficulty_hundredths),
+        top_technique: rating.map(|r| HeyawakeTechnique {
+            level: r.human.max_level,
+            key: r.human.key,
+            extent: r.human.extent,
+        }),
         packing_pattern: hw_pattern(&board, &outcome),
         difficulty_version: HW_VERSION,
     };
@@ -1079,11 +1090,31 @@ mod tests {
 
     #[test]
     fn heyawake_parses() {
-        // cspuz_core のテスト盤面。ネイティブ CLI: COMPLETED / DP 2392237 / RATING 2.31
-        let json = solve_heyawake("https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k").unwrap();
-        assert!(json.contains("\"kind\":\"heyawake\""));
-        assert!(json.contains("\"status\":\"COMPLETED\""));
-        assert!(json.contains("\"dp\":2392237"));
-        assert!(json.contains("\"rating_hundredths\":231"));
+        let result: serde_json::Value = serde_json::from_str(
+            &solve_heyawake("https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k").unwrap(),
+        ).unwrap();
+        assert_eq!(result["kind"], "heyawake");
+        assert_eq!(result["status"], "COMPLETED");
+        assert_eq!(result["level"], 5);
+        assert_eq!(result["rating_hundredths"], 186);
+        assert_eq!(result["top_technique"], serde_json::json!({
+            "level": 2, "key": "standard", "extent": 6
+        }));
+    }
+
+    #[test]
+    fn heyawake_ratings_follow_solution_count() {
+        // Two cells in one room, with a zero clue or no clue, and an impossible one-cell clue.
+        for (input, count, status, rating) in [
+            ("heyawake/2/1/00", "1", "COMPLETED", Some(91)),
+            ("heyawake/2/1/0g", "2+", "STOPPED", None),
+            ("heyawake/1/1/2", "0", "BROKEN", None),
+        ] {
+            let result: serde_json::Value = serde_json::from_str(&solve_heyawake(input).unwrap()).unwrap();
+            assert_eq!(result["status"], status);
+            assert_eq!(result["solutions"], count);
+            assert_eq!(result["rating_hundredths"], serde_json::json!(rating));
+            assert_eq!(result["top_technique"].is_object(), rating.is_some());
+        }
     }
 }

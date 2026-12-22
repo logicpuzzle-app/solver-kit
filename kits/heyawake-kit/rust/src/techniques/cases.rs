@@ -15,6 +15,7 @@
 use crate::answer_methods::{merge_status, AnswerMethods};
 use crate::answer_model::{AnswerModel, CellState};
 use crate::board::Board;
+use crate::human::cases::{CaseEvidence, CaseSeed, CaseStep, Rounds};
 use crate::reasons::{ROOM_CASES, ROOM_SWEEP, WINDOW_CASES};
 use crate::solution::validate_solution;
 use crate::status::Status;
@@ -29,6 +30,15 @@ const LIST_BUDGET: usize = 5_000;
 /// 置き方の総当たりで見る置き方の数は、盤面が広いほど絞る(置き方 1 つごとに盤面全体を
 /// 進めるので、手間は 置き方の数 × マス数 に比例する)。上限は `tuning` にある。
 const SWEEP_MIN: usize = 50;
+/// 総当たり 1 回で深さ計測に写す盤面の総マス数。
+const SWEEP_DEPTH_CELLS: usize = 1_000_000;
+
+type Placement = Vec<(usize, CellState)>;
+
+struct Common {
+    decided: Placement,
+    evidence: Option<CaseEvidence>,
+}
 
 type Technique = fn(&mut AnswerMethods<'_>) -> Status;
 
@@ -51,12 +61,12 @@ pub const BASIC: [Technique; 5] = [
 
 /// 基本手筋を、進まなくなるか破綻するまで回す。
 pub fn settle(board: &Board, answer: &mut AnswerModel) -> Status {
-    settle_with(board, answer, false, &mut CaseCache::default())
+    settle_with(board, answer, false, &mut CaseCache::default(), None)
 }
 
 /// 大部屋の置き方と部屋の外への結論まで回す版。
 pub fn settle_deep(board: &Board, answer: &mut AnswerModel) -> Status {
-    settle_with(board, answer, true, &mut CaseCache::default())
+    settle_with(board, answer, true, &mut CaseCache::default(), None)
 }
 
 /// `deep` なら大部屋の置き方と部屋の外への結論も見る。総当たりの中で、隣の大部屋が
@@ -66,14 +76,17 @@ fn settle_with(
     answer: &mut AnswerModel,
     deep: bool,
     cache: &mut CaseCache,
+    mut trace: Option<(&mut Rounds, usize)>,
 ) -> Status {
     loop {
+        if !crate::work::spend((3 * board.cell_count()) as u64) {
+            return Status::Stopped;
+        }
         if answer.is_complete() {
-            return if validate_solution(board, answer).is_empty() {
-                Status::Stopped
-            } else {
-                Status::Broken
-            };
+            if !validate_solution(board, answer).is_empty() {
+                return Status::Broken;
+            }
+            return Status::Stopped;
         }
         let mut advanced = false;
         for technique in [clue as Technique, black_adjacent] {
@@ -99,14 +112,16 @@ fn settle_with(
                 Status::Stopped => {}
             }
         }
-        match quick(&mut methods, Some(&mut cache.quick), by_earth) {
+        let status = quick(&mut methods, Some(&mut cache.quick), by_earth);
+        match status {
             Status::Broken => return Status::Broken,
             Status::Advanced => advanced = true,
             Status::Stopped => {}
         }
         if !advanced && deep && answer.unknown_count() > 0 {
             let mut methods = AnswerMethods::new(board, answer, None);
-            match inner(&mut methods, Some(&mut cache.inner)) {
+            let status = inner(&mut methods, Some(&mut cache.inner));
+            match status {
                 Status::Broken => return Status::Broken,
                 Status::Advanced => advanced = true,
                 Status::Stopped => {}
@@ -114,6 +129,11 @@ fn settle_with(
         }
         if !advanced {
             return Status::Stopped;
+        }
+        if let Some((rounds, limit)) = &mut trace {
+            if rounds.len() < *limit {
+                rounds.push(answer.cells().to_vec());
+            }
         }
     }
 }
@@ -123,10 +143,15 @@ fn settle_with(
 fn common_with(
     board: &Board,
     answer: &AnswerModel,
-    cases: &[Vec<(usize, CellState)>],
+    cases: &[Placement],
     deep: bool,
     cache: &mut CaseCache,
-) -> Result<Vec<(usize, CellState)>, ()> {
+    depth_limit: Option<usize>,
+) -> Result<Common, ()> {
+    let mut evidence = depth_limit.map(|_| CaseEvidence {
+        branches: Vec::new(),
+        options: cases.len(),
+    });
     let mut shared: Option<Vec<CellState>> = None;
     for at in scattered(cases.len(), deep) {
         let case = &cases[at];
@@ -137,8 +162,21 @@ fn common_with(
         {
             continue;
         }
-        if settle_with(board, &mut trial, deep, cache) == Status::Broken {
+        let mut rounds = Vec::new();
+        let trace = depth_limit.map(|limit| {
+            if limit > 0 {
+                rounds.push(trial.cells().to_vec());
+            }
+            (&mut rounds, limit)
+        });
+        if settle_with(board, &mut trial, deep, cache, trace) == Status::Broken {
             continue;
+        }
+        if crate::work::cut() {
+            return Ok(Common { decided: Vec::new(), evidence: None });
+        }
+        if let Some(evidence) = &mut evidence {
+            evidence.branches.push(rounds);
         }
         match &mut shared {
             None => shared = Some(trial.cells().to_vec()),
@@ -155,17 +193,28 @@ fn common_with(
             let any = (0..board.cell_count())
                 .any(|index| answer.is_unknown(index) && cells[index] != CellState::Unknown);
             if !any {
-                return Ok(Vec::new());
+                return Ok(Common { decided: Vec::new(), evidence: None });
             }
         }
     }
     let Some(cells) = shared else {
         return Err(());
     };
-    Ok((0..board.cell_count())
+    let decided = (0..board.cell_count())
         .filter(|&index| answer.is_unknown(index) && cells[index] != CellState::Unknown)
         .map(|index| (index, cells[index]))
-        .collect())
+        .collect();
+    Ok(Common { decided, evidence })
+}
+
+/// 同じ種を通常の room_cases / window_cases と同じ読みで照合する。
+pub(crate) fn case_conclusion(
+    board: &Board,
+    answer: &AnswerModel,
+    choices: &[Placement],
+    cache: &mut CaseCache,
+) -> Result<Placement, ()> {
+    common_with(board, answer, choices, false, cache, None).map(|common| common.decided)
 }
 
 /// 0..n を、隣り合う番号が離れるように並べ替える。
@@ -190,17 +239,43 @@ fn scattered(n: usize, scatter: bool) -> impl Iterator<Item = usize> {
 
 fn write(
     answer: &mut AnswerMethods<'_>,
-    decided: Vec<(usize, CellState)>,
+    common: Common,
+    source: CaseSeed<'_>,
     reason: &'static str,
 ) -> Status {
+    if let Some(seed) = answer.recorder.as_mut().and_then(|rec| rec.borrow.as_mut()) {
+        *seed = match source {
+            CaseSeed::Room(room, _) => crate::human::driver::Seed::Room(room),
+            CaseSeed::Window(window, _) => {
+                let id = answer.board.cell_windows(window[0]).iter().copied()
+                    .find(|&id| answer.board.windows()[id] == window).unwrap();
+                crate::human::driver::Seed::Window(id)
+            }
+        };
+    }
+    let detail = common.evidence.map(|evidence| {
+        let start = answer.recorder.as_ref().unwrap().entries.len();
+        CaseStep::classify(answer.board, answer.answer, source, &common.decided, evidence, reason, start)
+    });
     let mut result = Status::Stopped;
-    for (index, state) in decided {
+    for (index, state) in common.decided {
         result = merge_status(result, answer.set(index, state, reason));
         if result == Status::Broken {
             return result;
         }
     }
+    if let Some(mut step) = detail {
+        let recorder = answer.recorder.as_mut().unwrap();
+        step.verify_write(&recorder.entries[step.start..]);
+        recorder.case_steps.push(step);
+    }
     result
+}
+
+fn capture(answer: &AnswerMethods<'_>) -> bool {
+    answer.recorder.as_deref().is_some_and(|recorder| {
+        recorder.borrow.is_some() || recorder.capture_cases()
+    })
 }
 
 /// 部屋の置き方での場合分け。確定の出た最初の部屋で戻る(安い手筋を先に回し直すため)。
@@ -210,23 +285,26 @@ pub fn room_cases(answer: &mut AnswerMethods<'_>) -> Status {
 
 pub(crate) fn room_cases_cached(answer: &mut AnswerMethods<'_>, cache: &mut CaseCache) -> Status {
     let board = answer.board;
-    let mut seeds: Vec<Vec<Vec<(usize, CellState)>>> = Vec::new();
+    let mut seeds = Vec::new();
     let Ok(mut listing) = Listing::new(board, answer.answer) else {
         return Status::Broken;
     };
     for (room_id, want) in board.clue_rooms() {
         match listing.patterns(room_id, want, crate::tuning::room_cases(), LIST_BUDGET) {
             Err(()) => return Status::Broken,
-            Ok(Some(patterns)) if patterns.len() >= 2 => seeds.push(patterns),
+            Ok(Some(patterns)) if patterns.len() >= 2 => seeds.push((room_id, want, patterns)),
             Ok(_) => {}
         }
     }
     // 選択肢の少ない部屋から。
-    seeds.sort_by_key(|patterns| patterns.len());
-    for cases in seeds {
-        match common_with(board, answer.answer, &cases, false, cache) {
+    seeds.sort_by_key(|(_, _, patterns)| patterns.len());
+    let depth_limit = capture(answer).then_some(usize::MAX);
+    for (room, n, cases) in seeds {
+        match common_with(board, answer.answer, &cases, false, cache, depth_limit) {
             Err(()) => return Status::Broken,
-            Ok(decided) if !decided.is_empty() => return write(answer, decided, ROOM_CASES),
+            Ok(common) if !common.decided.is_empty() => {
+                return write(answer, common, CaseSeed::Room(room, n), ROOM_CASES)
+            }
             Ok(_) => {}
         }
     }
@@ -247,7 +325,7 @@ pub(crate) fn room_sweep_cached(answer: &mut AnswerMethods<'_>, cache: &mut Case
     let board = answer.board;
     let limit = (crate::tuning::sweep_work() / board.cell_count())
         .clamp(SWEEP_MIN, crate::tuning::sweep_max());
-    let mut seeds: Vec<Vec<Vec<(usize, CellState)>>> = Vec::new();
+    let mut seeds = Vec::new();
     let Ok(mut listing) = Listing::new(board, answer.answer) else {
         return Status::Broken;
     };
@@ -255,22 +333,27 @@ pub(crate) fn room_sweep_cached(answer: &mut AnswerMethods<'_>, cache: &mut Case
         match listing.patterns(room_id, want, limit, limit * 200) {
             Err(()) => return Status::Broken,
             Ok(Some(patterns)) if patterns.len() > crate::tuning::room_cases() => {
-                seeds.push(patterns)
+                seeds.push((room_id, want, patterns))
             }
             Ok(_) => {}
         }
     }
-    seeds.sort_by_key(|patterns| patterns.len());
-    for cases in seeds {
+    seeds.sort_by_key(|(_, _, patterns)| patterns.len());
+    let record = capture(answer);
+    for (room, n, cases) in seeds {
+        let depth_limit = record.then(|| SWEEP_DEPTH_CELLS / board.cell_count() / cases.len());
         match common_with(
             board,
             answer.answer,
             &cases,
             crate::tuning::sweep_deep() > 0,
             cache,
+            depth_limit,
         ) {
             Err(()) => return Status::Broken,
-            Ok(decided) if !decided.is_empty() => return write(answer, decided, ROOM_SWEEP),
+            Ok(common) if !common.decided.is_empty() => {
+                return write(answer, common, CaseSeed::Room(room, n), ROOM_SWEEP)
+            }
             Ok(_) => {}
         }
     }
@@ -284,6 +367,7 @@ pub fn window_cases(answer: &mut AnswerMethods<'_>) -> Status {
 
 pub(crate) fn window_cases_cached(answer: &mut AnswerMethods<'_>, cache: &mut CaseCache) -> Status {
     let board = answer.board;
+    let depth_limit = capture(answer).then_some(usize::MAX);
     for window in board.windows() {
         if window.iter().any(|&index| answer.answer.is_black(index)) {
             continue;
@@ -300,9 +384,11 @@ pub(crate) fn window_cases_cached(answer: &mut AnswerMethods<'_>, cache: &mut Ca
             .iter()
             .map(|&index| vec![(index, CellState::Black)])
             .collect();
-        match common_with(board, answer.answer, &cases, false, cache) {
+        match common_with(board, answer.answer, &cases, false, cache, depth_limit) {
             Err(()) => return Status::Broken,
-            Ok(decided) if !decided.is_empty() => return write(answer, decided, WINDOW_CASES),
+            Ok(common) if !common.decided.is_empty() => {
+                return write(answer, common, CaseSeed::Window(window, &open), WINDOW_CASES)
+            }
             Ok(_) => {}
         }
     }
@@ -312,6 +398,11 @@ pub(crate) fn window_cases_cached(answer: &mut AnswerMethods<'_>, cache: &mut Ca
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::answer_methods::Recorder;
+
+    fn recorded() -> Recorder {
+        Recorder { capture_case_details: true, ..Recorder::default() }
+    }
 
     /// 腹の白: 中空の 3 in 2×3 は市松の 2 通りで、長辺の中央の外(腹)はどちらでも白。
     #[test]
@@ -333,10 +424,17 @@ mod tests {
         }
         let board = Board::new(cols, rows, vertical, horizontal, vec![None, Some(3)]).unwrap();
         let mut model = AnswerModel::new(&board);
-        let mut methods = AnswerMethods::new(&board, &mut model, None);
+        let mut recorder = recorded();
+        let mut methods = AnswerMethods::new(&board, &mut model, Some(&mut recorder));
         assert_eq!(room_cases(&mut methods), Status::Advanced);
         assert!(model.is_white(board.index(3, 1)) && model.is_white(board.index(3, 4)));
         assert!(model.is_unknown(board.index(2, 1)));
+        let step = &recorder.case_steps[0];
+        assert_eq!(step.counts(), (2, 2, 1));
+        assert_eq!(step.classification(), "どれでも同じ");
+        assert_eq!(step.move_info(board.index(3, 1)), (true, Some(1), 1));
+        assert_eq!(step.move_info(board.index(3, 4)), (false, Some(1), 1));
+        assert_eq!(step.audit_errors(), 0);
     }
 
     /// 渡り廊下(直接型): 廊下の白の両脇はどちらかが黒。どちらが黒でも、既にある黒と
@@ -347,6 +445,24 @@ mod tests {
         // (0,4) が黒。廊下の中央 (2,1) は白なので、両脇 (1,1)・(3,1) のどちらかが黒で、
         // どちらでも (2,0)−脇−(2,2) が外周からつながる。(1,3) を黒にすると (0,4) まで
         // 壁が通る。
+        let board = corridor_board();
+        let mut model = AnswerModel::new(&board);
+        for (x, y) in [(2, 0), (2, 2), (0, 4)] {
+            model.set(board.index(x, y), CellState::Black).unwrap();
+        }
+        model.set(board.index(2, 1), CellState::White).unwrap();
+        let mut recorder = recorded();
+        let mut methods = AnswerMethods::new(&board, &mut model, Some(&mut recorder));
+        assert_eq!(window_cases(&mut methods), Status::Advanced);
+        assert!(model.is_white(board.index(1, 3)));
+        let step = &recorder.case_steps[0];
+        assert_eq!(step.counts().0, 2);
+        assert_eq!(step.counts().1, 2);
+        assert!(step.move_info(board.index(1, 3)).1.is_some());
+        assert_eq!(step.audit_errors(), 0);
+    }
+
+    fn corridor_board() -> Board {
         let inside = |x: i32, y: i32| x == 2 && y <= 2;
         let mut vertical = Vec::new();
         for y in 0..5 {
@@ -360,14 +476,51 @@ mod tests {
                 horizontal.push(inside(x, y) != inside(x, y + 1));
             }
         }
-        let board = Board::new(5, 5, vertical, horizontal, vec![None, None]).unwrap();
-        let mut model = AnswerModel::new(&board);
-        for (x, y) in [(2, 0), (2, 2), (0, 4)] {
-            model.set(board.index(x, y), CellState::Black).unwrap();
-        }
-        model.set(board.index(2, 1), CellState::White).unwrap();
-        let mut methods = AnswerMethods::new(&board, &mut model, None);
-        assert_eq!(window_cases(&mut methods), Status::Advanced);
-        assert!(model.is_white(board.index(1, 3)));
+        Board::new(5, 5, vertical, horizontal, vec![None, None]).unwrap()
     }
+
+    fn single_survivor() -> (Board, Recorder) {
+        let board = corridor_board();
+        let mut model = AnswerModel::new(&board);
+        model.set(board.index(1, 0), CellState::Black).unwrap();
+        model.set(board.index(2, 1), CellState::White).unwrap();
+        let mut recorder = recorded();
+        let mut answer = AnswerMethods::new(&board, &mut model, Some(&mut recorder));
+        assert_eq!(window_cases(&mut answer), Status::Advanced);
+        (board, recorder)
+    }
+
+    #[test]
+    fn a_window_choice_with_an_adjacent_black_breaks() {
+        let (_, recorder) = single_survivor();
+        let step = &recorder.case_steps[0];
+        assert_eq!(step.counts(), (2, 1, 0));
+        assert_eq!(step.classification(), "片方が破綻");
+        assert_eq!(step.audit_errors(), 0);
+    }
+
+    #[test]
+    fn one_core_black_causes_at_least_three_followups() {
+        // 3×3 に 7 部屋。中央の窓で、両端を黒にする枝は白を分断する。
+        let borders = vec![false, true, true, true, true, true];
+        let board = Board::new(3, 3, borders.clone(), borders, vec![None; 7]).unwrap();
+        let mut model = AnswerModel::new(&board);
+        let mut recorder = recorded();
+        let mut answer = AnswerMethods::new(&board, &mut model, Some(&mut recorder));
+        assert_eq!(window_cases(&mut answer), Status::Advanced);
+        let step = &recorder.case_steps[0];
+        assert_eq!(step.counts(), (3, 1, 1));
+        let center = board.index(1, 1);
+        assert_eq!(step.move_info(center), (true, Some(0), 0));
+        assert_eq!(step.len, 5);
+        for &cell in board.neighbours(center) {
+            assert_eq!(model.state(cell), CellState::White);
+            let (core, depth, _) = step.move_info(cell);
+            assert!(!core);
+            assert_eq!(depth, Some(1));
+        }
+        assert_eq!(step.audit_errors(), 0);
+    }
+
+
 }

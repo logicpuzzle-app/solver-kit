@@ -77,7 +77,9 @@ impl Grid {
             // 行替わりで境界の先頭だけを移し、木の名前は変えずに済ませる。
             let slot = |c| (c + (w + 1) - row % (w + 1)) % (w + 1);
             for col in 0..w {
-                if work + nodes.len() > budget || nodes.len() > 300_000 {
+                if work + nodes.len() > budget || nodes.len() > 300_000
+                    || !crate::work::spend((14 * nodes.len()) as u64)
+                {
                     return None;
                 }
                 work += nodes.len();
@@ -196,6 +198,9 @@ impl Grid {
         rest[0] = DEAD;
         let mut before = Vec::new();
         for (pos, layer) in edges.into_iter().enumerate().rev() {
+            if !crate::work::spend((2 * layer.len()) as u64) {
+                return None;
+            }
             let mut yes = [false; 2];
             before.clear();
             before.push(DEAD);

@@ -42,6 +42,8 @@ use crate::reasons::{
 use crate::status::Status;
 
 mod memo;
+mod penalty;
+pub(crate) use penalty::{penalty_rooms, RoomLedger};
 mod rows;
 pub(crate) use memo::CaseRooms;
 
@@ -52,7 +54,7 @@ pub fn shadow_counts() -> (usize, usize) {
 }
 
 /// 探索の広さ。小部屋と大部屋で段階を分け、仮置きの中では小さい方だけを回す。
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Reach {
     /// 未確定マスがこれより多い部屋は見ない。
     pub max_cells: usize,
@@ -230,6 +232,9 @@ fn apply_cached(
     cut: bool,
 ) -> Status {
     let board = answer.board;
+    if !crate::work::spend((7 * board.cell_count()) as u64) {
+        return Status::Stopped;
+    }
     let Some(mut earth) = Earth::build(board, answer.answer) else {
         return Status::Broken;
     };
@@ -248,6 +253,9 @@ fn apply_cached(
         }
     }
     for (room_id, want) in board.clue_rooms() {
+        if crate::work::cut() {
+            break;
+        }
         let cached = if let Some(cache) = cache.as_deref_mut() {
             let mut unknown = 0;
             let mut placed = 0;
@@ -299,6 +307,9 @@ fn apply_cached(
             match search.forced() {
                 Err(()) => return Status::Broken,
                 Ok(forced) => {
+                    if crate::work::cut() {
+                        break;
+                    }
                     if let Some(cache) = cache.as_deref_mut() {
                         cache.remember(&forced);
                     }
@@ -306,7 +317,7 @@ fn apply_cached(
                 }
             }
         };
-        // 確定はその場で盤面と黒の連なりに反映する。後の部屋が古い情報で判定しないように。
+        let mut wrote_room = false;
         for (index, state) in forced {
             let outside = board.room_id(index) != room_id;
             let reason = match (state == CellState::Black, outside) {
@@ -318,17 +329,54 @@ fn apply_cached(
             let before = answer.answer.is_unknown(index);
             result = merge_status(result, answer.set(index, state, reason));
             if result == Status::Broken {
-                return result;
+                return Status::Broken;
+            }
+            if before {
+                wrote_room = true;
             }
             if before && state == CellState::Black {
-                if !earth.add_black(board, index, |other| black[other]) {
+                if !earth.add_black(board, index, |other| black[other])
+                {
                     return Status::Broken;
                 }
                 black[index] = true;
             }
         }
+        if wrote_room {
+            if let Some(seed) = answer.recorder.as_mut().and_then(|rec| rec.borrow.as_mut()) {
+                *seed = crate::human::driver::Seed::Room(room_id);
+                return Status::Advanced;
+            }
+        }
     }
     result
+}
+
+/// 1 部屋の記録用の読み直し。探索と確定は通常の RoomSearch を使う。
+pub(crate) fn forced_for_room(
+    board: &Board,
+    answer: &AnswerModel,
+    room_id: usize,
+    reach: Reach,
+) -> Result<Option<RoomEvidence>, ()> {
+    if !crate::work::spend((7 * board.cell_count()) as u64) {
+        return Ok(None);
+    }
+    let mut earth = Earth::build(board, answer).ok_or(())?;
+    let mut black = answer.cells().iter().map(|&cell| cell == CellState::Black).collect();
+    let want = board.room(room_id).clue.ok_or(())?;
+    let Some(search) = RoomSearch::new(board, answer, &mut earth, &mut black, room_id, want, reach)?
+    else {
+        return Ok(None);
+    };
+    let mut placements = None;
+    let forced = search.forced_with_count(&mut placements)?;
+    Ok(Some(RoomEvidence { forced, placements }))
+}
+
+pub(crate) struct RoomEvidence {
+    pub forced: Vec<(usize, CellState)>,
+    pub placements: Option<usize>,
 }
 
 /// 部屋の置き方をすべて並べる。`limit` を超えるか探索が打ち切られたら `None`。
@@ -345,7 +393,7 @@ pub fn list_patterns(
 }
 
 /// 同じ盤面の部屋を順に列挙するとき、盤面全体の黒と連結を準備するのは 1 回でよい。
-pub(super) struct Listing<'a> {
+pub(crate) struct Listing<'a> {
     board: &'a Board,
     answer: &'a AnswerModel,
     earth: Earth,
@@ -353,7 +401,10 @@ pub(super) struct Listing<'a> {
 }
 
 impl<'a> Listing<'a> {
-    pub(super) fn new(board: &'a Board, answer: &'a AnswerModel) -> Result<Self, ()> {
+    pub(crate) fn new(board: &'a Board, answer: &'a AnswerModel) -> Result<Self, ()> {
+        if !crate::work::spend((7 * board.cell_count()) as u64) {
+            return Err(());
+        }
         let earth = Earth::build(board, answer).ok_or(())?;
         let black = answer
             .cells()
@@ -368,13 +419,119 @@ impl<'a> Listing<'a> {
         })
     }
 
-    pub(super) fn patterns(
+    pub(crate) fn forced(
+        &mut self,
+        room_id: usize,
+        reach: Reach,
+    ) -> Result<Option<RoomEvidence>, ()> {
+        let want = self.board.room(room_id).clue.ok_or(())?;
+        let Some(search) = RoomSearch::new(
+            self.board, self.answer, &mut self.earth, &mut self.black, room_id, want, reach,
+        )? else {
+            return Ok(None);
+        };
+        let mut placements = None;
+        let forced = search.forced_with_count(&mut placements)?;
+        Ok(Some(RoomEvidence { forced, placements }))
+    }
+
+    /// 列挙できた置き方と矛盾だけを使う human の枝用。
+    pub(crate) fn forced_listed_or_broken(
+        &mut self, room: usize, reach: Reach,
+    ) -> Result<Option<RoomEvidence>, ()> {
+        debug_assert_eq!(reach.rows, 0);
+        let want = self.board.room(room).clue.ok_or(())?;
+        let Some(search) = RoomSearch::new(
+            self.board, self.answer, &mut self.earth, &mut self.black, room, want, reach,
+        )? else {
+            return Ok(None);
+        };
+        let mut placements = None;
+        let forced = search.forced_with_count_mode(&mut placements, true)?;
+        Ok(Some(RoomEvidence { forced, placements }))
+    }
+
+    /// human 用。段階 8 と同じ部屋探索に余りの上限を加える。
+    pub(crate) fn maximum_filling(
+        &mut self, room: usize, max_slack: i64,
+    ) -> Result<Option<(i64, usize, usize, Vec<(usize, CellState)>)>, ()> {
+        let want = self.board.room(room).clue.ok_or(())?;
+        let Some(mut search) = RoomSearch::new(
+            self.board, self.answer, &mut self.earth, &mut self.black, room, want, ROWS,
+        )? else {
+            return Ok(None);
+        };
+        let unknown = search.cells.len();
+        let needed = search.need;
+        let Some(slack) = search.corner_slack(0, needed) else {
+            return Ok(None);
+        };
+        if slack > max_slack {
+            return Ok(None);
+        }
+        let forced = rows::for_human(|| search.forced())?;
+        Ok((!forced.is_empty()).then_some((slack, unknown, needed, forced)))
+    }
+
+    /// 置き場所での黒数の上界。隣接と格子点の必要条件を両方使う。
+    /// 呼び出し側はまだ色を置いていない盤面を渡す。
+    pub(crate) fn black_capacity(&mut self, room_id: usize) -> Result<Option<usize>, ()> {
+        debug_assert_eq!(self.answer.unknown_count(), self.board.cell_count());
+        let Some(mut search) = RoomSearch::new(
+            self.board, self.answer, &mut self.earth, &mut self.black, room_id, 0, OUTSIDE,
+        )? else {
+            return Ok(None);
+        };
+        let mut low = 0;
+        let mut high = search.capacity(0);
+        if search.connected {
+            while low < high {
+                let mid = low + (high - low).div_ceil(2);
+                if search.corners_suffice(0, mid) {
+                    low = mid;
+                } else {
+                    high = mid - 1;
+                }
+            }
+        }
+        Ok(Some(high))
+    }
+
+    pub(crate) fn forced_listed(
+        &mut self,
+        room_id: usize,
+        reach: Reach,
+    ) -> Result<Option<(usize, Vec<(usize, CellState)>)>, ()> {
+        let want = self.board.room(room_id).clue.ok_or(())?;
+        let Some(mut search) = RoomSearch::new(
+            self.board, self.answer, &mut self.earth, &mut self.black, room_id, want, reach,
+        )? else {
+            return Ok(None);
+        };
+        let mut count = None;
+        match search.forced_by_listing(&mut count) {
+            Some(forced) => Ok(Some((count.unwrap(), forced?))),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn patterns(
         &mut self,
         room_id: usize,
         want: i32,
         limit: usize,
         budget: usize,
     ) -> Result<Option<Vec<Vec<(usize, CellState)>>>, ()> {
+        self.enumerate(room_id, want, limit, budget).map(|(patterns, _)| patterns)
+    }
+
+    fn enumerate(
+        &mut self,
+        room_id: usize,
+        want: i32,
+        limit: usize,
+        budget: usize,
+    ) -> Result<(Option<Vec<Vec<(usize, CellState)>>>, bool), ()> {
         let reach = Reach {
             max_cells: usize::MAX,
             min_cells: 0,
@@ -394,12 +551,12 @@ impl<'a> Listing<'a> {
             reach,
         )?
         else {
-            return Ok(None);
+            return Ok((None, false));
         };
         search.collect = Some(limit);
         let found = search.search(Force::Nothing);
         if found == Found::Budget {
-            return Ok(None);
+            return Ok((None, search.patterns.len() == limit && search.nodes <= search.limit));
         }
         let cells = &search.cells;
         let patterns: Vec<Vec<(usize, CellState)>> = std::mem::take(&mut search.patterns)
@@ -422,7 +579,7 @@ impl<'a> Listing<'a> {
         if patterns.is_empty() {
             return Err(());
         }
-        Ok(Some(patterns))
+        Ok((Some(patterns), false))
     }
 }
 
@@ -593,6 +750,7 @@ struct RoomSearch<'a> {
     earth: &'a mut Earth,
     /// 盤面全体の黒(確定黒 + 探索で置いた黒)。探索が終われば元に戻っている。
     black: &'a mut Vec<bool>,
+    connected: bool,
     /// 部屋の未確定マス。行優先。
     cells: Vec<usize>,
     /// 部屋の未確定マスのタテヨコ隣(`cells` の添字)。部屋のすぐ外の未確定マスには
@@ -660,7 +818,24 @@ impl<'a> RoomSearch<'a> {
         want: i32,
         reach: Reach,
     ) -> Result<Option<Self>, ()> {
+        Self::with_rules(board, answer, earth, black, room_id, want, reach, true, true)
+    }
+
+    fn with_rules(
+        board: &'a Board,
+        answer: &AnswerModel,
+        earth: &'a mut Earth,
+        black: &'a mut Vec<bool>,
+        room_id: usize,
+        want: i32,
+        reach: Reach,
+        windows: bool,
+        connected: bool,
+    ) -> Result<Option<Self>, ()> {
         let room = board.room(room_id);
+        if !crate::work::spend((4 + room.cells.len()) as u64) {
+            return Ok(None);
+        }
         let placed = room
             .cells
             .iter()
@@ -680,6 +855,9 @@ impl<'a> RoomSearch<'a> {
             return Ok(None);
         }
         if cells.len() > reach.max_cells || cells.len() <= reach.min_cells {
+            return Ok(None);
+        }
+        if !crate::work::spend((96 * cells.len() + 64) as u64) {
             return Ok(None);
         }
         let local = |index: usize| cells.binary_search(&index).ok();
@@ -727,16 +905,20 @@ impl<'a> RoomSearch<'a> {
         let placeable: Vec<bool> = cells
             .iter()
             .map(|&index| {
-                !board.neighbours(index).iter().any(|&next| black[next])
-                    && !earth.would_cycle(board, index, |other| black[other])
+                (!board.neighbours(index).iter().any(|&next| black[next]))
+                    && (!connected || !earth.would_cycle(board, index, |other| black[other]))
             })
             .collect();
 
         let mut window_ids: Vec<usize> = cells
             .iter()
             .chain(halo.iter())
+            .filter(|_| windows)
             .flat_map(|&index| board.cell_windows(index).iter().copied())
             .collect();
+        if !crate::work::spend((8 * halo.len() + 6 * window_ids.len()) as u64) {
+            return Ok(None);
+        }
         window_ids.sort_unstable();
         window_ids.dedup();
         let mut covers: Vec<Vec<usize>> = Vec::new();
@@ -785,6 +967,7 @@ impl<'a> RoomSearch<'a> {
             board,
             earth,
             black,
+            connected,
             adjacent,
             run_continues,
             below,
@@ -870,7 +1053,7 @@ impl<'a> RoomSearch<'a> {
     fn set_black(&mut self, at: usize) -> bool {
         let index = self.cells[at];
         let black = &*self.black;
-        if !self
+        if self.connected && !self
             .earth
             .add_black(self.board, index, |other| black[other])
         {
@@ -999,6 +1182,9 @@ impl<'a> RoomSearch<'a> {
         // 同じ点(外周、同じ黒の連なり)なら、そのぶん安い。安いマスは外周沿いに並ぶので、
         // 隣どうしを組にして「組には黒が 1 つまで」と数える(MX 値の「辺に置ける黒は
         // 1 つおき」にあたる)。`by_saving[k]` は、k 個安くなる「マスか組」の数。
+        if !crate::work::spend(self.cheap.len().div_ceil(2) as u64) {
+            return None;
+        }
         let mut by_saving = [0usize; 4];
         for &at in &self.cheap {
             if self.state[at] != UNDECIDED {
@@ -1040,13 +1226,16 @@ impl<'a> RoomSearch<'a> {
 
     fn dfs(&mut self, mut at: usize, need: usize) -> Found {
         self.nodes += 1;
-        if self.nodes > self.limit {
+        if self.nodes > self.limit || !crate::work::spend(14) {
             return Found::Budget;
         }
         if need == 0 {
             // 残りは全部白。黒の入らない窓が残るなら置き方ではない。
             for cover in 0..self.covers.len() {
                 if self.cover_black[cover] == 0 && self.cover_outside[cover] == 0 {
+                    if !crate::work::spend(cover.div_ceil(2) as u64) {
+                        return Found::Budget;
+                    }
                     return Found::No;
                 }
             }
@@ -1057,6 +1246,9 @@ impl<'a> RoomSearch<'a> {
             }
             // 見つかった置き方は、すべてのマスの証人になる。
             let count = self.cells.len();
+            if !crate::work::spend((2 * count + 6 * self.halo.len() + self.covers.len().div_ceil(2)) as u64) {
+                return Found::Budget;
+            }
             for i in 0..count {
                 if self.state[i] == BLACK {
                     self.can_black[i] = true;
@@ -1071,9 +1263,7 @@ impl<'a> RoomSearch<'a> {
                     // 隣に黒がなくても、置くと黒の連なりが輪になるなら黒にはできない。
                     let black = &*self.black;
                     let index = self.halo[at];
-                    if !self
-                        .earth
-                        .would_cycle(self.board, index, |other| black[other])
+                    if !self.connected || !self.earth.would_cycle(self.board, index, |other| black[other])
                     {
                         self.halo_can_black[at] = true;
                     }
@@ -1081,8 +1271,8 @@ impl<'a> RoomSearch<'a> {
                 if !self.halo_can_white[at] {
                     let own = free as u32;
                     self.halo_can_white[at] = self.cell_covers[slot].iter().all(|&cover| {
-                        self.cover_black[cover] > 0 || self.cover_outside[cover] > own
-                    });
+                            self.cover_black[cover] > 0 || self.cover_outside[cover] > own
+                        });
                 }
             }
             if self.collect.is_some() {
@@ -1101,13 +1291,17 @@ impl<'a> RoomSearch<'a> {
         }
         if at == self.cells.len()
             || self.open < need
-            || !self.corners_suffice(at, need)
+            || (self.connected && !self.corners_suffice(at, need))
             // 隣り合う組をどう取っても、組数は未決マスの半分以下。
             || (self.open < 2 * need - 1 && self.capacity(at) < need)
         {
             return Found::No;
         }
-        let Ok(cover) = self.open_cover(need) else {
+        let cover = self.open_cover(need);
+        if crate::work::cut() {
+            return Found::Budget;
+        }
+        let Ok(cover) = cover else {
             return Found::No;
         };
         let trail_mark = self.trail.len();
@@ -1167,10 +1361,12 @@ impl<'a> RoomSearch<'a> {
         self.cell_mark += 1;
         let mut disjoint = 0;
         let mut best: Option<(u32, usize)> = None;
+        let mut active = 0;
         for cover in 0..self.covers.len() {
             if self.cover_black[cover] != 0 || self.cover_outside[cover] != 0 {
                 continue;
             }
+            active += self.covers[cover].len() + 3;
             let open = self.cover_open[cover];
             if best.map_or(true, |(least, _)| open < least) {
                 best = Some((open, cover));
@@ -1185,12 +1381,16 @@ impl<'a> RoomSearch<'a> {
             if fresh {
                 disjoint += 1;
                 if disjoint > need {
+                    crate::work::spend((cover.div_ceil(2) + active) as u64);
                     return Err(());
                 }
                 for &cell in &self.covers[cover] {
                     self.cell_stamp[cell] = self.cell_mark;
                 }
             }
+        }
+        if !crate::work::spend((self.covers.len().div_ceil(2) + active) as u64) {
+            return Err(());
         }
         Ok(best.map(|(_, cover)| cover))
     }
@@ -1221,9 +1421,8 @@ impl<'a> RoomSearch<'a> {
                 let index = self.halo[at];
                 let black = &*self.black;
                 let joined = whites
-                    && self
-                        .earth
-                        .add_black(self.board, index, |other| black[other]);
+                    && (!self.connected
+                        || self.earth.add_black(self.board, index, |other| black[other]));
                 if joined {
                     self.black[index] = true;
                 }
@@ -1245,7 +1444,7 @@ impl<'a> RoomSearch<'a> {
     }
 
     /// 置き方を数え上げ、数えきれたら共通部分を返す。数えきれなければ `None`。
-    fn forced_by_listing(&mut self) -> Option<Result<Vec<(usize, CellState)>, ()>> {
+    fn forced_by_listing(&mut self, placements: &mut Option<usize>) -> Option<Result<Vec<(usize, CellState)>, ()>> {
         if self.reach.listing == 0 {
             return None;
         }
@@ -1259,6 +1458,7 @@ impl<'a> RoomSearch<'a> {
         if found != Found::No {
             return None;
         }
+        *placements = Some(patterns.len());
         let Some(first) = patterns.first() else {
             return Some(Err(()));
         };
@@ -1288,8 +1488,19 @@ impl<'a> RoomSearch<'a> {
     }
 
     /// どの置き方でも同じ色になるマス。置き方が 1 つもなければ `Err`。
-    fn forced(mut self) -> Result<Vec<(usize, CellState)>, ()> {
+    fn forced(self) -> Result<Vec<(usize, CellState)>, ()> {
+        self.forced_with_count(&mut None)
+    }
+
+    fn forced_with_count(self, placements: &mut Option<usize>) -> Result<Vec<(usize, CellState)>, ()> {
+        self.forced_with_count_mode(placements, false)
+    }
+
+    fn forced_with_count_mode(
+        mut self, placements: &mut Option<usize>, listed_only: bool,
+    ) -> Result<Vec<(usize, CellState)>, ()> {
         if self.reach.rows > 0
+            && self.connected
             && crate::tuning::rows() > 0
             && self.cells.len() >= crate::tuning::rows_min()
         {
@@ -1321,8 +1532,27 @@ impl<'a> RoomSearch<'a> {
         if self.reach.rows == 3 {
             return Ok(Vec::new());
         }
-        if let Some(listed) = self.forced_by_listing() {
+        if let Some(listed) = self.forced_by_listing(placements) {
             return listed;
+        }
+        if listed_only && self.reach.listing > 0 && self.reach.per_room >= self.reach.per_search {
+            // 列挙は最初の証人までは通常探索と同じ。より長い列挙で証人に届かなければ
+            // 短い探索も予算切れで、証人があれば短い探索が「置き方なし」とはならない。
+            let witnessed = self.can_black.iter().chain(&self.can_white).any(|&can| can);
+            // 後続の仮置きが矛盾を返す箇所は、白を確定して窓が空になる所だけ。
+            // すでに黒の証人があるマスは白に確定しないので、その窓は空にならない。
+            let all_windows_covered = self.covers.iter().all(|cover| {
+                cover.iter().any(|&at| {
+                    if at < self.cells.len() {
+                        self.can_black[at]
+                    } else {
+                        self.halo_can_black[at - self.cells.len()]
+                    }
+                })
+            });
+            if !witnessed || all_windows_covered {
+                return Ok(Vec::new());
+            }
         }
         let first = self.search(Force::Nothing);
         match first {

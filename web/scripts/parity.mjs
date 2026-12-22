@@ -6,7 +6,10 @@
  * ヤジリン / スリザーリンク / ぬりかべ / 美術館: corpus.tsv からサンプルを取り、
  *       ネイティブ CLI の DP/STATUS(あるものは SOLUTIONS/RATING)と比較する。
  *
+ * へやわけは CLI の solve で判定を、rate で v5 難易度と最高手筋のレベルを照合する。
+ *
  * Usage: node scripts/parity.mjs <sudoku-raw.json> <results.tsv> [sample-count]
+ *        node scripts/parity.mjs --heyawake-only [native-binary] [sample-count]
  */
 
 import { readFileSync } from "node:fs";
@@ -17,9 +20,18 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const pkgDir = join(here, "../web/pkg");
 const wasm = await import(join(pkgDir, "solver_wasm.js"));
-await wasm.default(readFileSync(join(pkgDir, "solver_wasm_bg.wasm")));
+await wasm.default({ module_or_path: readFileSync(join(pkgDir, "solver_wasm_bg.wasm")) });
 
 const [rawPath, resultsPath, yjSampleArg] = process.argv.slice(2);
+
+const yjSample = Number(yjSampleArg ?? 40);
+const hwCorpus = "../../kits/heyawake-kit/testdata/corpus.tsv";
+const hwBinary = "../../kits/heyawake-kit/rust/target/release/heyawake";
+
+if (rawPath === "--heyawake-only") {
+  const binary = resultsPath ? resolve(resultsPath) : resolve(here, hwBinary);
+  process.exit(corpusParity("heyawake", hwCorpus, binary) === 0 ? 0 : 1);
+}
 
 // ---------------- sudoku ----------------
 // 較正時の成果物(sudoku-raw.json / results.tsv)は追跡していないので、
@@ -61,7 +73,6 @@ for (const [id, exp] of expected) {
 console.log(`sudoku parity: ${ok} ok / ${bad} mismatch (of ${expected.size})`);
 
 // ---------------- yajilin ----------------
-const yjSample = Number(yjSampleArg ?? 40);
 const corpusPath = resolve(
   here,
   "../../kits/yajilin-kit/typescript/testdata/corpus.tsv"
@@ -159,6 +170,26 @@ function corpusParity(name, corpusRel, binRel) {
     const nativeStatus = native.match(/^STATUS (\w+)/m)?.[1];
     const nativeSolutions = native.match(/^SOLUTIONS (\S+)/m)?.[1];
     const nativeRating = native.match(/^RATING (\S+)/m)?.[1];
+    if (name === "heyawake") {
+      const rated = nativeRating !== "-" && nativeRating !== undefined;
+      const technique = got.top_technique;
+      let match = !rated && nativeRating === "-" && got.rating_hundredths == null && technique == null;
+      if (rated) {
+        const rating = spawnSync(bin, ["rate", url], { encoding: "utf8" });
+        if (rating.status !== 0) throw new Error(`Heyawake rate failed at corpus row ${i + 1}`);
+        const expected = JSON.parse(rating.stdout);
+        match = got.rating_hundredths === Math.round(expected.difficulty * 100)
+          && technique?.level === expected.max_level;
+      }
+      if (match && got.status === nativeStatus && got.solutions === nativeSolutions
+        && got.level === Number(native.match(/^LEVEL (\d+)/m)?.[1])) {
+        ok++;
+      } else {
+        bad++;
+        console.log(`heyawake: mismatch at corpus row ${i + 1}`);
+      }
+      continue;
+    }
     const dpMatch = nativeDp === "-" || got.dp === Number(nativeDp);
     const ratingMatch =
       nativeRating === "-"
@@ -192,9 +223,5 @@ const mbad = corpusParity(
   "../../kits/masyu-kit/testdata/corpus.tsv",
   "../../kits/masyu-kit/rust/target/release/masyu"
 );
-const hbad = corpusParity(
-  "heyawake",
-  "../../kits/heyawake-kit/testdata/corpus.tsv",
-  "../../kits/heyawake-kit/rust/target/release/heyawake"
-);
+const hbad = corpusParity("heyawake", hwCorpus, hwBinary);
 process.exit(bad + ybad + sbad + nbad + abad + mbad + hbad === 0 ? 0 : 1);

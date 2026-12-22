@@ -549,61 +549,61 @@ export const I18N = {
     "ja": "最高手筋",
     "en": "Hardest technique"
   },
-  "hw_packing_pattern": {
-    "ja": "最大充填の型",
-    "en": "Maximum-packing pattern"
+  "hw_top_level": {
+    "ja": "Lv.{level} {name}",
+    "en": "Lv.{level} {name}"
   },
-  "hw_clues": {
-    "ja": "数字と黒の隣接",
-    "en": "Clues and adjacent shaded cells"
+  "hw_top_basic": {
+    "ja": "基本",
+    "en": "Basics"
   },
-  "hw_room_patterns": {
-    "ja": "部屋の置き方",
-    "en": "Room placements"
+  "hw_top_standard": {
+    "ja": "定石 {n} マス",
+    "en": "Standard shape ({n} cells)"
   },
-  "hw_three_rooms": {
-    "ja": "三連続禁",
-    "en": "Three-room rule"
+  "hw_top_residual": {
+    "ja": "残りの形 {n} マス",
+    "en": "Remaining shape ({n} cells)"
   },
-  "hw_connectivity": {
-    "ja": "分断禁",
-    "en": "Connectivity"
+  "hw_top_long_room": {
+    "ja": "部屋と周り(長い)",
+    "en": "Room and surroundings (long)"
   },
-  "hw_large_rooms": {
-    "ja": "大部屋と部屋の外",
-    "en": "Large rooms and their surroundings"
+  "hw_top_room": {
+    "ja": "部屋と周り",
+    "en": "Room and surroundings"
   },
-  "hw_room_cases": {
-    "ja": "部屋の場合分け",
-    "en": "Room cases"
+  "hw_top_short_read": {
+    "ja": "短い読み {n} 巡",
+    "en": "Short lookahead ({n} rounds)"
   },
-  "hw_window_cases": {
-    "ja": "窓の場合分け",
-    "en": "Window cases"
+  "hw_top_either_way": {
+    "ja": "どっちにしても {n} 巡",
+    "en": "Either way ({n} rounds)"
   },
-  "hw_penalty": {
-    "ja": "ペナルティの勘定",
-    "en": "Penalty counting"
+  "hw_top_cell_assumption": {
+    "ja": "1 マスの仮定 {n} 巡",
+    "en": "Single-cell assumption ({n} rounds)"
   },
-  "hw_sweep": {
-    "ja": "置き方の総当たり",
-    "en": "Exhaustive placements"
+  "hw_top_cases": {
+    "ja": "場合分け",
+    "en": "Case analysis"
   },
-  "hw_board_count": {
-    "ja": "盤面全体の勘定",
-    "en": "Whole-board counting"
+  "hw_top_whole_board": {
+    "ja": "全体の読み",
+    "en": "Whole-board lookahead"
   },
-  "hw_narrow_bands": {
-    "ja": "幅 6 の帯",
-    "en": "Width-6 bands"
+  "hw_top_max_packing": {
+    "ja": "大部屋の最大充填",
+    "en": "Maximum packing in a large room"
   },
-  "hw_wide_bands": {
-    "ja": "全盤と広い帯",
-    "en": "Whole board and wide bands"
+  "hw_top_slack": {
+    "ja": "余裕値の勘定",
+    "en": "Slack counting"
   },
-  "hw_trial_cases": {
-    "ja": "仮置き+場合分け",
-    "en": "Assumptions with cases"
+  "hw_top_borrowed": {
+    "ja": "借り(手筋で進めず)",
+    "en": "Solver fallback"
   },
   "score": {
     "ja": "スコア",

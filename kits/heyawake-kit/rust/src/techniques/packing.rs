@@ -12,6 +12,9 @@ use crate::board::{Board, LineScan};
 use crate::reasons::BOARD_PACKING;
 use crate::status::Status;
 
+mod penalty;
+pub(crate) use penalty::{penalty_board, BoardLedger};
+
 const INF: i64 = i64::MAX / 8;
 
 pub(super) fn numbered(board: &Board, index: usize) -> bool {
@@ -24,6 +27,41 @@ pub(super) fn numbered(board: &Board, index: usize) -> bool {
 pub(super) fn allowance(board: &Board) -> i64 {
     let clues: i64 = board.clue_rooms().iter().map(|&(_, n)| i64::from(n)).sum();
     i64::from(board.cols - 1) * i64::from(board.rows - 1) - 3 * clues
+}
+
+fn available(board: &Board, model: &AnswerModel) -> i64 {
+    let mut budget = allowance(board);
+    // 四方が白なら、この格子点はもうどの黒にも使えない。
+    for y in 1..board.rows {
+        for x in 1..board.cols {
+            if [x - 1, x].into_iter().all(|a| {
+                [y - 1, y]
+                    .into_iter()
+                    .all(|b| model.is_white(board.index(a, b)))
+            }) {
+                budget -= 1;
+            }
+        }
+    }
+    budget
+}
+
+/// その局面で行と列の最小負担を引いた、格子点の余裕の上限。
+pub(crate) fn slack(board: &Board, model: &AnswerModel) -> Option<i64> {
+    let budget = available(board, model);
+    let mut best = i64::MAX;
+    for k in 0..=3 {
+        let mut extra = vec![[0; 2]; board.cell_count()];
+        let mut rest = budget;
+        for (lines, share) in [(board.row_lines(), k), (board.col_lines(), 3 - k)] {
+            for (i, line) in lines.iter().enumerate() {
+                let edge = i == 0 || i + 1 == lines.len();
+                rest -= line_cost(board, model, line, share, edge, &mut extra)?;
+            }
+        }
+        best = best.min(rest);
+    }
+    Some(best)
 }
 
 // 直前が黒、白で境界をまだ越えていない、白で既に 1 本越えた、の 3 状態。
@@ -47,6 +85,9 @@ fn line_cost(
     edge: bool,
     extra: &mut [[i64; 2]],
 ) -> Option<i64> {
+    if !crate::work::spend((45 * line.cells.len() + 32) as u64) {
+        return None;
+    }
     let cost = |cell| if numbered(board, cell) { 0 } else { share } - i64::from(edge);
     let moves = |at: usize, cell: usize| {
         let border = at > 0 && line.boundaries[at - 1];
@@ -105,19 +146,7 @@ pub fn board_packing(answer: &mut AnswerMethods<'_>) -> Status {
     if crate::tuning::packing() == 0 || board.cols < 2 || board.rows < 2 {
         return Status::Stopped;
     }
-    let mut budget = allowance(board);
-    // 四方が白なら、この格子点はもうどの黒にも使えない。
-    for y in 1..board.rows {
-        for x in 1..board.cols {
-            if [x - 1, x].into_iter().all(|a| {
-                [y - 1, y]
-                    .into_iter()
-                    .all(|b| answer.answer.is_white(board.index(a, b)))
-            }) {
-                budget -= 1;
-            }
-        }
-    }
+    let budget = available(board, answer.answer);
     let mut result = Status::Stopped;
     for k in 0..=3 {
         let mut extra = vec![[0; 2]; board.cell_count()];

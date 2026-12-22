@@ -32,7 +32,7 @@ use crate::solver::{SolveOutcome, SolveStatus, TIER_COUNT};
 /// 2: 段階を 9 段 + 仮置き 4 段に組み直した(2026-12-20)。
 /// 3: 段階を 12 段にし、式を残りマス数と盤面の足し合わせに替えた(2026-12-20)。
 /// 4: 最大充填の型で解ける問題を、下限つきで割り引いた(2026-12-20)。
-pub const DIFFICULTY_VERSION: u32 = 4;
+pub const DIFFICULTY_VERSION: u32 = 5;
 
 /// 段階 n の手筋が止まった時点の未確定マス数にかける重み(添字は n − 1)。
 ///

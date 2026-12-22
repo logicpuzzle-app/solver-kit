@@ -22,7 +22,7 @@ pub fn enable() {
     TABLE.with(|table| *table.borrow_mut() = Some(Vec::new()));
 }
 
-fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     TABLE.with(|table| table.borrow().is_some())
 }
 
@@ -64,6 +64,41 @@ pub fn time(name: &'static str, run: impl FnOnce() -> Status) -> Status {
         record(name, status == Status::Advanced, 0);
         status
     }
+}
+
+/// human の段を測る。元の手筋のプロファイルと同じ出力形式で返す。
+pub(crate) fn probe<T>(
+    name: &'static str,
+    run: impl FnOnce() -> Result<Option<T>, ()>,
+) -> Result<Option<T>, ()> {
+    if !enabled() {
+        return run();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let start = std::time::Instant::now();
+    let result = run();
+    #[cfg(not(target_arch = "wasm32"))]
+    let nanos = start.elapsed().as_nanos();
+    #[cfg(target_arch = "wasm32")]
+    let nanos = 0;
+    record(name, matches!(result, Ok(Some(_))), nanos);
+    result
+}
+
+/// human の 1 巡の内訳。内側の計測時間は外側にも含まれる。
+pub(crate) fn measure<T>(name: &'static str, run: impl FnOnce() -> T) -> T {
+    if !enabled() {
+        return run();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let start = std::time::Instant::now();
+    let result = run();
+    #[cfg(not(target_arch = "wasm32"))]
+    let nanos = start.elapsed().as_nanos();
+    #[cfg(target_arch = "wasm32")]
+    let nanos = 0;
+    record(name, false, nanos);
+    result
 }
 
 pub fn report() -> Vec<Row> {

@@ -524,6 +524,14 @@ fn write(
     status
 }
 
+fn record_widths(answer: &mut AnswerMethods<'_>, widths: &[usize]) {
+    if let Some(recorder) = answer.recorder.as_mut().filter(|r| r.borrow.is_some()) {
+        recorder.borrow_band_widths.extend_from_slice(widths);
+        recorder.borrow_band_widths.sort_unstable();
+        recorder.borrow_band_widths.dedup();
+    }
+}
+
 /// 縦横の帯を少しずつ重ねる。直前の帯で得た色は次の帯でそのまま使える。
 fn strips(answer: &mut AnswerMethods<'_>, width: usize, mut budget: usize) -> Status {
     let board = answer.board;
@@ -555,7 +563,11 @@ fn strips(answer: &mut AnswerMethods<'_>, width: usize, mut budget: usize) -> St
             match enumerate(board, answer.answer, band, &mut work) {
                 ResultBand::Broken => return Status::Broken,
                 ResultBand::Done(forced) => {
-                    status = merge_status(status, write(answer, forced, BAND));
+                    let written = write(answer, forced, BAND);
+                    if written == Status::Advanced {
+                        record_widths(answer, &[width]);
+                    }
+                    status = merge_status(status, written);
                     if status == Status::Broken {
                         return status;
                     }

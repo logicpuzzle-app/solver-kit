@@ -18,6 +18,7 @@ use families::room_choices;
 
 #[derive(Default)]
 pub(super) struct Diagram {
+    width: usize,
     // 終点側から (マス, この層の始まり, 終わり)。0 は行き止まり、1 は終点。
     layers: Vec<(usize, usize, usize)>,
     arcs: Vec<[u32; 2]>,
@@ -163,7 +164,7 @@ fn diagrams(board: &Board, model: &AnswerModel) -> Result<Vec<Diagram>, ()> {
                     transpose,
                     reverse: false,
                 };
-                let mut graph = Diagram::default();
+                let mut graph = Diagram { width: band.w, ..Diagram::default() };
                 let mut work = 450_000;
                 match scan(board, model, band, &mut work, Some(&mut graph)) {
                     ResultBand::Broken => return Err(()),
@@ -189,7 +190,7 @@ fn diagrams(board: &Board, model: &AnswerModel) -> Result<Vec<Diagram>, ()> {
                     w,
                     ..full
                 };
-                let mut diagram = Diagram::default();
+                let mut diagram = Diagram { width: band.w, ..Diagram::default() };
                 let mut work = 250_000;
                 match scan(board, model, band, &mut work, Some(&mut diagram)) {
                     ResultBand::Skipped => continue,
@@ -518,7 +519,12 @@ pub(super) fn linked_bands(answer: &mut AnswerMethods<'_>) -> Status {
             }
         })
         .collect();
-    write(answer, forced, LINKED_BANDS)
+    let result = write(answer, forced, LINKED_BANDS);
+    if result == Status::Advanced && answer.recorder.as_ref().is_some_and(|r| r.borrow.is_some()) {
+        let widths: Vec<_> = graphs.iter().map(|graph| graph.width).filter(|&width| width > 0).collect();
+        super::record_widths(answer, &widths);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -547,7 +553,7 @@ mod tests {
             let board = Board::new(4, 3, borders, vec![false; 8], vec![n]).unwrap();
             let model = AnswerModel::new(&board);
             let band = Band::whole(&board, false);
-            let mut graph = Diagram::default();
+            let mut graph = Diagram { width: band.w, ..Diagram::default() };
             let mut budget = 100_000;
             let result = scan(&board, &model, band, &mut budget, Some(&mut graph));
             let cells = band.cells(&board);

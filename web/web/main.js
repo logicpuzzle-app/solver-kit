@@ -600,9 +600,6 @@ function renderMasyu(r) {
 
 /**
  * へやわけ。黒マスは塗り、白と確定したマスは点、部屋の境界は太線。
- *
- * ほかのキットと違い、難易度は「使った手筋の段階」を主軸にしていない
- * (段階ごとの止まり方と盤面の大きさから出す)。だからスコアは全体をそのまま見せる。
  */
 function renderHeyawake(r) {
   replaceBoard(r);
@@ -611,6 +608,7 @@ function renderHeyawake(r) {
   let starCount = null;
   let label;
   const notes = [];
+  const top = heyawakeTopTechnique(r.top_technique);
   if (r.solutions === "0") {
     tone = "bad"; label = t("none_short");
   } else if (r.solutions === "2+") {
@@ -619,8 +617,7 @@ function renderHeyawake(r) {
     const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
     starCount = rating != null ? starsOf(rating) : null;
     label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
-    notes.push(hardestTechnique(heyawakeLevelLabel(r.level)));
-    if (r.packing_pattern) notes.push(t("hw_packing_pattern"));
+    if (top) notes.push(hardestTechnique(top));
     if (r.solutions === "?") {
       tone = "warn";
       notes.push(t("uniqueness_stopped"));
@@ -639,8 +636,7 @@ function renderHeyawake(r) {
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
-    [t("hardest_technique_label"), heyawakeLevelLabel(r.level)],
-    [t("score"), r.dp.toLocaleString()],
+    ...(top ? [[t("hardest_technique_label"), top]] : []),
     [t("solver_status"), r.status],
     [t("solution_count"), r.solutions],
     [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
@@ -648,28 +644,10 @@ function renderHeyawake(r) {
   ]);
 }
 
-function heyawakeLevelLabel(level) {
-  return (
-    {
-      1: t("hw_clues"),
-      2: t("hw_room_patterns"),
-      3: t("hw_three_rooms"),
-      4: t("hw_connectivity"),
-      5: t("hw_large_rooms"),
-      6: t("hw_room_cases"),
-      7: t("hw_window_cases"),
-      8: t("hw_penalty"),
-      9: t("hw_sweep"),
-      10: t("hw_board_count"),
-      11: t("hw_narrow_bands"),
-      12: t("hw_wide_bands"),
-      13: t("shallow"),
-      14: t("hw_trial_cases"),
-      15: t("nested"),
-      16: t("nested"),
-      17: t("techniques_incomplete"),
-    }[level] ?? t("unknown")
-  );
+function heyawakeTopTechnique(technique) {
+  if (!technique) return null;
+  const { level, key, extent } = technique;
+  return t("hw_top_level", { level, name: t(`hw_top_${key}`, { n: extent }) });
 }
 
 function masyuLevelLabel(level) {

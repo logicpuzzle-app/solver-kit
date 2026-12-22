@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use crate::answer_model::{AnswerModel, CellState};
 use crate::board::Board;
+use crate::human::cases::CaseStep;
 use crate::status::Status;
 
 #[derive(Clone, Debug)]
@@ -18,10 +19,23 @@ pub struct TraceEntry {
 #[derive(Clone, Debug, Default)]
 pub struct Recorder {
     pub entries: Vec<TraceEntry>,
+    pub case_steps: Vec<CaseStep>,
+    #[cfg(test)]
+    pub(crate) capture_case_details: bool,
+    pub(crate) borrow: Option<crate::human::driver::Seed>,
+    pub(crate) borrow_band_widths: Vec<usize>,
     pub counts: HashMap<&'static str, i32>,
 }
 
 impl Recorder {
+    pub(crate) fn capture_cases(&self) -> bool {
+        #[cfg(test)]
+        if self.capture_case_details {
+            return true;
+        }
+        false
+    }
+
     pub fn add(&mut self, index: usize, state: CellState, reason: &'static str) {
         self.entries.push(TraceEntry {
             index,

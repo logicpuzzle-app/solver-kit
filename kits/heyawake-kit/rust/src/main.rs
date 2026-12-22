@@ -1,3 +1,5 @@
+mod rate_cli;
+
 use std::process::ExitCode;
 
 use heyawake_kit::answer_methods::AnswerMethods;
@@ -26,6 +28,8 @@ fn read_problem(source: &str) -> Result<heyawake_kit::board::Board, String> {
 
 fn run(args: &[String]) -> Result<i32, String> {
     match args.first().map(String::as_str).unwrap_or("") {
+        "rate" => rate_cli::run(&args[1..]),
+        "human" => human(&args[1..]),
         "show" => {
             let board = read_problem(args.get(1).ok_or("show needs a problem")?)?;
             print!("{}", format_board(&board));
@@ -251,7 +255,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             println!("NODES {}", found.nodes);
             Ok(0)
         }
-        _ => Err("usage: heyawake <show|solve|answer|unique|trace> <problem>".into()),
+        _ => Err("usage: heyawake <show|solve|answer|unique|trace|human|rate> <problem>".into()),
     }
 }
 
@@ -264,4 +268,30 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+fn human(args: &[String]) -> Result<i32, String> {
+    let [source] = args else {
+        return Err("usage: heyawake human <problem>".into());
+    };
+    let board = read_problem(source)?;
+    let outcome = heyawake_kit::human::driver::run(&board)?;
+    let summary = outcome.level_summary(&board);
+    println!(
+        "{{\"status\":\"{:?}\",\"summary\":{},\"moves\":[",
+        outcome.status,
+        summary.json()
+    );
+    for (index, step) in outcome.moves.iter().enumerate() {
+        if index != 0 {
+            println!(",");
+        }
+        print!("{}", step.json(&board, index + 1));
+    }
+    println!("]}}");
+    Ok(match outcome.status {
+        SolveStatus::Broken => 1,
+        SolveStatus::Stopped => 2,
+        SolveStatus::Completed => 0,
+    })
 }

@@ -138,6 +138,12 @@ footer a { color: inherit; }
 .footer-engines tbody td:nth-child(3),
 .footer-engines tbody td:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
 :lang(en) .footer-engines tbody td:nth-child(3) { white-space: normal; }
+@media (max-width: 480px) {
+  footer { grid-template-columns: minmax(0, 1fr); }
+  .footer-engines th, .footer-engines td { padding-right: .45rem; overflow-wrap: anywhere; }
+  .footer-engines tbody td:first-child,
+  .footer-engines tbody td:nth-child(3) { white-space: normal; }
+}
 .linklike {
   background: none; border: 0; padding: 0; font: inherit; color: inherit;
   text-decoration: underline; cursor: pointer;

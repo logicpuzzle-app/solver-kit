@@ -103,6 +103,36 @@ pub fn technique_list() -> Vec<(&'static str, Technique)> {
     ]
 }
 
+/// H8 から既存の手筋を 1 種類ずつ呼ぶ。通常の段階ドライバは従来の順序を使う。
+pub(crate) fn borrow_step(
+    answer: &mut AnswerMethods<'_>,
+    stage: usize,
+    cache: &mut CaseCache,
+) -> Status {
+    match stage {
+        0..=9 => LADDER[stage](answer, cache),
+        10 => board_packing(answer),
+        11 => narrow_bands(answer),
+        12 => wide_bands(answer),
+        _ => unreachable!(),
+    }
+}
+
+pub(crate) fn borrow_trial(
+    board: &Board,
+    answer: &mut AnswerModel,
+    level: u8,
+) -> (Status, usize) {
+    let mut resume = 0;
+    let mode = TrialMode {
+        depth: i32::from(level == LEVEL_DEEP_TRIAL),
+        outer: true,
+        cases: level == LEVEL_CASE_TRIAL,
+    };
+    let status = try_solve(board, answer, &mut TrialStats::default(), mode, &mut resume);
+    (status, resume.saturating_sub(1))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SolveStatus {
     Completed,
@@ -474,6 +504,16 @@ impl Solutions {
 /// `max_nodes` は 100 マスまでの盤面での探索の上限。探索の 1 手の手間はマス数に比例するので、
 /// 広い盤面では上限をマス数に反比例させる(30×30 で 2M 手を回すと 20 秒を超える)。
 pub fn judge(board: &Board, options: SolveOptions, max_nodes: u64) -> (SolveOutcome, Solutions) {
+    let (outcome, solutions, _) = judge_with_logic(board, options, max_nodes);
+    (outcome, solutions)
+}
+
+/// The third result retains the trial-free trace when the returned answer used trials.
+pub(crate) fn judge_with_logic(
+    board: &Board,
+    options: SolveOptions,
+    max_nodes: u64,
+) -> (SolveOutcome, Solutions, Option<SolveOutcome>) {
     let outcome = run_all(
         board,
         SolveOptions {
@@ -483,8 +523,8 @@ pub fn judge(board: &Board, options: SolveOptions, max_nodes: u64) -> (SolveOutc
     );
     // 手筋はすべて健全な演繹なので、完解できたなら解は一意、破綻したなら解はない。
     match outcome.status {
-        SolveStatus::Completed => return (outcome, Solutions::One),
-        SolveStatus::Broken => return (outcome, Solutions::None),
+        SolveStatus::Completed => return (outcome, Solutions::One, None),
+        SolveStatus::Broken => return (outcome, Solutions::None, None),
         SolveStatus::Stopped => {}
     }
     let cells = board.cell_count().max(100) as u64;
@@ -498,9 +538,9 @@ pub fn judge(board: &Board, options: SolveOptions, max_nodes: u64) -> (SolveOutc
     };
     if solutions == Solutions::One && !options.no_trial {
         // 一意なのに手筋で解けない。仮置きでどこまで要るかを測る。
-        return (run_all(board, options), solutions);
+        return (run_all(board, options), solutions, Some(outcome));
     }
-    (outcome, solutions)
+    (outcome, solutions, None)
 }
 
 pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {

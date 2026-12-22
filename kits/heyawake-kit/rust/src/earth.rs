@@ -20,15 +20,20 @@ pub struct Earth {
 }
 
 impl Earth {
-    /// いまの確定黒で作る。すでに閉路があれば `None`(分断禁に違反している)。
-    pub fn build(board: &Board, answer: &AnswerModel) -> Option<Self> {
+    pub(crate) fn empty(board: &Board) -> Self {
         let count = board.cell_count();
-        let mut earth = Self {
+        Self {
             parent: (0..=count as u32).collect(),
             rank: vec![0; count + 1],
             log: Vec::new(),
             border: count,
-        };
+        }
+    }
+
+    /// いまの確定黒で作る。すでに閉路があれば `None`(分断禁に違反している)。
+    pub fn build(board: &Board, answer: &AnswerModel) -> Option<Self> {
+        let mut earth = Self::empty(board);
+        let count = board.cell_count();
         // 行優先で足すため、すでに置いた黒は添字の小さいものに限られる。
         for index in 0..count {
             if !answer.is_black(index) {

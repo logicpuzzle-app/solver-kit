@@ -201,7 +201,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.7.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.8.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -295,6 +295,15 @@ try {
     const wacky = await evaluate("sdk.solve('https://puzz.link/p?heyawacky/6/6/aa66aapv0fu0g2i3k')");
     const plain = await evaluate("sdk.solve('https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k')");
     assert.equal(wacky.kind, "heyawake"); assert.equal(wacky.status, plain.status); assert.equal(wacky.rating, plain.rating);
+    const easyHeyawake = await evaluate("sdk.solve('p?heyawake/2/1/00')");
+    contract(easyHeyawake, "heyawake");
+    assert.equal(easyHeyawake.difficultyVersion, 5);
+    assert.equal(easyHeyawake.rating, 1.41);
+    assert.deepEqual(easyHeyawake.raw.top_technique, {level: 1, key: "basic", extent: 0});
+    const multipleHeyawake = await evaluate("sdk.solve('p?heyawake/2/1/0g')");
+    contract(multipleHeyawake, "heyawake");
+    assert.equal(multipleHeyawake.solutions, "2+");
+    assert.equal(multipleHeyawake.raw.top_technique, null);
     // A puzz.link variant flag (v:) means extra rules the URL does not carry, so it is not solved as plain Heyawake.
     const variant = await evaluate("sdk.solve('https://puzz.link/p?heyawake/v:/6/6/aa66aapv0fu0g2i3k')");
     assert.notEqual(variant.status, "ok"); assert.equal(variant.rating, null);
