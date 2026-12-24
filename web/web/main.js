@@ -15,6 +15,12 @@ let lastProgress = null;
 // 答えを先に出して、難易度を測っているあいだ(へやわけ)
 let measuring = false;
 let lastError = null;
+const stepBox = $("hw-steps");
+const stepRange = $("hw-step-range");
+const groupBasics = $("hw-step-group");
+let stepAt = 0;
+let recentFrom;
+let activeStepType;
 
 function renderProgress() {
   const p = lastProgress;
@@ -136,6 +142,12 @@ async function solve(input) {
   spin.className = "spinner";
   button.replaceChildren(spin, t("solving_button"));
   lastResult = null;
+  stepBox.hidden = true;
+  stepBox.open = false;
+  stepAt = 0;
+  recentFrom = undefined;
+  activeStepType = undefined;
+  groupBasics.checked = true;
   lastProgress = null;
   lastError = null;
   measuring = false;
@@ -190,6 +202,7 @@ async function solve(input) {
 
 function render(r) {
   lastResult = r;
+  stepBox.hidden = r.kind !== "heyawake" || r.solutions !== "1" || !r.steps?.length;
   $("board-heading").hidden = true;
   if (r.raw?.engine === "cspuz") renderCspuz(r);
   else if (r.kind === "sudoku") renderSudoku(r);
@@ -269,8 +282,9 @@ function filled(r, key) {
   return r.fallback?.engine === "cspuz" ? `${key}_filled` : key;
 }
 
-function replaceBoard(r) {
-  const svg = boardSVG(r, { labels: { answer: t("answer"), problem: t("problem") } });
+function replaceBoard(r, step) {
+  const svg = boardSVG(r, { step, recentFrom,
+    labels: { answer: t("answer"), problem: t("problem"), step: t("hw_steps") } });
   if (svg && r.kind === "numlin" && r.answer) svg.classList.add("numlin-answer");
   $("board").replaceChildren(...(svg ? [svg] : []));
 }
@@ -615,7 +629,11 @@ function renderMasyu(r) {
  * へやわけ。黒マスは塗り、白と確定したマスは点、部屋の境界は太線。
  */
 function renderHeyawake(r) {
-  replaceBoard(r);
+  if (stepBox.hidden) replaceBoard(r);
+  else {
+    renderStepTypes(r.steps);
+    renderHeyawakeStep();
+  }
 
   let tone = "";
   let starCount = null;
@@ -666,6 +684,99 @@ function heyawakeTopTechnique(technique) {
   const { level, key, extent } = technique;
   return t("hw_top_level", { level, name: t(`hw_top_${key}`, { n: extent }) });
 }
+
+function stepDescription(step) {
+  if (!step) return t("hw_step_start");
+  let key = step.key;
+  if (key === "basic") key += `_${step.rule}`;
+  if (key === "either_way" && step.assume.length) key += "_reduced";
+  return t(`hw_explain_${key}`, { n: step.rounds ?? step.extent });
+}
+
+function renderStepTypes(steps) {
+  const groups = new Map();
+  for (const [i, step] of steps.entries()) {
+    const key = `${step.level}/${step.key}/${step.extent}`;
+    if (!groups.has(key)) groups.set(key, { step, positions: [] });
+    groups.get(key).positions.push(i + 1);
+  }
+  const sorted = [...groups.values()].sort((a, b) =>
+    a.step.level - b.step.level || heyawakeTopTechnique(a.step).localeCompare(heyawakeTopTechnique(b.step), currentLang()));
+  $("hw-step-types").replaceChildren(...sorted.map(({ step, positions }) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `${heyawakeTopTechnique(step)} ×${positions.length}`;
+    button.addEventListener("click", () => {
+      const next = activeStepType === button ? positions.indexOf(stepAt) + 1 : 0;
+      goToStep(positions[next] ?? positions[0]);
+      activeStepType = button;
+    });
+    return button;
+  }));
+}
+
+function renderHeyawakeStep() {
+  if (stepBox.hidden) return;
+  if (!stepBox.open) {
+    replaceBoard(lastResult);
+    return;
+  }
+  const steps = lastResult.steps;
+  const step = steps[stepAt - 1];
+  const position = t("hw_step_position", { at: stepAt, total: steps.length });
+  $("hw-step-heading").textContent = step ? `${position}　${heyawakeTopTechnique(step)}` : position;
+  $("hw-step-description").textContent = stepDescription(step);
+  stepRange.max = steps.length;
+  stepRange.value = stepAt;
+  stepRange.setAttribute("aria-valuetext", position);
+  $("hw-step-first").disabled = $("hw-step-back").disabled = stepAt === 0;
+  $("hw-step-last").disabled = $("hw-step-next").disabled = stepAt === steps.length;
+  replaceBoard(lastResult, stepAt);
+}
+
+function goToStep(at, basicsFrom) {
+  stepAt = at;
+  recentFrom = basicsFrom;
+  activeStepType = undefined;
+  renderHeyawakeStep();
+}
+
+function moveStep(direction) {
+  const steps = lastResult.steps;
+  let next = stepAt + direction;
+  if (next < 0 || next > steps.length) return;
+  if (!groupBasics.checked) {
+    goToStep(next);
+    return;
+  }
+  while (next > 0 && next < steps.length && steps[next - 1].level === 1) next += direction;
+  let from = stepAt;
+  if (direction < 0) {
+    from = next - 1;
+    while (from > 0 && steps[from - 1].level === 1) from--;
+  }
+  goToStep(next, from);
+}
+
+stepBox.addEventListener("toggle", () => {
+  if (stepBox.hidden) return;
+  if (stepBox.open) goToStep(0);
+  else renderHeyawakeStep();
+});
+$("hw-step-first").addEventListener("click", () => goToStep(0));
+$("hw-step-back").addEventListener("click", () => moveStep(-1));
+$("hw-step-next").addEventListener("click", () => moveStep(1));
+$("hw-step-last").addEventListener("click", () => goToStep(lastResult.steps.length));
+stepRange.addEventListener("input", () => goToStep(stepRange.valueAsNumber));
+groupBasics.addEventListener("change", () => goToStep(stepAt));
+document.addEventListener("keydown", event => {
+  if (stepBox.hidden || !stepBox.open || event.defaultPrevented || event.altKey || event.metaKey ||
+      event.ctrlKey || event.shiftKey || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+    moveStep(event.key === "ArrowLeft" ? -1 : 1);
+  }
+});
 
 function masyuLevelLabel(level) {
   return (

@@ -103,6 +103,7 @@ struct Branch {
     settled: bool,
     assumption: Colours,
     used: BranchReading,
+    hw_used: bool,
 }
 
 impl Branch {
@@ -123,6 +124,7 @@ impl Branch {
             settled: false,
             assumption,
             used: BranchReading::H1,
+            hw_used: false,
         })
     }
 }
@@ -195,8 +197,24 @@ fn reuse_round<T: Copy>(
 
 #[derive(Default)]
 struct AssumptionMemo {
-    basic: Option<RoundMemo<Option<&'static str>>>,
+    basic: Option<RoundMemo<(Option<&'static str>, bool)>>,
     local: Option<RoundMemo<Result<bool, ()>>>,
+}
+
+pub(super) fn one_basic_round(
+    board: &Board,
+    rooms: &mut Rooms,
+    placed: &AnswerModel,
+    options: Options,
+) -> Option<(&'static str, bool)> {
+    let options = Options {
+        branch_window_wall: true,
+        ..options
+    };
+    let mut search = Search::new(board, rooms, placed, options).after_shapes();
+    let mut branch = Branch::new(placed, Vec::new()).ok()?;
+    search.advance(&mut branch, 1, BranchReading::H1);
+    branch.broken_reason.map(|rule| (rule, branch.hw_used))
 }
 
 pub(super) struct Search<'a, 'r> {
@@ -325,16 +343,24 @@ impl<'a, 'r> Search<'a, 'r> {
             return;
         }
         let old = branch.decided;
-        let basic_broken = reuse_round(basic, &mut branch.trial, |trial| {
+        let (basic_broken, hw_used) = reuse_round(basic, &mut branch.trial, |trial| {
             let mut run = || {
                 let mut methods = AnswerMethods::new(self.board, trial, None);
-                BASIC[..4]
+                let broken = BASIC[..4]
                     .iter()
                     .zip(["数字", "黒の隣", "3 連続禁", "分断禁"])
                     .find_map(|(technique, name)| {
                         let status = technique(&mut methods);
                         (status == Status::Broken).then_some(name)
-                    })
+                    });
+                if broken.is_some() || !self.options.branch_window_wall || work::cut() {
+                    return (broken, false);
+                }
+                let Ok(Some(step)) = super::window_wall::branch(self.board, trial) else {
+                    return (None, false);
+                };
+                step.apply(trial).expect("HW only writes unknown cells");
+                (None, true)
             };
             if profile {
                 measure("H7-basic", run)
@@ -342,6 +368,7 @@ impl<'a, 'r> Search<'a, 'r> {
                 run()
             }
         });
+        branch.hw_used |= hw_used;
         let reason = basic_broken
             .or_else(|| self.room_round(branch, reading, profile, local).err())
             .or_else(|| {
@@ -440,6 +467,7 @@ impl<'a, 'r> Search<'a, 'r> {
             Move::new(used.stage(H6, round), amount, split.seed, cells)
         };
         step.rounds = Some(round);
+        step.branch_hw = split.branches.iter().any(|branch| branch.hw_used);
         Ok(Some(step))
     }
 
@@ -477,6 +505,7 @@ impl<'a, 'r> Search<'a, 'r> {
         }
         step.rounds = Some(round);
         step.broken_round = Some(round);
+        step.branch_hw = split.branches.iter().any(|branch| branch.hw_used);
         Ok(Some(step))
     }
 
@@ -687,6 +716,7 @@ impl<'a, 'r> Search<'a, 'r> {
                         };
                         let mut step =
                             Move::new(stage, trial.decided, Seed::Cell(cell), vec![(cell, other)]);
+                        step.branch_hw = trial.hw_used;
                         step.rounds = Some(round);
                         step.broken_round = Some(round);
                         step.assumption.clone_from(&trial.assumption);

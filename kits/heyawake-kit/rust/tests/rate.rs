@@ -27,6 +27,9 @@ fn rate_handles_a_single_board_and_a_tsv() {
     assert!((0.50..=5.49).contains(&difficulty));
     assert!((number("rating") - difficulty - 0.5).abs() < 1e-12);
 
+    // 1 部屋で数字 0 の盤面は解くところがないので、下限になる。
+    assert_eq!(difficulty, 0.50);
+
     let mut batch = Command::new(binary)
         .args(["rate", "--tsv", "-"])
         .stdin(Stdio::piped())
@@ -46,4 +49,20 @@ fn rate_handles_a_single_board_and_a_tsv() {
         line.strip_prefix('{').unwrap(),
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
+#[test]
+fn a_one_cell_board_rates_at_the_bottom_of_the_scale() {
+    let binary = env!("CARGO_BIN_EXE_heyawake");
+    for clue in [0, 1] {
+        let board = Board::new(1, 1, vec![], vec![], vec![Some(clue)]).unwrap();
+        let output = Command::new(binary)
+            .args(["rate", &encode_code(&board)])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        let line = String::from_utf8(output.stdout).unwrap();
+        assert!(line.contains("\"status\":\"Completed\""), "{line}");
+        assert!(line.starts_with("{\"difficulty\":0.50,\"rating\":1.00,"), "{line}");
+    }
 }

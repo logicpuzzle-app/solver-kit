@@ -1,8 +1,38 @@
 use super::json_string;
 use super::{Board, Move, Outcome, Seed, ShapeKey};
 
-// HC, HN1+2, HN3 の仮レベル。
-const HC_HN_LEVELS: [u8; 3] = [3, 5, 6];
+use super::two_patterns;
+use crate::{answer_model::AnswerModel, techniques::room_patterns::u23};
+
+pub(crate) struct RatingStages {
+    pub window_wall: bool,
+    pub branch_window_wall: bool,
+    pub simple_needed: bool,
+    pub two_patterns: bool,
+    two_row_level: Option<u8>,
+    hw_level: u8,
+    hns_level: u8,
+    h2t_immediate_level: u8,
+    h2t_read_level: u8,
+    hc_level: u8,
+    hn_needed_level: u8,
+    hn_strip_level: u8,
+}
+
+pub(crate) const V7_STAGES: RatingStages = RatingStages {
+    window_wall: true,
+    branch_window_wall: true,
+    simple_needed: true,
+    two_patterns: true,
+    two_row_level: Some(2),
+    hw_level: 3,
+    hns_level: 4,
+    h2t_immediate_level: 2,
+    h2t_read_level: 3,
+    hc_level: 3,
+    hn_needed_level: 5,
+    hn_strip_level: 6,
+};
 
 impl Move {
     fn shape_key(&self, board: &Board) -> Option<ShapeKey> {
@@ -20,7 +50,27 @@ impl Move {
     }
 
     pub fn rated_technique(&self, board: &Board) -> (u8, usize, String, &'static str) {
+        if let Some((base, name, key)) = super::virtual_rooms::display(self.stage)
+            .or_else(|| super::river::display(self.stage))
+        {
+            return (self.level.unwrap_or(base), 0, name.into(), key);
+        }
         let stage = self.stage();
+        if let Some(proof) = &self.two_patterns {
+            let level = if proof.immediate_without_hw() {
+                V7_STAGES.h2t_immediate_level
+            } else {
+                V7_STAGES.h2t_read_level
+            };
+            return (level, 0, "2 択の形".into(), "two_way_room");
+        }
+        let two_row_level = || {
+            V7_STAGES.two_row_level.filter(|_| {
+                self.shape_key(board)
+                    .as_ref()
+                    .is_some_and(two_patterns::is_two_row)
+            })
+        };
         let rounds = self.rounds.unwrap_or(1).max(1);
         let (level, extent, name, key) = match &stage[..2] {
             "H1" => (1, 0, "基本", "basic"),
@@ -32,7 +82,7 @@ impl Move {
                     "残りの形"
                 };
                 return (
-                    shape_level(size),
+                    two_row_level().unwrap_or_else(|| shape_level(size)),
                     size,
                     format!("{name} {size} マス"),
                     if stage.starts_with("H2") {
@@ -42,10 +92,25 @@ impl Move {
                     },
                 );
             }
-            "H4" if stage == "H4L" => (6, 0, "部屋と周り(長い)", "long_room"),
+            "H4" if stage == "H4L" => (
+                two_row_level().unwrap_or(6),
+                0,
+                "部屋と周り(長い)",
+                "long_room",
+            ),
             "H4" => (2, 0, "部屋と周り", "room"),
-            "HC" => (HC_HN_LEVELS[0], 0, "分断の予約", "reserved_cut"),
-            "HN" => (HC_HN_LEVELS[if stage == "HN3" { 2 } else { 1 }], 0, "領域の勘定", "region_count"),
+            "HC" => (V7_STAGES.hc_level, 0, "分断の予約", "reserved_cut"),
+            "HW" => (V7_STAGES.hw_level, 0, "通れない窓", "blocked_window"),
+            "HN" => (
+                match stage {
+                    "HNs" => V7_STAGES.hns_level,
+                    "HN3" => V7_STAGES.hn_strip_level,
+                    _ => V7_STAGES.hn_needed_level,
+                },
+                0,
+                "領域の勘定",
+                "region_count",
+            ),
             "H5" => (
                 match rounds {
                     1 => 4,
@@ -144,6 +209,40 @@ impl Outcome {
 }
 
 impl Outcome {
+    pub(crate) fn named_features<const N: usize>(
+        &self,
+        board: &Board,
+        stages: &[&str; N],
+    ) -> ([f64; N], [f64; 2]) {
+        let mut counts = [0.0; N];
+        let mut max_level = 0;
+        let mut level_ge5 = 0;
+        for step in &self.moves {
+            if let Some(column) = stages.iter().position(|&stage| stage == step.stage()) {
+                counts[column] += 1.0;
+                let level = step.rated_technique(board).0;
+                max_level = max_level.max(level);
+                level_ge5 += i32::from(level >= 5);
+            }
+        }
+        (counts, [f64::from(max_level), f64::from(level_ge5)])
+    }
+
+    pub(crate) fn packing_features(&self, board: &Board) -> Result<[f64; 11], String> {
+        let mut features = u23::Features::default();
+        let mut answer = AnswerModel::new(board);
+        for step in &self.moves {
+            // U23 only probes room-seeded steps in these families, including H2T.
+            if matches!(&step.stage()[..2], "H2" | "H3" | "H4" | "HM" | "HP" | "H9") {
+                if let Seed::Room(room) = step.seed {
+                    features.record(board, &answer, room);
+                }
+            }
+            step.apply(&mut answer)?;
+        }
+        Ok(features.values())
+    }
+
     pub(crate) fn rating_features(&self, board: &Board, names: &[&str]) -> Vec<f64> {
         use std::collections::HashMap;
 
@@ -153,7 +252,7 @@ impl Outcome {
             let stage = step.stage();
             let family = match stage {
                 "HN1+2" => "HN1",
-                "HN3" => "HN3",
+                "HN3" | "HNs" | "H2T" => stage,
                 _ if stage.starts_with("H1") => stage,
                 _ => &stage[..2],
             };

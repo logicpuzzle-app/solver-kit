@@ -30,6 +30,10 @@ pub(in crate::human::driver) struct Proof {
 }
 
 impl Proof {
+    pub(in crate::human::driver) fn windows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.bands.iter().flat_map(|band| band.windows.iter().copied())
+    }
+
     pub(in crate::human::driver) fn json(&self, board: &Board) -> String {
         let rooms = self
             .rooms

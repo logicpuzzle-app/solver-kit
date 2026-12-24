@@ -15,7 +15,13 @@ const NEEDED_CELLS: usize = 10;
 
 pub(super) fn needed(board: &Board, answer: &AnswerModel, clues: &[(usize, i32)]) -> Probe {
     measure("HN1+2", NEEDED_WORK, || {
-        required::next(board, answer, clues, NEEDED_CELLS)
+        required::next(board, answer, clues, NEEDED_CELLS, false)
+    })
+}
+
+pub(super) fn simple(board: &Board, answer: &AnswerModel, clues: &[(usize, i32)]) -> Probe {
+    measure("HNs", NEEDED_WORK, || {
+        required::next(board, answer, clues, NEEDED_CELLS, true)
     })
 }
 
@@ -84,7 +90,7 @@ mod tests {
         )
         .unwrap();
         let answer = AnswerModel::new(&board);
-        let step = required::next(&board, &answer, &board.clue_rooms(), 9)
+        let step = required::next(&board, &answer, &board.clue_rooms(), 9, false)
             .unwrap()
             .unwrap();
         assert_eq!(step.stage(), "HN1+2");
@@ -97,9 +103,32 @@ mod tests {
         );
         assert!(step.cells.contains(&(3, CellState::White)));
         let (interrupted, _, cut) = work::measure(Some(1), || {
-            required::next(&board, &answer, &board.clue_rooms(), 9)
+            required::next(&board, &answer, &board.clue_rooms(), 9, false)
         });
         assert!(cut && interrupted.unwrap().is_none());
+    }
+
+    #[test]
+    fn two_windows_spend_the_last_black_in_one_room() {
+        // C B A A
+        // C B A A
+        // D D D D
+        let board = Board::new(
+            4,
+            3,
+            vec![true, true, false, true, true, false, false, false, false],
+            vec![false, false, false, false, true, true, true, true],
+            vec![None, None, Some(1), None],
+        )
+        .unwrap();
+        let mut answer = AnswerModel::new(&board);
+        answer.set(0, CellState::White).unwrap();
+        answer.set(4, CellState::White).unwrap();
+        let step = simple(&board, &answer, &board.clue_rooms())
+            .unwrap()
+            .unwrap();
+        assert_eq!(step.stage(), "HNs");
+        assert_eq!(step.cells, [(3, CellState::White), (7, CellState::White)]);
     }
 
     #[test]

@@ -181,6 +181,30 @@ export const I18N = {
     "ja": "ナンバーリンク",
     "en": "Numberlink"
   },
+  "news_heyawake_v8_title": {
+    "ja": "へやわけの難易度を v8 に更新しました。",
+    "en": "Updated Heyawake difficulty to v8."
+  },
+  "news_heyawake_v8": {
+    "ja": "部屋いっぱいに黒が入る形を、決まった形か崩れた形か、置き方が 1 通りか複数通りかで分けて数えるようにしました。易しい問題と難しい問題を見分けやすくなり、★1 と ★5 が出やすくなります。最高手筋と解く手順は変わりません。",
+    "en": " Rooms packed with the maximum number of shaded cells are now counted separately by whether the packing is a standard shape or an irregular one, and whether it can be placed in one way or several. Easy and hard puzzles are told apart better, so ★1 and ★5 appear more often. The hardest technique and the solution steps are unchanged."
+  },
+  "news_heyawake_steps_title": {
+    "ja": "へやわけで、解く手順を 1 手ずつ見られるようになりました。",
+    "en": "Heyawake now shows its solution steps one at a time."
+  },
+  "news_heyawake_steps": {
+    "ja": "答えの盤面の下の「手順」を開くと、難易度の判定に使っている人間の順の手を、最初から 1 手ずつたどれます。その手で決まるマス、手がかりにした部屋や窓、仮定した置き方を盤面に重ねて表示します。",
+    "en": " Open “Solution steps” under the answer to walk through the human-order moves the difficulty rating is based on. Each step marks the cells it decides, the room or stretch it relies on, and any assumption it tests."
+  },
+  "news_heyawake_v7_title": {
+    "ja": "へやわけの難易度を v7 に更新しました。",
+    "en": "Updated Heyawake difficulty to v7."
+  },
+  "news_heyawake_v7": {
+    "ja": "「3 連続禁でどちらかが黒になるので、ここは通れない」（通れない窓）、3 連続禁で黒の入る場所が限られて部屋の残りが白に決まる形、2 通りの置き方の片方がすぐ破綻する形（2 択の形）を、読みではなく手筋として数えるようにしました。最高手筋にも表示します。",
+    "en": " Three more patterns now count as techniques rather than look-ahead: a gap that cannot be crossed because one of its cells must be shaded (blocked window), a room whose remaining cells are unshaded because the shaded cell is confined by the three-room rule, and a room with two fillings where one fails at once (two-way room). They also appear as the hardest technique."
+  },
   "news_heyawake_v6_title": {
     "ja": "へやわけの難易度を v6 に更新しました。",
     "en": "Updated Heyawake difficulty to v6."
@@ -601,9 +625,49 @@ export const I18N = {
     "ja": "分断の予約",
     "en": "Reserved cut"
   },
+  "hw_top_blocked_window": {
+    "ja": "通れない窓",
+    "en": "Blocked window"
+  },
+  "hw_top_two_way_room": {
+    "ja": "2 択の形",
+    "en": "Two-way room"
+  },
   "hw_top_region_count": {
     "ja": "領域の勘定",
     "en": "Region count"
+  },
+  "hw_top_zigzag_sandwich": {
+    "ja": "ジグザグサンド",
+    "en": "Zigzag Sandwich"
+  },
+  "hw_top_three_room_zigzag": {
+    "ja": "三連禁によるジグザグ",
+    "en": "Zigzag by the Three-Room Rule"
+  },
+  "hw_top_split_packing_improvised_room": {
+    "ja": "分割充填法と即興部屋の組み合わせ",
+    "en": "Split Packing with an Improvised Room"
+  },
+  "hw_top_avoid_split_either_way": {
+    "ja": "いずれにせよ分断の回避",
+    "en": "Avoiding a Split Either Way"
+  },
+  "hw_top_three_room_whitening": {
+    "ja": "三連禁によるホワイトニング",
+    "en": "Whitening by the Three-Room Rule"
+  },
+  "hw_top_river_propagation": {
+    "ja": "川の伝播",
+    "en": "River Propagation"
+  },
+  "hw_top_corner_river_theorem": {
+    "ja": "角の川定理",
+    "en": "Corner River Theorem"
+  },
+  "hw_top_edge_creek": {
+    "ja": "端の小川",
+    "en": "Edge Creek"
   },
   "hw_top_short_read": {
     "ja": "短い読み {n} 巡",
@@ -636,6 +700,174 @@ export const I18N = {
   "hw_top_borrowed": {
     "ja": "借り(手筋で進めず)",
     "en": "Solver fallback"
+  },
+  "hw_steps": {
+    "ja": "手順",
+    "en": "Solution steps"
+  },
+  "hw_step_position": {
+    "ja": "{at} / {total} 手め",
+    "en": "Step {at} / {total}"
+  },
+  "hw_step_start": {
+    "ja": "マスの色はまだ決まっていません。",
+    "en": "No cells have been decided yet."
+  },
+  "hw_step_first": {
+    "ja": "最初へ",
+    "en": "First"
+  },
+  "hw_step_back": {
+    "ja": "1 手戻る",
+    "en": "Previous"
+  },
+  "hw_step_next": {
+    "ja": "1 手進む",
+    "en": "Next"
+  },
+  "hw_step_last": {
+    "ja": "最後へ",
+    "en": "Last"
+  },
+  "hw_step_group": {
+    "ja": "基本の手をまとめて進む",
+    "en": "Group basic steps"
+  },
+  "hw_step_used": {
+    "ja": "使った手",
+    "en": "Techniques used"
+  },
+  "hw_step_current": {
+    "ja": "今回決めたマス",
+    "en": "Cells decided this step"
+  },
+  "hw_step_recent": {
+    "ja": "直前の基本の手",
+    "en": "Previous basic steps"
+  },
+  "hw_step_seed": {
+    "ja": "手の種",
+    "en": "Area used"
+  },
+  "hw_step_assume": {
+    "ja": "仮定",
+    "en": "Assumption"
+  },
+  "hw_explain_basic_a": {
+    "ja": "部屋に必要な黒マスがそろえば残りは白マスに、残りすべてが必要なら黒マスに決まります。",
+    "en": "The remaining cells are white if the room has enough black cells or black if the room needs them all."
+  },
+  "hw_explain_basic_b": {
+    "ja": "黒マスの上下左右は白マスです。",
+    "en": "Cells that share an edge with a black cell are white."
+  },
+  "hw_explain_basic_c": {
+    "ja": "3 連続禁を守るには、3 部屋にまたがる列の残り 1 マスを黒マスにします。",
+    "en": "The last undecided cell in this stretch must be black to satisfy the three-room rule."
+  },
+  "hw_explain_basic_d": {
+    "ja": "ここを黒マスにすると白マスが分断されるので、白マスに決まります。",
+    "en": "Making this cell black would disconnect the white cells, so it must be white."
+  },
+  "hw_explain_standard": {
+    "ja": "印の形と周りの条件から、黒マスの置き方が絞れます。残った置き方に共通するマスが決まります。",
+    "en": "The marked shape and its surroundings limit the possible layouts. Cells shared by those layouts are decided."
+  },
+  "hw_explain_residual": {
+    "ja": "印の範囲には、この部屋でまだ色が決まっていないマスが残っています。残りの黒マスの置き方に共通するマスが決まります。",
+    "en": "The marked area contains the room’s undecided cells. The possible layouts for the remaining black cells agree on these cells."
+  },
+  "hw_explain_room": {
+    "ja": "部屋の黒マスの置き方を、周りのマスや分断禁で絞ります。残った置き方に共通するマスが決まります。",
+    "en": "Check the room’s black-cell layouts against its surroundings and the white-cell connectivity rule. The remaining layouts agree on these cells."
+  },
+  "hw_explain_long_room": {
+    "ja": "細長い部屋の黒マスの置き方を、周りのマスや分断禁で絞ります。残った置き方に共通するマスが決まります。",
+    "en": "Check the long room’s black-cell layouts against its surroundings and the white-cell connectivity rule. The remaining layouts agree on these cells."
+  },
+  "hw_explain_reserved_cut": {
+    "ja": "部屋や 3 連続禁の窓に黒マスを置く場合を調べます。分断禁により、どの場合でも白になるマスが決まります。",
+    "en": "Try the possible black-cell placements in the room or the marked stretch across three rooms. The white-cell connectivity rule forces these cells to be white in every case."
+  },
+  "hw_explain_blocked_window": {
+    "ja": "3 連続禁のため、印の窓には黒マスの壁ができます。さらに黒マスを置くと白マスが分断される場所は、白マスです。",
+    "en": "The three-room rule forces black cells to block this stretch. A cell that would then disconnect the white cells if black must be white."
+  },
+  "hw_explain_two_way_room": {
+    "ja": "部屋の残りの黒マスは、市松模様の 2 通りに限られます。片方が破綻するので、もう片方に決まります。",
+    "en": "The remaining black cells fit only two checkerboard layouts. One leads to a contradiction, so the other is forced."
+  },
+  "hw_explain_region_count": {
+    "ja": "3 連続禁に必要な黒マスの数と、部屋に入る黒マスの数を比べます。両方を満たす置き方に共通するマスが決まります。",
+    "en": "Compare how many black cells the three-room rule needs with how many can fit in the rooms. The valid layouts agree on these cells."
+  },
+  "hw_explain_zigzag_sandwich": {
+    "ja": "両側から挟まれた帯で黒が交互に並びます。成り立つ配置に共通する色を確定します。",
+    "en": "Black cells alternate in the strip between the two flanks. Mark cells that agree in all remaining placements."
+  },
+  "hw_explain_three_room_zigzag": {
+    "ja": "三連禁で帯の各列に黒が必要です。交互に並ぶ配置を調べ、共通する色を確定します。",
+    "en": "The three-room rule requires a black cell in each slice of the strip. Check the alternating placements and mark their common cells."
+  },
+  "hw_explain_split_packing_improvised_room": {
+    "ja": "部屋の外側に置ける黒の上限から、帯に必要な黒の数を求め、残る配置に共通する色を確定します。",
+    "en": "Use the maximum number of black cells outside the strip to find how many it needs. Mark cells that agree in the remaining placements."
+  },
+  "hw_explain_avoid_split_either_way": {
+    "ja": "白のつながりを保てる配置を調べ、どの配置でも同じ色になるマスを確定します。",
+    "en": "Check the placements that keep the white cells connected. Mark cells that have the same color in every remaining placement."
+  },
+  "hw_explain_three_room_whitening": {
+    "ja": "三連禁を守るのに必要な黒で部屋の黒を使い切るので、ほかの候補を白にします。",
+    "en": "The windows that cross two borders use up the rooms’ black cells. Mark the other candidates white."
+  },
+  "hw_explain_river_propagation": {
+    "ja": "両脇の三連禁を使い、白を分断する黒の組み合わせを除いて、川に沿って色を確定します。",
+    "en": "Use the three-room rule along the flanks to rule out black cells that would split the white area and deduce colors along the river."
+  },
+  "hw_explain_corner_river_theorem": {
+    "ja": "角の川では斜めの黒が盤端につながります。このつながりで白が分断される置き方を除きます。",
+    "en": "A diagonal chain of black cells in a corner river reaches the board edge. Rule out placements where this connection would split the white area."
+  },
+  "hw_explain_edge_creek": {
+    "ja": "端の2部屋で足りない黒を内側の部屋で補います。その数で部屋の黒を使い切れば残りは白です。",
+    "en": "The inner room must supply the black cells the two edge rooms cannot. If that uses its full clue, mark the rest white."
+  },
+  "hw_explain_short_read": {
+    "ja": "仮定の印の置き方は {n} 巡以内に破綻します。残った置き方でマスの色が決まります。",
+    "en": "The marked assumption leads to a contradiction within {n} rounds. The remaining layout decides these cells."
+  },
+  "hw_explain_either_way": {
+    "ja": "それぞれの置き方を {n} 巡進めます。どの場合でも同じ色になるマスが決まります。",
+    "en": "Follow each possibility for {n} rounds. Any cells that agree in every case are decided."
+  },
+  "hw_explain_either_way_reduced": {
+    "ja": "仮定の印の置き方は {n} 巡以内に破綻します。残った場合に共通するマスが決まります。",
+    "en": "The marked assumption leads to a contradiction within {n} rounds. The remaining cases agree on these cells."
+  },
+  "hw_explain_cell_assumption": {
+    "ja": "印の色を仮定すると、{n} 巡で破綻します。このマスは逆の色です。",
+    "en": "The assumed color leads to a contradiction in {n} rounds. This cell must be the opposite color."
+  },
+  "hw_explain_cases": {
+    "ja": "印の色を仮定して場合を分けると、すべて破綻します。このマスは逆の色です。",
+    "en": "With the marked color assumed, every case leads to a contradiction. This cell must be the opposite color."
+  },
+  "hw_explain_whole_board": {
+    "ja": "印の色を仮定して盤面全体を調べると破綻します。このマスは逆の色です。",
+    "en": "Following the marked assumption across the whole board leads to a contradiction. This cell must be the opposite color."
+  },
+  "hw_explain_max_packing": {
+    "ja": "部屋に入る黒マスの上限から置き方を絞ります。残った置き方に共通するマスが決まります。",
+    "en": "Use the room’s maximum black-cell capacity to narrow the possible layouts. The remaining layouts agree on these cells."
+  },
+  "hw_explain_slack": {
+    "ja": "部屋に入る黒マスの上限と、必要な黒マスの数の差を調べます。その差を超える置き方を除くと、共通するマスが決まります。",
+    "en": "Count the difference between the room’s black-cell capacity and its clue. The layouts within that slack agree on these cells."
+  },
+  "hw_explain_borrowed": {
+    "ja": "手筋では進められなかったので、答えから 1 手を借りました。",
+    "en": "The available techniques could not make progress, so this step comes from the solver’s answer."
   },
   "score": {
     "ja": "スコア",

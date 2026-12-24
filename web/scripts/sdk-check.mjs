@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.10.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.14.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -304,15 +304,37 @@ try {
     const wacky = await evaluate("sdk.solve('https://puzz.link/p?heyawacky/6/6/aa66aapv0fu0g2i3k')");
     const plain = await evaluate("sdk.solve('https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k')");
     assert.equal(wacky.kind, "heyawake"); assert.equal(wacky.status, plain.status); assert.equal(wacky.rating, plain.rating);
-    assert.equal(plain.difficultyVersion, 6);
-    assert.equal(plain.rating, 2.42);
+    assert.equal(plain.difficultyVersion, 9);
+    assert.equal(plain.rating, 2.23);
     assert.deepEqual(plain.raw.top_technique, {level: 2, key: "standard", extent: 6});
     const easyHeyawake = await evaluate("sdk.solve('p?heyawake/2/1/00')");
     contract(easyHeyawake, "heyawake");
-    assert.equal(easyHeyawake.difficultyVersion, 6);
-    assert.equal(easyHeyawake.rating, 1.44);
+    assert.equal(easyHeyawake.difficultyVersion, 9);
+    // 1 部屋で数字 0 の盤面は解くところがないので、下限(1.00)になる。
+    assert.equal(easyHeyawake.rating, 1.00);
     assert.deepEqual(easyHeyawake.raw.top_technique, {level: 1, key: "basic", extent: 0});
     assert.equal(easyHeyawake.ratingPending, false); assert.equal(easyHeyawake.raw.rating_pending, false);
+    const stepSVG = await evaluate(`(async()=>{
+      let partial;
+      const r=await sdk.solve('p?heyawake/2/1/g10',{onPartial:p=>{partial=p}});
+      const render=(step)=>sdk.renderAnswer(r,{step});
+      const marks=svg=>[...svg.querySelectorAll('.hw-step-black,.hw-step-white')].map(el=>
+        el.matches('.hw-step-black')
+          ? [Math.floor(el.getAttribute('x')/40),Math.floor(el.getAttribute('y')/40),1]
+          : [Math.floor(el.getAttribute('cx')/40),Math.floor(el.getAttribute('cy')/40),0]);
+      return {
+        hasPartialSteps:Object.hasOwn(partial.raw,'steps'), count:r.raw.steps.length,
+        unchanged:sdk.renderAnswer(r).outerHTML===sdk.renderAnswer(partial).outerHTML,
+        initial:marks(render(0)), last:marks(render(r.raw.steps.length)),
+        answer:[...r.raw.blacks.map(p=>[...p,1]),...r.raw.whites.map(p=>[...p,0])],
+      };
+    })()`);
+    assert.equal(stepSVG.hasPartialSteps, false);
+    assert.ok(stepSVG.count > 0);
+    assert.equal(stepSVG.unchanged, true);
+    assert.deepEqual(stepSVG.initial, []);
+    assert.deepEqual(stepSVG.last, stepSVG.answer);
+    console.log("PASS SDK Heyawake: optional human steps, unchanged answer SVG, empty and final step SVGs");
     // Heyawake hands over the answer and the solution count first (onPartial); the rating comes with the resolved result.
     const staged = await evaluate(`(async()=>{
       const parts=[];
@@ -330,7 +352,7 @@ try {
     // Nothing early when the kit's answer does not stand on its own, and a throwing callback changes nothing.
     assert.equal(await evaluate(`(async()=>{let n=0;await sdk.solve('p?heyawake/2/1/0g',{onPartial:()=>n++});return n})()`), 0);
     assert.equal(await evaluate(`(async()=>{let n=0;await sdk.solve(${JSON.stringify(samples.sudoku)},{onPartial:()=>n++});return n})()`), 0);
-    assert.equal((await evaluate("sdk.solve('p?heyawake/2/1/00',{onPartial(){throw new Error('x')}})")).rating, 1.44);
+    assert.equal((await evaluate("sdk.solve('p?heyawake/2/1/00',{onPartial(){throw new Error('x')}})")).rating, 1.00);
     const multipleHeyawake = await evaluate("sdk.solve('p?heyawake/2/1/0g')");
     contract(multipleHeyawake, "heyawake");
     assert.equal(multipleHeyawake.solutions, "2+");
@@ -640,12 +662,14 @@ try {
       assert.deepEqual(snapshot, sdkBoards[kind], `Main/SDK board mismatch: ${kind}`);
       assert.deepEqual(await evaluate("boardAppearance(document.querySelector('#board svg'))"), sdkAppearance[kind], `Main/SDK appearance mismatch: ${kind}`);
       assert.ok(await evaluate("document.querySelector('#error').hidden"));
+      if (kind !== "heyawake") assert.ok(await evaluate("document.querySelector('#hw-steps').hidden"));
     }
     console.log("PASS main page: all 8 boards match pre-extraction element counts/viewBox/width and CSS-free SDK appearance");
     // Heyawake: uniqueness and the answer board come first; the rating replaces "measuring" when it arrives.
     const submitHeld = `window.releaseFinal=null;window.holdFinal=true;document.querySelector('#url').value=${JSON.stringify(samples.heyawake)};document.querySelector('#form').requestSubmit()`;
     await evaluate(submitHeld);
     await until("typeof window.releaseFinal==='function' && !document.querySelector('#output').hidden");
+    assert.ok(await evaluate("document.querySelector('#hw-steps').hidden"));
     assert.equal(await evaluate("document.querySelector('#verdict .label').textContent"), "唯一解");
     assert.equal(await evaluate("document.querySelector('#verdict .sub').textContent"), "難易度を測定中…");
     assert.equal(await evaluate("document.querySelector('#solve-progress').textContent"), "難易度を測定中…");
@@ -672,11 +696,87 @@ try {
     await until("typeof window.releaseFinal==='function' && !document.querySelector('#output').hidden");
     await evaluate("document.querySelector('#cancel').click()");
     await until("!document.querySelector('#solve').disabled");
+    assert.ok(await evaluate("document.querySelector('#hw-steps').hidden"));
     assert.equal(await evaluate("document.querySelector('#verdict .label').textContent"), "唯一解");
     assert.equal(await evaluate("document.querySelector('#verdict .sub').textContent"), "難易度の測定を中断しました");
     assert.ok(await evaluate("!!document.querySelector('#board svg') && document.querySelector('#solving').hidden && document.querySelector('#error').hidden"));
     await evaluate("window.holdFinal=false");
     console.log("PASS main page Heyawake: unique verdict and answer first, rating after, stop while measuring");
+    const stepUrl = "p?heyawake/7/7/c635ipck800u003h7o3232211010";
+    const submit = url => evaluate(`document.querySelector('#url').value=${JSON.stringify(url)};document.querySelector('#form').requestSubmit()`);
+    const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    const slider = at => evaluate(`{const slider=document.querySelector('#hw-step-range');slider.value=${at};slider.dispatchEvent(new Event('input',{bubbles:true}))}`);
+    await evaluate(`(async()=>{window.hwTrace=(await (await import('./sdk/v1/index.js')).solve(${JSON.stringify(stepUrl)})).raw.steps})()`);
+    await submit(stepUrl);
+    await mainBoardReady();
+    const finalBoardHTML = await evaluate("document.querySelector('#board svg').outerHTML");
+    const trace = await evaluate("hwTrace");
+    const checkStep = async at => {
+      const state = await evaluate(`({
+        at:document.querySelector('#hw-step-range').valueAsNumber,
+        heading:document.querySelector('#hw-step-heading').textContent,
+        boards:document.querySelectorAll('#board svg').length,
+        decided:document.querySelectorAll('.hw-step-black,.hw-step-white').length,
+        current:document.querySelectorAll('.hw-step-current').length,
+        recent:document.querySelectorAll('.hw-step-recent').length,
+      })`);
+      assert.equal(state.at, at);
+      assert.ok(state.heading.startsWith(`${at} / ${trace.length} 手め`));
+      assert.equal(state.boards, 1);
+      assert.equal(state.decided, trace.slice(0, at).reduce((sum, step) => sum + step.cells.length, 0));
+      assert.equal(state.current, at ? trace[at - 1].cells.length : 0);
+      return state;
+    };
+    assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden && !document.querySelector('#hw-steps').open"));
+    await click("#hw-steps summary");
+    await until("document.querySelector('.hw-step-board')");
+    await checkStep(0);
+    const advanced = trace.findIndex(s => s.level > 1) + 1;
+    await click("#hw-step-next");
+    assert.equal((await checkStep(advanced)).recent, trace.slice(0, advanced - 1).reduce((sum, step) => sum + step.cells.length, 0));
+    await click("#hw-step-back");
+    await checkStep(0);
+    await click("#hw-step-group");
+    await click("#hw-step-next");
+    assert.equal((await checkStep(1)).recent, 0);
+    await evaluate("document.activeElement.blur()");
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight" });
+    await checkStep(2);
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowLeft" });
+    await checkStep(1);
+    await evaluate("document.querySelector('#url').focus()");
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight" });
+    await checkStep(1);
+    await click("#hw-step-last");
+    await checkStep(trace.length);
+    await click("#hw-step-first");
+    await checkStep(0);
+    await slider(3);
+    await checkStep(3);
+    const basics = trace.map((s, i) => s.key === "basic" ? i + 1 : null).filter(Boolean);
+    await click("#hw-step-types button:first-child");
+    await checkStep(basics[0]);
+    await click("#hw-step-types button:first-child");
+    await checkStep(basics[1]);
+    const ja = await evaluate("document.querySelector('#hw-step-description').textContent");
+    await click("[name=language][value=en]");
+    assert.match(await evaluate("document.querySelector('#hw-step-heading').textContent"), /^Step \d+ \/ \d+　Lv\.1 Basics$/);
+    assert.notEqual(await evaluate("document.querySelector('#hw-step-description').textContent"), ja);
+    await click("[name=language][value=ja]");
+    await checkStep(basics[1]);
+    await click("#hw-steps summary");
+    await until("!document.querySelector('.hw-step-board')");
+    assert.equal(await evaluate("document.querySelector('#board svg').outerHTML"), finalBoardHTML);
+    await click("#hw-steps summary");
+    await until("document.querySelector('.hw-step-board')");
+    await checkStep(0);
+    await submit("p?heyawake/2/1/g10");
+    await mainBoardReady();
+    assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden && !document.querySelector('#hw-steps').open && !document.querySelector('.hw-step-board')"));
+    await submit("p?heyawake/2/1/0g");
+    await mainBoardReady();
+    assert.ok(await evaluate("document.querySelector('#hw-steps').hidden"));
+    console.log("PASS main page Heyawake steps: shared board, navigation, grouping, chips, language, reset and visibility");
     assert.equal(await evaluate("document.querySelector('#supported-puzzles') instanceof HTMLDetailsElement && document.querySelector('#supported-kinds').children.length===141"), true);
     for (const [url, heading] of [
       [cspuzFixtures.unique.hitori, null],

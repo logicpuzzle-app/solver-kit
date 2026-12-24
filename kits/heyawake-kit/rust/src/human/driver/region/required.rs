@@ -22,6 +22,10 @@ pub(in crate::human::driver) struct Proof {
 }
 
 impl Proof {
+    pub(in crate::human::driver) fn windows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.required.iter().flat_map(|item| item.windows.iter().copied())
+    }
+
     pub(in crate::human::driver) fn json(&self, board: &Board) -> String {
         let sets = self
             .required
@@ -67,6 +71,7 @@ pub(super) fn next(
     answer: &AnswerModel,
     clues: &[(usize, i32)],
     cell_limit: usize,
+    simple: bool,
 ) -> Probe {
     if !work::spend((board.cell_count() + board.windows().len() * 4) as u64) {
         return Ok(None);
@@ -80,7 +85,7 @@ pub(super) fn next(
             .filter(|&&cell| answer.is_black(cell))
             .count();
         if let Some(left) = (clue as usize).checked_sub(blacks) {
-            if (1..=ROOM_REMAINDER_LIMIT).contains(&left) {
+            if (1..=ROOM_REMAINDER_LIMIT).contains(&left) && (!simple || left == 1) {
                 remaining[room] = left;
             }
         }
@@ -155,7 +160,8 @@ pub(super) fn next(
         queue: Vec::new(),
     };
     let mut groups: Vec<_> = (0..search.windows.len()).map(|id| vec![id]).collect();
-    for size in 1..=WINDOW_LIMIT {
+    let window_limit = if simple { 2 } else { WINDOW_LIMIT };
+    for size in 1..=window_limit {
         let mut next = BTreeSet::new();
         for group in groups {
             if !work::spend(22) {
@@ -170,10 +176,10 @@ pub(super) fn next(
             if open.len() > cell_limit {
                 continue;
             }
-            if let Some(step) = search.group(&group, &open)? {
+            if let Some(step) = search.group(&group, &open, simple)? {
                 return Ok(Some(step));
             }
-            if size == WINDOW_LIMIT {
+            if size == window_limit {
                 continue;
             }
             for &id in &group {
@@ -195,7 +201,7 @@ pub(super) fn next(
 }
 
 impl Search<'_> {
-    fn group(&mut self, ids: &[usize], cells: &[usize]) -> Probe {
+    fn group(&mut self, ids: &[usize], cells: &[usize], simple: bool) -> Probe {
         let mut rooms: Vec<_> = cells.iter().map(|&cell| self.board.room_id(cell)).collect();
         rooms.sort_unstable();
         rooms.dedup();
@@ -213,6 +219,16 @@ impl Search<'_> {
                 .copied()
                 .filter(|&cell| self.board.room_id(cell) == room)
                 .collect();
+            if simple
+                && !self
+                    .board
+                    .room(room)
+                    .cells
+                    .iter()
+                    .any(|&cell| self.answer.is_unknown(cell) && !set.contains(&cell))
+            {
+                continue;
+            }
             if ids.len() == 1 && set.len() != cells.len() {
                 continue;
             }
@@ -268,7 +284,12 @@ impl Search<'_> {
             }
             if !writes.is_empty() {
                 writes.sort_unstable_by_key(|&(cell, _)| cell);
-                let mut step = Move::new(NEEDED_STAGE, left, Seed::Room(room), writes);
+                let stage = if simple {
+                    super::super::HNS
+                } else {
+                    NEEDED_STAGE
+                };
+                let mut step = Move::new(stage, left, Seed::Room(room), writes);
                 step.needed_proof = Some(Proof {
                     room,
                     remaining: left,

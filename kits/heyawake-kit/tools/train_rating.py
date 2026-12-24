@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v6 モデルと照合用の Python 予想を作る。"""
+"""v9 モデルと照合用の Python 予想を作る。"""
 import argparse
 import csv
 import gzip
@@ -10,14 +10,14 @@ from pathlib import Path
 import numpy as np
 import sklearn
 from sklearn.ensemble import HistGradientBoostingRegressor
-from sklearn.model_selection import GroupKFold
 
-from rating_features import GROUPS, move_features
+from rating_features import FEATURE_COUNT, GROUPS, NAMED_LEVEL_NAMES, NAMED_TECHNIQUES, PACKING_NAMES
 
 
 MODEL = Path(__file__).resolve().parents[1] / 'rust/src/rating'
-BASE_FIELDS = ('level', 'board', 'stall', 'fires')
 HUMAN_NAMES = [name for names in GROUPS.values() for name in names] + ['cells']
+# 解くところがない盤面の学習目標。補正申告のいちばん低い値(0.40)と同じにして、表示が下限の 1.00 になるようにする。
+ANCHOR_TARGET = 0.40
 
 
 def read_tsv(path):
@@ -25,35 +25,54 @@ def read_tsv(path):
         return list(csv.DictReader(source, delimiter='\t'))
 
 
-def fire_counts(row):
-    return {k: float(v) for k, v in (part.split('=') for part in row['fires'].split(';') if part)}
+def read_features(path):
+    opener = gzip.open if path.suffix == '.gz' else open
+    with opener(path, 'rt', encoding='utf-8') as source:
+        rows = {}
+        for line in source:
+            if line.strip():
+                row = json.loads(line)
+                row_id = str(row['id'])
+                if row_id in rows or len(row['features']) != FEATURE_COUNT:
+                    raise ValueError(f'Expected distinct IDs and {FEATURE_COUNT} features per board')
+                rows[row_id] = row
+    return rows
 
 
-def matrices(base_path, trace_path, authors_path):
-    rows = read_tsv(base_path)
-    ids = [r['id'] for r in rows]
-    authors = {r['id']: r['author'] for r in read_tsv(authors_path)}
-    counts = [fire_counts(row) for row in rows]
-    reasons = sorted({k for count in counts for k in count})
-    base = []
-    for row, count in zip(rows, counts):
-        board = list(map(float, row['board'].split()))
-        stall = list(map(float, row['stall'].split()))
-        assert len(board) == 5 and len(stall) == 12
-        fires = [count.get(key, 0) for key in reasons]
-        total = sum(count.values()) or 1
-        base.append([float(row['level']), *board, *stall, *fires, *(n / total for n in fires)])
-    with gzip.open(trace_path, 'rt', encoding='utf-8') as source:
-        features = {r['id']: move_features(r['moves']) for r in map(json.loads, source)}
-    base = np.array(base)
-    human = np.array([[features[i].get(name, 0) for name in HUMAN_NAMES[:-1]] for i in ids])
-    human = np.column_stack([human, base[:, 1] * base[:, 2]])
+def matrices(features_path, target_path):
+    rows = read_features(features_path)
+    targets = {row['id']: float(row['target_corr']) for row in read_tsv(target_path)}
+    # Keep the same lexicographic ID order as the reference fit.
+    ids = sorted(targets)
+    if len(ids) != 7357 or rows.keys() != targets.keys():
+        raise ValueError('Expected identical IDs for all 7,357 training rows')
+    reasons = sorted({key for row in rows.values() for key in row['solve']['fires']})
     mono = [int(name not in GROUPS['基本'] and name != 'cells') for name in HUMAN_NAMES]
-    mono += [0] * base.shape[1]
-    y = np.array([float(row['declared']) for row in rows])
-    g = np.array([authors[i] for i in ids])
-    assert len(ids) == len(set(ids)) == len(features) == 7357
-    return ids, np.column_stack([human, base]), y, g, mono, reasons
+    mono += [0] * (18 + 2 * len(reasons))
+    mono += [0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0]
+    mono += [1] * (len(NAMED_TECHNIQUES) + len(NAMED_LEVEL_NAMES))
+    x = np.array([rows[row_id]['features'] for row_id in ids], dtype=float)
+    y = np.array([targets[row_id] for row_id in ids])
+    if len(mono) != FEATURE_COUNT or not np.isfinite(x).all() or not np.isfinite(y).all():
+        raise ValueError(f'Expected {FEATURE_COUNT} finite features and a finite target per row')
+    return ids, x, y, mono, reasons
+
+
+def anchor_rows(path):
+    """規則に合い、部屋の数字だけで全マスが決まった候補を選ぶ。"""
+    rows = read_features(path)
+    counts = [i for i, name in enumerate(HUMAN_NAMES) if name not in ('n_H1a', 'cells')]
+    named_columns = len(NAMED_TECHNIQUES) + len(NAMED_LEVEL_NAMES)
+    ids = sorted(row_id for row_id, row in rows.items()
+                 if row['status'] == 'Completed'
+                 and all(row['features'][i] == 0 for i in counts)
+                 and not any(row['features'][-named_columns:]))
+    if len(ids) != 619:
+        raise ValueError('Expected 619 anchors from tools/trivial_boards.py')
+    x = np.array([rows[row_id]['features'] for row_id in ids], dtype=float)
+    if not np.isfinite(x).all():
+        raise ValueError('Expected finite anchor features')
+    return ids, x
 
 
 def fit(x, y, mono):
@@ -63,11 +82,9 @@ def fit(x, y, mono):
     ).fit(x, y)
 
 
-def export(model, x, reasons, output):
+def export(model, reasons, output):
     if model.do_early_stopping_ or model.n_iter_ != 300:
         raise ValueError('Unexpected early stopping')
-    if not np.isfinite(x).all():
-        raise ValueError('Missing or nonfinite training values')
     if model.is_categorical_ is not None and model.is_categorical_.any():
         raise ValueError('Unexpected categorical features')
     if model._baseline_prediction.shape != (1, 1):
@@ -90,23 +107,21 @@ def export(model, x, reasons, output):
     def strings(items):
         return ''.join(f'    {json.dumps(name, ensure_ascii=False)},\n' for name in items)
 
+    stages = ', '.join(json.dumps(stage) for stage in NAMED_TECHNIQUES)
     output.mkdir(parents=True, exist_ok=True)
-    (output / 'trees.bin').write_bytes(nodes)
+    # Roots index 20-byte nodes. The final f64 holds the initial prediction.
+    (output / 'trees.bin').write_bytes(nodes + struct.pack('<d', model._baseline_prediction[0, 0]))
     (output / 'schema.rs').write_text(
         '// Generated by tools/train_rating.py.\n'
-        f'pub(super) const BASELINE: f64 = {float(model._baseline_prediction[0, 0])!r};\n'
         f'pub(super) const ROOTS: [usize; {len(roots)}] = {roots!r};\n'
         f'pub(super) const HUMAN_NAMES: &[&str] = &[\n{strings(HUMAN_NAMES)}];\n'
-        f'pub(super) const REASONS: &[&str] = &[\n{strings(reasons)}];\n',
+        f'pub(super) const REASONS: &[&str] = &[\n{strings(reasons)}];\n'
+        f'pub(super) const PACKING_NAMES: &[&str] = &[\n{strings(PACKING_NAMES)}];\n'
+        f'pub(super) const NAMED_STAGES: [&str; {len(NAMED_TECHNIQUES)}] = [{stages}];\n'
+        f'pub(super) const NAMED_LEVEL_NAMES: &[&str] = &[\n{strings(NAMED_LEVEL_NAMES)}];\n',
         encoding='utf-8',
     )
     return len(roots), len(nodes) // 20
-
-
-def metrics(y, pred):
-    stars = np.clip(np.rint(pred), 1, 5)
-    return dict(exact=float(np.mean(stars == y)), within_one=float(np.mean(abs(stars - y) <= 1)),
-                mae=float(np.mean(abs(pred - y))), correlation=float(np.corrcoef(pred, y)[0, 1]))
 
 
 def monotonicity(model, x, mono, pred):
@@ -114,41 +129,48 @@ def monotonicity(model, x, mono, pred):
     violations = 0
     worst_drop = 0.0
     sample = x.copy()
-    for index in np.flatnonzero(mono):
+    start = len(mono) - len(PACKING_NAMES) - len(NAMED_TECHNIQUES) - len(NAMED_LEVEL_NAMES)
+    constrained = np.flatnonzero(mono[start:]) + start
+    for index in constrained:
         for delta in increments:
             sample[:, index] = x[:, index] + delta
             diff = model.predict(sample) - pred
             violations += int(np.count_nonzero(diff < -1e-12))
             worst_drop = max(worst_drop, float(-diff.min()))
         sample[:, index] = x[:, index]
-    return dict(comparisons=len(x) * sum(mono) * len(increments), increments=increments,
+    return dict(comparisons=len(x) * len(constrained) * len(increments), increments=increments,
                 violations=violations, max_drop=worst_drop)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--base', type=Path, required=True, help='U16 学習用の hbase.tsv')
-    parser.add_argument('--trace', type=Path, required=True, help='U14 採用手順の JSONL.GZ')
-    parser.add_argument('--authors', type=Path, required=True, help='Private author-group TSV')
+    parser.add_argument('--features', type=Path, required=True,
+                        help='全問の rate --tsv … --features の JSONL または JSONL.GZ')
+    parser.add_argument('--target', type=Path, required=True, help='リポジトリ外の補正申告 TSV (id, target_corr)')
+    parser.add_argument('--anchors', type=Path, required=True,
+                        help='解くところがない盤面の `rate --features` JSONL(tools/trivial_boards.py の候補から)')
+    parser.add_argument('--anchor-target', type=float, default=ANCHOR_TARGET,
+                        help='解くところがない盤面の学習目標(既定は補正申告のいちばん低い値と同じ 0.40)')
     parser.add_argument('--output', type=Path, required=True, help='Directory for local verification results')
     parser.add_argument('--model', type=Path, default=MODEL, help='Directory for the exported model')
     args = parser.parse_args()
-    ids, x, y, groups, mono, reasons = matrices(args.base, args.trace, args.authors)
+    ids, x, y, mono, reasons = matrices(args.features, args.target)
+    anchor_ids, anchor_x = anchor_rows(args.anchors)
     args.output.mkdir(parents=True, exist_ok=True)
-    model = fit(x, y, mono)
-    trees, nodes = export(model, x, reasons, args.model)
+    model = fit(np.vstack([x, anchor_x]), np.concatenate([y, np.full(len(anchor_ids), args.anchor_target)]), mono)
+    trees, nodes = export(model, reasons, args.model)
     pred = model.predict(x)
-    print(f'{len(ids)} 問、{x.shape[1]} 特徴、{trees} 木、{nodes} ノードを出力', flush=True)
-    outer = np.empty_like(y)
-    for train, test in GroupKFold(5).split(x, y, groups):
-        assert not set(groups[train]).intersection(groups[test])
-        outer[test] = fit(x[train], y[train], mono).predict(x[test])
-    np.savez_compressed(args.output / 'u16-python.npz', ids=ids, x=x, pred=pred, mono=mono, outer=outer)
-    summary = dict(sklearn=sklearn.__version__, rows=len(x), features=x.shape[1],
-                   outer=metrics(y, outer), training=metrics(y, pred), trees=trees, nodes=nodes)
-    print(json.dumps(summary, ensure_ascii=False), flush=True)
-    summary['monotonicity'] = monotonicity(model, x, mono, pred)
-    (args.output / 'u16-training.json').write_text(json.dumps(summary, indent=2) + '\n')
+    anchor_pred = model.predict(anchor_x)
+    print(f'{len(ids)} 問 + 解くところがない盤面 {len(anchor_ids)} 個、{x.shape[1]} 特徴、{trees} 木、{nodes} ノードを出力', flush=True)
+    np.savez_compressed(args.output / 'v9-python.npz', ids=ids, x=x, pred=pred, mono=mono,
+                        anchor_ids=anchor_ids, anchor_x=anchor_x, anchor_pred=anchor_pred)
+    summary = dict(sklearn=sklearn.__version__, rows=len(x), anchors=len(anchor_ids), anchor_target=args.anchor_target,
+                   anchor_prediction=dict(min=float(anchor_pred.min()), mean=float(anchor_pred.mean()),
+                                          max=float(anchor_pred.max())),
+                   features=x.shape[1],
+                   trees=trees, nodes=nodes, monotonicity=monotonicity(
+                       model, np.vstack([x, anchor_x]), mono, np.concatenate([pred, anchor_pred])))
+    (args.output / 'v9-training.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(json.dumps(summary['monotonicity']), flush=True)
 
 

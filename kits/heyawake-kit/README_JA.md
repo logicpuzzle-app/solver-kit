@@ -2,7 +2,7 @@
 
 ぬりかべ・美術館で確立した形をそのまま適用した 4 種め。
 解答と一意性の判定には、安い手筋から始め、止まるたびに段階を上げるソルバーを使う。
-難易度 v6 は、このソルバーと人間向けの順で選んだ手筋の両方から推定する。
+難易度 v9 は、通常ソルバーの集計と人間の順で選んだ手筋から推定する。
 土台(盤面・部屋・puzzlink・解検証・探索)は codex に委譲して作り、
 レビューと手筋・探索の設計はこちらで行った。
 
@@ -21,7 +21,7 @@
 | `techniques/` | 手筋。`room_patterns.rs` が部屋の置き方の探索、`room_patterns/rows.rs` が大部屋の行ごとの部分列挙、`cases.rs` が場合分け、`packing.rs` が盤面全体の格子点の勘定、`bands.rs` が部屋をまたぐ帯の部分列挙 |
 | `solver.rs` | 段階エスカレーション + 仮置き。同じ盤面で止まった手筋は呼び直さない |
 | `human/driver.rs` | 人間向けの順で手筋を選び、各手を記録する |
-| `rating.rs` | 両方の解き方から難易度を推定する v6 モデル |
+| `rating.rs` | 両方の解き方から難易度を推定する v9 モデル |
 | `difficulty.rs` | 比較用の旧 v4 スコアとモデルの版番号 |
 | `profile.rs` | 計測用。`solve --profile` で手筋ごとの呼び出し回数と時間を出す |
 
@@ -378,7 +378,7 @@ python3 fetch_corpus.py                                    # puzsq(kind 7)から
 python3 measure.py --timeout 90 --jobs 8                   # 解決率と段階の分布
 python3 calibrate.py --jobs 8                              # 旧 v4 と人手評価の当てはまり
 rust/target/release/heyawake human "<問題>"                # U8f の手筋とレベルを JSON で出す
-rust/target/release/heyawake rate "<問題>"                 # v6 難易度と最高手筋
+rust/target/release/heyawake rate "<問題>"                 # v9 難易度と最高手筋
 rust/target/release/heyawake rate --tsv "<ファイル>"       # id と code を含む TSV を JSONL に変換
 rust/target/release/heyawake solve "<問題>" --breakdown    # スコアの内訳
 rust/target/release/heyawake solve "<問題>" --profile      # 手筋ごとの呼び出し回数と時間(TIME 行)
@@ -561,56 +561,106 @@ cspuz(`cspuz_rs_puzzles` の heyawake)で 6,938 問すべてを解いて確か�
 だった(cspuz では全問一意)。読み込みを puzz.link と同じ扱い(全部屋ぶん読んだら残りは
 読まない)に直してある。
 
-## 人間の順と難易度 v6
+## 人間の順と難易度 v9
 
-`human` は色を確定するたびに、基本から手筋を探し直す。基本、定石と残りの形、
-部屋と周りの手に続き、分断の予約（HC）、大部屋の最大充填、読みへ進む。
-読みの中で使うのは H1〜H4 で、各候補を最大 8 巡まで追う。
+`human` は色を確定するたびに基本へ戻る。H1（基本）、H2・H3（定石と残りの形）、
+H4（部屋と周り）の順に調べる。短い読み（H5）の前には、2 択の形（H2T）、長い部屋と周り（H4L）、
+通れない窓（HW）、分断の予約（HC）、早い大部屋の最大充填、短い領域の勘定（HNs）と、
+下表の手筋を調べる。三連禁は、白マスの並びが太線を 2 本またいではいけない規則を指す。
 
-| 手筋 | 探す位置と条件 | 最高手筋の仮レベル |
-| --- | --- | ---: |
-| 分断の予約（HC） | 長い「部屋と周り」の後。部屋の配置（上限 8）や窓に黒を置く各場合で、白のつながりを保つために共通して白になるマスを探す。 | 3 |
-| 領域の勘定（HN1+2） | 短い読み H5 の後。窓に必要な黒マス数と部屋の残りの黒マス数を比べる。局所列挙では最大 10 マスを見る。 | 5 |
-| 領域の勘定（HN3） | H6 の後。細長い部屋の窓をその部屋の黒で満たせる数を見積もり、残りを周囲で勘定する。 | 6 |
+| 段 | 手筋 | どんな局面に使うか | 基本 Lv. |
+| --- | --- | --- | ---: |
+| HVa | ジグザグサンド | 両側から挟まれた帯で交互に並ぶ黒の配置を絞る。 | 3 |
+| HVz | 三連禁によるジグザグ | 三連禁で黒が必要になる帯を見つけ、交互の配置を 1 本または 2 本の帯で調べる。 | 3 |
+| HVb | 分割充填法と即興部屋の組み合わせ | 部屋と帯の内外に置ける黒の数を数え、帯の配置を絞る。 | 3 |
+| HVc | いずれにせよ分断の回避 | 白のつながりを保つ配置に共通する色を探す。 | 3 |
+| HVd | 三連禁によるホワイトニング | 窓を満たす黒で部屋の数字を使い切るとき、残りを白にする。 | 4 |
+| HRt | 川の伝播 | 川の両脇の窓を使い、離れたマスに黒や白を伝える。 | 3 |
+| HRg | 角の川定理 | 角の細い部屋で黒の斜めのつながりが盤端に届くことを使い、白を分断する置き方を除く。 | 4 |
+| HRe | 端の小川 | 盤端の細い 2 部屋で足りない黒の数を内側の部屋で補い、その部屋の配置を絞る。 | 4 |
 
-余裕値の勘定と大部屋の最大充填は早い位置で使う。残りの形は形順で選び、入れ子の読みは
-直前に色が決まった場所の近くから始める。仮置きは無効とし、重い読みには 35 億単位の
-決定的な仕事量上限を使う。形の表と学習済みの木はビルド時に組み込む。
+8 手のレベルは打つ場面によって変わる。基本レベルに加え、二つの帯を組み合わせる、
+複数の配置を調べる、川の先へ 3 マス伝える、といった形の違いを見てレベルを決める。
+さらに、その手を打つ直前の盤面から従来の手筋だけを最大 8 手進める。
+同じ色を 1 マスでも確定できたら、そこまでに使った最高レベルより 1 段下と、
+基本レベル・形のレベルのうち最も高い値を付ける。届かなければ形のレベルを使う。
+読み直しには 1 手 1,200 万単位と 1 問 9,000 万単位の決定論的な作業量の枠があり、
+大部屋の早い最大充填には既存の別枠がある。読み直しで確定した色は盤面の手順には加えない。
 
-難易度 v6 は仮置きなしのソルバーの 58 特徴と `human` の 110 特徴を、勾配ブースティング回帰木
-300 本に入れて推定する。盤面・部屋と数字、到達段階、段階ごとの未確定マス数、手筋の発火数と
-比率に加え、形の大きさと余裕値、読みの巡数、手筋ごとの手数を使う。v6 で増えた特徴は
-`n_HC`、`n_HN1`、`n_HN3` で、上表の各手筋の回数を数える。
+最高手筋はレベル、形のマス数または読みの巡数、日本語名の順で最大の手を表示する。
+Lv.1 は基本、Lv.10 は通常ソルバーから借りる手。従来の手筋の採点では、H2・H3・H4L の
+`n in 2 × n` の形は Lv.2、通れない窓と分断の予約は Lv.3、領域の勘定は種類に応じて
+Lv.4〜6 とする。読みの枝は H1〜H4 と通れない窓を使い、最大 8 巡追う。
+主手順の重い読みは仕事量 35 億単位で打ち切る。`human <問題> --moves-json` は 1 手 1 行の JSON を出し、
+新しい手にはレベルの判定に使う形の情報と読み直しの結果を付ける。
 
-`rate` の `difficulty` は予測値を 0.50〜5.49 に収めて小数第 2 位に丸めた値。
-`rating` と Solver・Puzsq の表示は、これに 0.50 を加えた 1.00〜5.99。
-`rate --features` は特徴量と採点に使ったソルバーの集計も出す。
-比較用の `old` と `solve` の `DP`・`RATING`・`--breakdown` には旧 v4 の計算を使う。
+手筋の呼び名は次の記事を参考にした。
 
-最高手筋には、`human` が使った手のレベル、形のマス数または読みの巡数、日本語名の順で
-最大となる手筋を表示する。Lv.1 は基本、Lv.10 は通常ソルバーから借りる手。
-解答・一意性と画面に表示する手順は、通常ソルバーの判定と 12 段階を使う。
-Solver と SDK はその判定を先に返し、難易度と最高手筋を続けて求められる。
+- [へやわけ手筋集](https://note.com/robert_cpp/n/n2788d5d1f82c)
+- [へやわけ「川の渡り方」その 1](https://sp1-puzzle.hatenadiary.jp/entry/2020/12/13/171414)
+- [へやわけ「川の渡り方」その 2](https://sp1-puzzle.hatenadiary.jp/entry/2021/03/18/090135)
+
+### 難易度の計算
+
+難易度 v9 は 192 特徴を使う。仮置きなしの通常ソルバーから 58 列、`human` の
+形の大きさ・余裕値・読みの巡数などから 113 列、充填から 11 列、新しい 8 手の回数から
+8 列を取る。末尾の 2 列は、新しい 8 手に手順で付いたレベルの最大 (`named_level_max`) と、
+レベル 5 以上だった手の数 (`named_level_ge5`)。新しい手が出ない盤面では両方 0。
+
+充填を測るため、`human` の手を最初から再生する。H2（H2T を含む）・H3・H4・HM・HP・H9 系で
+部屋を手がかりにした手の直前に、その部屋に追加できる黒の上限を調べる。上限から部屋に
+必要な残り黒数を引いた値が余り。余り 0 のときは、部屋外の確定色を外して置き方の形と
+通り数を調べる。盤端と部屋の境界は保つ。
+
+| 区分 | 形 | 部屋外の確定色を外したときの置き方 |
+| --- | --- | --- |
+| T1 | 定型 | 1 通り |
+| T2 | 定型 | 複数通り |
+| T3 | 崩れた形 | 1 通り |
+| T4 | 崩れた形 | 複数通り |
+
+定型は未確定部分が長方形で、各配置が周期模様または再帰的な花火形になるもの。
+T1〜T4 ごとの回数と最大未確定マス数、余り 0 での配置数の対数の最大、余り 1・2 の手数を数える。
+列挙は 129 通り、10 万ノード、200 万作業単位で打ち切る。打ち切りで判定できなかった特徴は数えない。
+
+`difficulty` は予測を 0.50〜5.49 に収め、小数第 2 位に丸めた値。
+`rating` と画面の表示は 0.50 を加えた 1.00〜5.99 になる。
+9 マス未満では、丸める前に `0.50 + (値 − 0.50) × (マス数 − 1) ÷ 8` で下限へ寄せる。
+1 マスの表示は 1.00。`rate --features` には補正前の `prediction` と 192 列も出る。
+`solve` の `DP`・`RATING`・`--breakdown` と `rate` の比較欄 `old` は従来の v4 の計算を使う。
+
+Solver と SDK は、解答と解の数を先に返す。続く難易度の計算で仮置きなしの記録を再利用し、
+一意で人間の順でも完解した盤面では手順を返す。局所形の表と学習済みの木はビルド時に組み込む。
 
 ### 学習と照合
 
-7,357 問の仮置きなしの集計 `hbase.tsv`、U14 採用時の `u14-human.jsonl.gz`、
-作者グループの TSV をローカルに用意する。scikit-learn 1.7.2 を使う。
+7,357 問の申告 ★ を、難易度投票や解答時間などの集計で調整した補正申告を目標に使う。
+さらに部屋の数字だけで全マスが決まる自作盤面を 619 個加え、目標を 0.40 にする。
+勾配ブースティング回帰は 300 本、学習率 0.05、最大 15 葉、L2 正則化 1.0。
+新しい 8 段の回数・追加のレベル 2 列と、T2〜T4 の回数・最大マス数などに単調増加制約を付ける。
+
+v9 の CLI で学習用の特徴を出す。補正申告の表は `id` と `target_corr` 列を持つ TSV を
+`--target` に指定し、学習行は ID の文字列順で並べる。NumPy 1.26.4 と scikit-learn 1.7.2 を使用する。
 
 ```sh
-OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 python3 tools/train_rating.py \
-  --base "$U16_RESULTS/hbase.tsv" --trace "$U16_RESULTS/u14-human.jsonl.gz" \
-  --authors "$U16_AUTHORS" --output "$U16_OUTPUT" --model "$U16_OUTPUT/model"
-cmp "$U16_OUTPUT/model/schema.rs" rust/src/rating/schema.rs
-cmp "$U16_OUTPUT/model/trees.bin" rust/src/rating/trees.bin
+mkdir -p "$RATING_WORK"
 awk -F '\t' 'BEGIN { OFS="\t"; print "id", "code" } NF >= 3 && !/^#/ { print $1, $3 }' \
-  testdata/corpus.tsv > "$U16_OUTPUT/input.tsv"
-rust/target/release/heyawake rate --tsv "$U16_OUTPUT/input.tsv" --features > "$U16_OUTPUT/native.jsonl"
-python3 tools/check_rating.py "$U16_OUTPUT/native.jsonl" "$U16_RESULTS/u16-corpus.jsonl.gz" \
-  --python "$U16_OUTPUT/u16-python.npz"
+  testdata/corpus.tsv > "$RATING_WORK/corpus.tsv"
+heyawake rate --tsv "$RATING_WORK/corpus.tsv" --features > "$RATING_WORK/native.jsonl"
+python3 -B tools/trivial_boards.py > "$RATING_WORK/candidates.tsv"
+heyawake rate --tsv "$RATING_WORK/candidates.tsv" --features > "$RATING_WORK/anchors.jsonl"
+OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 python3 -B tools/train_rating.py \
+  --features "$RATING_WORK/native.jsonl" --target "$CORRECTED_TARGET" \
+  --anchors "$RATING_WORK/anchors.jsonl" --output "$RATING_WORK" --model "$RATING_WORK/model"
+cmp "$RATING_WORK/model/schema.rs" rust/src/rating/schema.rs
+cmp "$RATING_WORK/model/trees.bin" rust/src/rating/trees.bin
+python3 -B tools/check_rating.py "$RATING_WORK/native.jsonl" "$RATING_REFERENCE" \
+  --anchors "$RATING_WORK/anchors.jsonl" --python "$RATING_WORK/v9-python.npz"
 ```
 
-`--model` を省略すると、`train_rating.py` は `rust/src/rating/schema.rs` と `trees.bin` に書き出す。
+`RATING_REFERENCE` には、照合に使う控え（1 行に `id`・`difficulty`・`rating`・`max_level`・`top` を持つ JSONL.GZ）を指定する。
+手順の控え（`id`・`moves` を持つ JSONL または JSONL.GZ）があれば、`--trace` で末尾の 2 列も照合できる。
+木のファイルは 1 ノード 20 バイトと初期予測値 8 バイトからなる。
 
 ## 段階を主軸にしていた版の較正の記録(2026-12-20 の前半、帯の部分列挙を入れる前)
 

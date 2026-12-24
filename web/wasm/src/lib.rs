@@ -933,6 +933,112 @@ struct HeyawakeTechnique {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum HeyawakeSeed {
+    Room(Vec<[i32; 2]>),
+    Window(Vec<[i32; 2]>),
+    Cell([i32; 2]),
+}
+
+#[derive(Serialize)]
+struct HeyawakeStep {
+    #[serde(flatten)]
+    technique: HeyawakeTechnique,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule: Option<char>,
+    cells: Vec<[i32; 3]>,
+    seed: Option<HeyawakeSeed>,
+    assume: Vec<[i32; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rounds: Option<usize>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    borrowed: bool,
+}
+
+fn heyawake_steps(
+    board: &heyawake_kit::board::Board,
+    moves: &[heyawake_kit::human::driver::Move],
+) -> Vec<HeyawakeStep> {
+    use heyawake_kit::answer_model::CellState;
+    use heyawake_kit::human::driver::Seed;
+
+    let position = |cell| {
+        let (x, y) = board.position(cell);
+        [x, y]
+    };
+    let colours = |cells: &[(usize, CellState)]| {
+        cells
+            .iter()
+            .map(|&(cell, state)| {
+                let [x, y] = position(cell);
+                [x, y, i32::from(state == CellState::Black)]
+            })
+            .collect()
+    };
+    let mut decided = vec![false; board.cell_count()];
+    moves
+        .iter()
+        .map(|step| {
+            let (level, extent, _, key) = step.rated_technique(board);
+            let mut windows: Vec<_> = step
+                .region_windows()
+                .flat_map(|id| board.windows()[id].iter().copied())
+                .collect();
+            let seed = if windows.is_empty() {
+                match step.seed() {
+                    Seed::Room(room) => Some(HeyawakeSeed::Room(
+                        board
+                            .room(room)
+                            .cells
+                            .iter()
+                            .copied()
+                            .filter(|&cell| !step.uses_remaining_shape() || !decided[cell])
+                            .map(position)
+                            .collect(),
+                    )),
+                    Seed::Window(window) => Some(HeyawakeSeed::Window(
+                        board.windows()[window]
+                            .iter()
+                            .copied()
+                            .map(position)
+                            .collect(),
+                    )),
+                    Seed::Cell(cell) => Some(HeyawakeSeed::Cell(position(cell))),
+                    Seed::Board => None,
+                }
+            } else {
+                windows.sort_unstable();
+                windows.dedup();
+                Some(HeyawakeSeed::Window(
+                    windows.into_iter().map(position).collect(),
+                ))
+            };
+            for &(cell, _) in step.cells() {
+                decided[cell] = true;
+            }
+            let (assumption, rounds) = match key {
+                "short_read" | "either_way" | "cell_assumption" | "cases" | "whole_board" => {
+                    step.failed_assumption()
+                }
+                _ => (&[][..], None),
+            };
+            HeyawakeStep {
+                technique: HeyawakeTechnique { level, key, extent },
+                rule: step
+                    .stage()
+                    .strip_prefix("H1")
+                    .and_then(|rule| rule.chars().next()),
+                cells: colours(step.cells()),
+                seed,
+                assume: colours(assumption),
+                rounds,
+                borrowed: key == "borrowed",
+            }
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
 struct HeyawakeResult {
     kind: &'static str,
     cols: i32,
@@ -961,6 +1067,8 @@ struct HeyawakeResult {
     /// 旧モデルで割り引き対象だった最大充填の型。
     packing_pattern: bool,
     difficulty_version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    steps: Option<Vec<HeyawakeStep>>,
 }
 
 thread_local! {
@@ -1044,13 +1152,16 @@ fn heyawake_json(
         }),
         packing_pattern: hw_pattern(board, outcome),
         difficulty_version: HW_VERSION,
+        steps: rating
+            .and_then(|r| r.moves.as_deref())
+            .map(|moves| heyawake_steps(board, moves)),
     };
     serde_json::to_string(&out).map_err(|e| e.to_string())
 }
 
 fn solve_heyawake(input: &str) -> Result<String, String> {
     let (board, judged) = judge_heyawake(input)?;
-    let rating = judged.rate(&board)?;
+    let rating = judged.rate_with_moves(&board)?;
     heyawake_json(&board, &judged, rating.as_ref(), false)
 }
 
@@ -1072,7 +1183,7 @@ fn solve_heyawake_rating(input: &str) -> Result<String, String> {
         Some((kept_input, board, judged)) if kept_input == input => (board, judged),
         _ => judge_heyawake(input)?,
     };
-    let rating = judged.rate(&board)?;
+    let rating = judged.rate_with_moves(&board)?;
     heyawake_json(&board, &judged, rating.as_ref(), false)
 }
 
@@ -1168,8 +1279,8 @@ mod tests {
         assert_eq!(result["kind"], "heyawake");
         assert_eq!(result["status"], "COMPLETED");
         assert_eq!(result["level"], 5);
-        assert_eq!(result["difficulty_version"], 6);
-        assert_eq!(result["rating_hundredths"], 192);
+        assert_eq!(result["difficulty_version"], 9);
+        assert_eq!(result["rating_hundredths"], 173);
         assert_eq!(result["top_technique"], serde_json::json!({
             "level": 2, "key": "standard", "extent": 6
         }));
@@ -1179,7 +1290,8 @@ mod tests {
     fn heyawake_ratings_follow_solution_count() {
         // Two cells in one room, with a zero clue or no clue, and an impossible one-cell clue.
         for (input, count, status, rating) in [
-            ("heyawake/2/1/00", "1", "COMPLETED", Some(94)),
+            // 1 部屋で数字 0 の盤面は解くところがないので、下限になる。
+            ("heyawake/2/1/00", "1", "COMPLETED", Some(50)),
             ("heyawake/2/1/0g", "2+", "STOPPED", None),
             ("heyawake/1/1/2", "0", "BROKEN", None),
         ] {
@@ -1188,6 +1300,14 @@ mod tests {
             assert_eq!(result["solutions"], count);
             assert_eq!(result["rating_hundredths"], serde_json::json!(rating));
             assert_eq!(result["top_technique"].is_object(), rating.is_some());
+            assert_eq!(result.get("steps").is_some(), rating.is_some());
+            if rating.is_some() {
+                assert_eq!(result["steps"], serde_json::json!([{
+                    "key": "basic", "level": 1, "extent": 0, "rule": "a",
+                    "cells": [[0, 0, 0], [1, 0, 0]],
+                    "seed": { "room": [[0, 0], [1, 0]] }, "assume": []
+                }]));
+            }
         }
     }
 
@@ -1204,6 +1324,7 @@ mod tests {
             // 1 段めは答えと解の数まで。難易度と最高手筋はまだ無い。
             assert_eq!(first["rating_pending"], pending);
             assert!(first["rating_hundredths"].is_null() && first["top_technique"].is_null());
+            assert!(first.get("steps").is_none());
             for key in ["status", "solutions", "blacks", "whites", "level", "unknown", "clues"] {
                 assert_eq!(first[key], whole[key], "{input} {key}");
             }

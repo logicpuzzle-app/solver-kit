@@ -14,6 +14,7 @@ use super::shape::ShapeKey;
 
 mod rating;
 pub use rating::LevelSummary;
+pub(crate) use rating::V7_STAGES;
 mod basic;
 mod borrowed;
 mod budget;
@@ -22,10 +23,15 @@ pub use maximum::{MaximumPosition, MaximumSlack};
 mod penalty;
 pub use penalty::Position as PenaltyPosition;
 mod branches;
-mod reserved_cut;
 mod region;
+mod reserved_cut;
 mod residual;
 mod rooms;
+mod two_patterns;
+mod window_wall;
+mod replaced_reading;
+mod river;
+mod virtual_rooms;
 
 type Colours = Vec<(usize, CellState)>;
 type Probe = Result<Option<Move>, ()>;
@@ -58,6 +64,9 @@ const H9B: usize = H9A + 1;
 const H8N: usize = H9B + 1;
 const HP_LATE: usize = H8N + 1;
 const HX: usize = HP_LATE + 4;
+const HW: usize = HX + 4;
+const HNS: usize = HX + 5;
+const H2T: usize = HX + 6;
 
 macro_rules! branch_names {
     ($family:literal, $tail:literal; $($round:literal),+) => {
@@ -106,7 +115,7 @@ impl BranchReading {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) enum Seed {
+pub enum Seed {
     Room(usize),
     Window(usize),
     Cell(usize),
@@ -157,6 +166,9 @@ impl Seed {
 pub struct Move {
     stage: usize,
     amount: usize,
+    level: Option<u8>,
+    context: Option<river::Context>,
+    replaced_reading: Option<replaced_reading::Reading>,
     seed: Seed,
     cells: Colours,
     rounds: Option<usize>,
@@ -172,6 +184,9 @@ pub struct Move {
     penalty: Option<penalty::Proof>,
     maximum: Option<maximum::Proof>,
     reserved_cut: Option<reserved_cut::Proof>,
+    wall_proof: Option<window_wall::Proof>,
+    branch_hw: bool,
+    two_patterns: Option<two_patterns::Proof>,
     needed_proof: Option<region::NeededProof>,
     strip_proof: Option<region::StripProof>,
 }
@@ -182,6 +197,9 @@ impl Move {
         Self {
             stage,
             amount,
+            level: None,
+            context: None,
+            replaced_reading: None,
             seed,
             cells,
             rounds: None,
@@ -197,6 +215,9 @@ impl Move {
             penalty: None,
             maximum: None,
             reserved_cut: None,
+            wall_proof: None,
+            branch_hw: false,
+            two_patterns: None,
             needed_proof: None,
             strip_proof: None,
         }
@@ -215,9 +236,51 @@ impl Move {
             H9B => "H9b",
             H8N => "H8n",
             HX => "HX",
+            HW => "HW",
+            HNS => "HNs",
+            H2T => "H2T",
+            virtual_rooms::SAND => "HVa",
+            virtual_rooms::ZIGZAG => "HVz",
+            virtual_rooms::COMBINED => "HVb",
+            virtual_rooms::CONNECTED => "HVc",
+            virtual_rooms::WHITENING => "HVd",
+            river::TRANSVERSE => "HRt",
+            river::GROUND => "HRg",
+            river::CREEK => "HRe",
             region::NEEDED_STAGE => "HN1+2",
             region::STRIP_STAGE => "HN3",
             _ => ROOT_NAMES[self.stage],
+        }
+    }
+
+    pub fn cells(&self) -> &[(usize, CellState)] {
+        &self.cells
+    }
+
+    pub fn seed(&self) -> Seed {
+        self.seed
+    }
+
+    pub fn uses_remaining_shape(&self) -> bool {
+        (H2..H4).contains(&self.stage) && self.residual.is_some()
+    }
+
+    pub fn region_windows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.needed_proof
+            .iter()
+            .flat_map(region::NeededProof::windows)
+            .chain(self.strip_proof.iter().flat_map(region::StripProof::windows))
+    }
+
+    /// A single rejected branch. Common deductions across surviving branches have no assumption.
+    pub fn failed_assumption(&self) -> (&[(usize, CellState)], Option<usize>) {
+        if !self.assumption.is_empty() {
+            (&self.assumption, self.broken_round)
+        } else {
+            (
+                self.eliminated.first().map_or(&[], Vec::as_slice),
+                self.broken_round,
+            )
         }
     }
 
@@ -256,6 +319,12 @@ impl Move {
         let mut extra = String::new();
         let level = self.rated_technique(board).0;
         extra.push_str(&format!(",\"level\":{level}"));
+        if let Some(context) = self.context {
+            extra.push_str(&context.json());
+        }
+        if let Some(reading) = self.replaced_reading {
+            extra.push_str(&reading.json());
+        }
         if let Some(cells) = &self.case_reference {
             extra.push_str(&format!(
                 ",\"case_reference\":[{}]",
@@ -279,6 +348,15 @@ impl Move {
         }
         if let Some(proof) = &self.reserved_cut {
             extra.push_str(&proof.json(board));
+        }
+        if let Some(proof) = &self.wall_proof {
+            extra.push_str(&proof.json(board));
+        }
+        if self.branch_hw {
+            extra.push_str(",\"branch_hw\":true");
+        }
+        if let Some(proof) = &self.two_patterns {
+            extra.push_str(&proof.json());
         }
         if let Some(proof) = self.region_json(board) {
             extra.push_str(&format!(",\"hn\":{proof}"));
@@ -342,6 +420,10 @@ pub enum ResidualRank {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Options {
+    pub window_wall: bool,
+    pub branch_window_wall: bool,
+    pub simple_needed: bool,
+    pub two_patterns: bool,
     pub branch: BranchReading,
     pub rounds: usize,
     pub four_options: bool,
@@ -362,6 +444,10 @@ pub(crate) struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            window_wall: false,
+            branch_window_wall: false,
+            simple_needed: false,
+            two_patterns: false,
             branch: BranchReading::H1,
             rounds: 3,
             four_options: false,
@@ -406,6 +492,8 @@ fn run_with_options(board: &Board, options: Options) -> Result<Outcome, String> 
     }
     super::attribute::prepare()?;
     let mut driver = Driver::new(board, options);
+    driver.rivers = Some(river::Geometry::new(board));
+    let mut level_budget = replaced_reading::PUZZLE_WORK;
     let mut answer = AnswerModel::new(board);
     let mut moves = Vec::new();
     let mut broken = false;
@@ -413,6 +501,9 @@ fn run_with_options(board: &Board, options: Options) -> Result<Outcome, String> 
         driver.work.start_move(moves.len() + 1);
         match driver.select(&answer, HX + 1) {
             Ok(Some(mut next)) => {
+                replaced_reading::assign(
+                    board, options, &answer, &mut next, &driver.recent, &mut level_budget,
+                );
                 if (H3..=H4L).contains(&next.stage) && next.residual.is_none() {
                     if let Seed::Room(room) = next.seed {
                         next.residual =
@@ -473,6 +564,7 @@ struct Driver<'a> {
     recent: Colours,
     penalty_counts: penalty::Counts,
     work: budget::Budget,
+    rivers: Option<river::Geometry>,
 }
 
 impl<'a> Driver<'a> {
@@ -493,6 +585,7 @@ impl<'a> Driver<'a> {
             recent: Vec::new(),
             penalty_counts: penalty::Counts::default(),
             work: budget::Budget::new(options),
+            rivers: None,
         }
     }
 
@@ -533,8 +626,20 @@ impl<'a> Driver<'a> {
         })? {
             return Ok(Some(step));
         }
+        if self.options.two_patterns {
+            if let Some(step) = probe("H2T", || {
+                two_patterns::next(self.board, answer, &mut self.rooms, self.options)
+            })? {
+                return Ok(Some(step));
+            }
+        }
         if self.options.u8c >= 3 && stop > H4L {
             if let Some(step) = probe("H4L", || self.rooms.outside_large(self.board, answer))? {
+                return Ok(Some(step));
+            }
+        }
+        if self.options.window_wall && stop > H4L {
+            if let Some(step) = probe("HW", || window_wall::next(self.board, answer, true))? {
                 return Ok(Some(step));
             }
         }
@@ -552,6 +657,20 @@ impl<'a> Driver<'a> {
         }
         if stop <= H5 {
             return Ok(None);
+        }
+        if self.options.simple_needed {
+            if let Some(step) = region::simple(self.board, answer, &self.rooms.clues)? {
+                return Ok(Some(step));
+            }
+        }
+        // Replaying existing techniques for a level starts without river geometry.
+        if let Some(rivers) = &self.rivers {
+            if let Some(step) = virtual_rooms::next(self.board, answer, &self.rooms.clues)? {
+                return Ok(Some(step));
+            }
+            if let Some(step) = rivers.next(self.board, answer)? {
+                return Ok(Some(step));
+            }
         }
         if let Some(step) = self.branch_move(answer, stop)? {
             return Ok(Some(step));
@@ -632,8 +751,12 @@ impl<'a> Driver<'a> {
     }
 
     fn branch_move(&mut self, answer: &AnswerModel, stop: usize) -> Probe {
+        let options = Options {
+            branch_window_wall: self.options.window_wall && V7_STAGES.branch_window_wall,
+            ..self.options
+        };
         let mut search =
-            branches::Search::new(self.board, &mut self.rooms, answer, self.options).after_shapes();
+            branches::Search::new(self.board, &mut self.rooms, answer, options).after_shapes();
         let split = self.work.probe("H5-H6", || search.split_with_seeds(stop))?;
         if split.as_ref().is_some_and(|step| step.stage < H6) {
             return Ok(split);

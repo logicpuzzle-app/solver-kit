@@ -1,5 +1,31 @@
-"""難易度の手順特徴とはしご v1 の表示名。"""
+"""難易度 v9 の手順特徴と手筋の表示名。"""
 import functools
+
+
+PACKING_CLASSES = ('T1', 'T2', 'T3', 'T4')
+PACKING_NAMES = (
+    *(f'n_packing_{kind}' for kind in PACKING_CLASSES),
+    *(f'packing_size_max_{kind}' for kind in PACKING_CLASSES),
+    'packing_log2_p_iso_max', 'n_packing_slack1', 'n_packing_slack2',
+)
+
+
+def feature_matrix(moves, mode):
+    """U23 の手の記録を盤面ごとの 11 列にまとめる。"""
+    import numpy as np
+
+    values = []
+    for all_moves in moves:
+        counted = [m for m in all_moves if not m.get('excluded')]
+        by_type = [[m for m in counted if m[f'class_{mode}'] == kind] for kind in PACKING_CLASSES]
+        values.append(
+            [len(group) for group in by_type]
+            + [max((m['size'] for m in group), default=0) for group in by_type]
+            + [max((np.log2(m['p_iso']) for m in counted
+                    if m[f'slack_{mode}'] == 0 and m['p_iso']), default=0)]
+            + [sum(m[f'slack_{mode}'] == value for m in counted) for value in (1, 2)]
+        )
+    return np.array(values)
 
 
 @functools.lru_cache(None)
@@ -39,7 +65,22 @@ SIZE = [5, 7, 10, 13, 17, 21, 31]
 SLACK = [1, 2, 3, 4]
 RND = [1, 2, 3, 4, 6]
 TAU = [0, 1, 2, 3]
-ROOT_COUNTS = {'HC': 'n_HC', 'HN1+2': 'n_HN1', 'HN3': 'n_HN3'}
+ROOT_COUNTS = {
+    'HC': 'n_HC', 'HN1+2': 'n_HN1', 'HN3': 'n_HN3',
+    'HW': 'n_HW', 'HNs': 'n_HNs', 'H2T': 'n_H2T',
+}
+NAMED_TECHNIQUES = {
+    'HVa': 'ジグザグサンド',
+    'HVz': '三連禁によるジグザグ',
+    'HVb': '分割充填法と即興部屋の組み合わせ',
+    'HVc': 'いずれにせよ分断の回避',
+    'HVd': '三連禁によるホワイトニング',
+    'HRt': '川の伝播',
+    'HRg': '角の川定理',
+    'HRe': '端の小川',
+}
+NAMED_LEVEL_NAMES = ('named_level_max', 'named_level_ge5')
+FEATURE_COUNT = 192
 
 
 def move_features(moves):
@@ -60,7 +101,13 @@ def move_features(moves):
     for move in moves:
         stage = move['stage']
         family = stage[:3] if stage.startswith('H1') else stage[:2]
-        if stage in ROOT_COUNTS:
+        if stage in NAMED_TECHNIQUES:
+            add(f'n_{stage}')
+            level = move['level']
+            record_max('named_level_max', level)
+            if level >= 5:
+                add('named_level_ge5')
+        elif stage in ROOT_COUNTS:
             add(ROOT_COUNTS[stage])
         elif family.startswith('H1'):
             add(f'n_{family}')
@@ -114,18 +161,21 @@ def top(move):
     stage = move['stage']
     family = stage[:2]
     rounds = move.get('rounds') or 1
+    if stage in NAMED_TECHNIQUES:
+        return move['level'], 0, NAMED_TECHNIQUES[stage]
     if family == 'H1':
         return 1, 0, '基本'
     if stage in ROOT_COUNTS:
-        return move['level'], 0, '分断の予約' if stage == 'HC' else '領域の勘定'
+        name = {'HC': '分断の予約', 'HW': '通れない窓', 'H2T': '2 択の形'}.get(stage, '領域の勘定')
+        return move['level'], 0, name
     if family in ('H2', 'H3'):
         size = (shape(move) or (0, 0))[0]
         level = next((level for limit, level in ((9, 2), (16, 3), (20, 5), (30, 6))
                       if size <= limit), 8)
         name = '定石' if family == 'H2' else '残りの形'
-        return level, size, f'{name} {size} マス'
+        return move.get('level', level), size, f'{name} {size} マス'
     if stage == 'H4L':
-        return 6, 0, '部屋と周り(長い)'
+        return move.get('level', 6), 0, '部屋と周り(長い)'
     if family == 'H5':
         return min(3 + rounds, 6), rounds, f'短い読み {rounds} 巡'
     if family == 'H6':

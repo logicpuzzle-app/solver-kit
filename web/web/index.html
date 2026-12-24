@@ -70,6 +70,29 @@
     <div id="verdict"></div>
     <h2 id="board-heading" hidden></h2>
     <div id="board"></div>
+    <details id="hw-steps" hidden>
+      <summary data-i18n="hw_steps">手順</summary>
+      <div class="hw-step-controls">
+        <h2 id="hw-step-heading" aria-live="polite"></h2>
+        <p id="hw-step-description"></p>
+        <div class="hw-step-buttons">
+          <button type="button" id="hw-step-first" data-i18n="hw_step_first">最初へ</button>
+          <button type="button" id="hw-step-back" data-i18n="hw_step_back">1 手戻る</button>
+          <button type="button" id="hw-step-next" data-i18n="hw_step_next">1 手進む</button>
+          <button type="button" id="hw-step-last" data-i18n="hw_step_last">最後へ</button>
+        </div>
+        <input type="range" id="hw-step-range" min="0" value="0" data-i18n-aria-label="hw_steps" aria-label="手順">
+        <label class="hw-step-group"><input type="checkbox" id="hw-step-group" checked><span data-i18n="hw_step_group">基本の手をまとめて進む</span></label>
+        <h3 data-i18n="hw_step_used">使った手</h3>
+        <div id="hw-step-types"></div>
+        <ul class="hw-step-legend">
+          <li class="hw-legend-current" data-i18n="hw_step_current">今回決めたマス</li>
+          <li class="hw-legend-recent" data-i18n="hw_step_recent">直前の基本の手</li>
+          <li class="hw-legend-seed" data-i18n="hw_step_seed">手の種</li>
+          <li class="hw-legend-assume" data-i18n="hw_step_assume">仮定</li>
+        </ul>
+      </div>
+    </details>
     <details id="detail-box"><summary data-i18n="details">詳細</summary><dl id="detail"></dl></details>
   </section>
   <p id="error" hidden></p>
@@ -77,6 +100,18 @@
   <dialog id="changelog">
     <h2 data-i18n="changelog">更新履歴</h2>
     <ol class="changelog-list">
+      <li>
+        <p class="changelog-date">2026-12-23</p>
+        <p><strong data-i18n="news_heyawake_v8_title">へやわけの難易度を v8 に更新しました。</strong><span data-i18n="news_heyawake_v8">部屋いっぱいに黒が入る形を、決まった形か崩れた形か、置き方が 1 通りか複数通りかで分けて数えるようにしました。易しい問題と難しい問題を見分けやすくなり、★1 と ★5 が出やすくなります。最高手筋と解く手順は変わりません。</span></p>
+      </li>
+      <li>
+        <p class="changelog-date">2026-12-23</p>
+        <p><strong data-i18n="news_heyawake_steps_title">へやわけで、解く手順を 1 手ずつ見られるようになりました。</strong><span data-i18n="news_heyawake_steps">答えの盤面の下の「手順」を開くと、難易度の判定に使っている人間の順の手を、最初から 1 手ずつたどれます。その手で決まるマス、手がかりにした部屋や窓、仮定した置き方を盤面に重ねて表示します。</span></p>
+      </li>
+      <li>
+        <p class="changelog-date">2026-12-23</p>
+        <p><strong data-i18n="news_heyawake_v7_title">へやわけの難易度を v7 に更新しました。</strong><span data-i18n="news_heyawake_v7">「3 連続禁でどちらかが黒になるので、ここは通れない」（通れない窓）、3 連続禁で黒の入る場所が限られて部屋の残りが白に決まる形、2 通りの置き方の片方がすぐ破綻する形（2 択の形）を、読みではなく手筋として数えるようにしました。最高手筋にも表示します。</span></p>
+      </li>
       <li>
         <p class="changelog-date">2026-12-23</p>
         <p><strong data-i18n="news_heyawake_v6_title">へやわけの難易度を v6 に更新しました。</strong><span data-i18n="news_heyawake_v6">「どう埋めても黒がつながるので、ここは白」（分断の予約）と、「この範囲に黒がいくつ要るか」の数え上げ（領域の勘定）を、手筋として数えるようにしました。最高手筋にも表示します。</span></p>
@@ -229,7 +264,7 @@
           <td data-i18n="heyawake">へやわけ</td>
           <td>heyawake-kit</td>
           <td data-i18n="heyawake_calibration">7,357 問</td>
-          <td>v6</td>
+          <td>v9</td>
         </tr>
         <tr>
           <td data-i18n="numberlink">ナンバーリンク</td>

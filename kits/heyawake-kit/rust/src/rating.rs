@@ -1,20 +1,24 @@
-//! v6 difficulty from a fixed human trace and the kit's solve features.
+//! v9 difficulty from a fixed human trace and the kit's solve features.
 
 use std::collections::BTreeMap;
 
 use crate::board::Board;
 use crate::difficulty::{difficulty, puzsq_rating_hundredths};
 use crate::human::attribute::json_string;
-use crate::human::driver::{self, BranchReading, LevelSummary, MaximumSlack, PenaltyPosition};
+use crate::human::driver::{self, BranchReading, LevelSummary, MaximumSlack, Move, PenaltyPosition};
 use crate::solver::{
     judge_with_logic, run_all, Solutions, SolveOptions, SolveOutcome, SolveStatus,
 };
 
 mod schema;
-use schema::{BASELINE, HUMAN_NAMES, REASONS, ROOTS};
+use schema::{HUMAN_NAMES, NAMED_LEVEL_NAMES, NAMED_STAGES, PACKING_NAMES, REASONS, ROOTS};
 
 const TREES: &[u8] = include_bytes!("rating/trees.bin");
 const NODE_SIZE: usize = 20;
+const BASELINE: f64 = {
+    assert!(TREES.len() % NODE_SIZE == 8);
+    f64::from_le_bytes(*TREES.last_chunk::<8>().unwrap())
+};
 
 fn predict(features: &[f64]) -> f64 {
     let mut value = BASELINE;
@@ -40,9 +44,12 @@ fn predict(features: &[f64]) -> f64 {
     value
 }
 
-/// Human options used to train the model. HC and HN run at the root of the human trace.
+/// Human options used to train the model.
 pub(crate) fn human_options() -> driver::Options {
     driver::Options {
+        window_wall: driver::V7_STAGES.window_wall,
+        simple_needed: driver::V7_STAGES.simple_needed,
+        two_patterns: driver::V7_STAGES.two_patterns,
         no_trial: true,
         branch: BranchReading::H4,
         rounds: 8,
@@ -55,6 +62,25 @@ pub(crate) fn human_options() -> driver::Options {
     }
 }
 
+/// `difficulty` の下限と上限。表示(`rating`)は 0.50 を加えた 1.00〜5.99。
+pub const DIFFICULTY_MIN: f64 = 0.50;
+pub const DIFFICULTY_MAX: f64 = 5.49;
+
+/// コーパスに複数の問題がある最小の盤面(3×3)のマス数。これより小さい盤面は学習の範囲の外。
+pub const SMALL_BOARD_CELLS: i32 = 9;
+
+/// 学習の範囲より小さい盤面の値を、1 マスの盤面 = 下限になるよう、マス数に比例して下限へ寄せる。
+///
+/// 予測の木は見たことのない小ささを区別できず、1 マスの盤面にも ★1 の平均に近い値を返す。
+/// 9 マス以上の盤面の値は変えない。
+pub fn small_board_difficulty(clamped: f64, cells: i32) -> f64 {
+    if cells >= SMALL_BOARD_CELLS {
+        return clamped;
+    }
+    let weight = f64::from((cells - 1).max(0)) / f64::from(SMALL_BOARD_CELLS - 1);
+    DIFFICULTY_MIN + (clamped - DIFFICULTY_MIN) * weight
+}
+
 pub struct Rating {
     pub prediction: f64,
     pub difficulty_raw: f64,
@@ -62,6 +88,8 @@ pub struct Rating {
     pub old_hundredths: Option<i32>,
     pub human: LevelSummary,
     pub status: SolveStatus,
+    /// The human trace used for this rating, when requested and complete.
+    pub moves: Option<Vec<Move>>,
     solve_status: SolveStatus,
     solve_level: u8,
     board: [i32; 5],
@@ -78,7 +106,7 @@ pub fn rate(board: &Board) -> Result<Rating, String> {
             ..SolveOptions::default()
         },
     );
-    from_logic(board, &solve, true)
+    from_logic(board, &solve, true, false)
 }
 
 /// 解の判定までの結果。難易度は [`Judged::rate`] であとから測れる(画面は答えを先に出す)。
@@ -106,8 +134,22 @@ impl Judged {
     }
 
     pub fn rate(&self, board: &Board) -> Result<Option<Rating>, String> {
+        self.rate_internal(board, false)
+    }
+
+    pub fn rate_with_moves(&self, board: &Board) -> Result<Option<Rating>, String> {
+        self.rate_internal(
+            board,
+            matches!(self.solutions, Solutions::One)
+                && self.outcome.status == SolveStatus::Completed,
+        )
+    }
+
+    fn rate_internal(&self, board: &Board, keep_moves: bool) -> Result<Option<Rating>, String> {
         self.will_rate()
-            .then(|| from_logic(board, self.logic.as_ref().unwrap_or(&self.outcome), false))
+            .then(|| {
+                from_logic(board, self.logic.as_ref().unwrap_or(&self.outcome), false, keep_moves)
+            })
             .transpose()
     }
 }
@@ -122,7 +164,12 @@ pub fn judge_and_rate(
     Ok((judged.outcome, judged.solutions, rating))
 }
 
-fn from_logic(board: &Board, solve: &SolveOutcome, compare_old: bool) -> Result<Rating, String> {
+fn from_logic(
+    board: &Board,
+    solve: &SolveOutcome,
+    compare_old: bool,
+    keep_moves: bool,
+) -> Result<Rating, String> {
     let human = driver::run(board)?;
     let mut features = human.rating_features(board, HUMAN_NAMES);
 
@@ -151,8 +198,18 @@ fn from_logic(board: &Board, solve: &SolveOutcome, compare_old: bool) -> Result<
     features.extend(counts.clone());
     features.extend(counts.map(|count| count / total));
 
+    let packing: [f64; PACKING_NAMES.len()] = human.packing_features(board)?;
+    features.extend(packing);
+    let (stage_counts, levels): (_, [f64; NAMED_LEVEL_NAMES.len()]) =
+        human.named_features(board, &NAMED_STAGES);
+    features.extend(stage_counts);
+    features.extend(levels);
+
     let prediction = predict(&features);
-    let difficulty_raw = prediction.clamp(0.50, 5.49);
+    let difficulty_raw = small_board_difficulty(
+        prediction.clamp(DIFFICULTY_MIN, DIFFICULTY_MAX),
+        board.cols * board.rows,
+    );
     let difficulty_hundredths = (difficulty_raw * 100.0).round() as i32;
     Ok(Rating {
         prediction,
@@ -162,6 +219,7 @@ fn from_logic(board: &Board, solve: &SolveOutcome, compare_old: bool) -> Result<
             .then(|| puzsq_rating_hundredths(difficulty(board, solve))),
         human: human.level_summary(board),
         status: human.status,
+        moves: (keep_moves && human.status == SolveStatus::Completed).then_some(human.moves),
         solve_status: solve.status,
         solve_level: solve.level,
         board: board_fields,
@@ -209,5 +267,41 @@ impl Rating {
             old = old,
             diagnostic = diagnostic,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_cell_board_sits_at_the_floor() {
+        for value in [DIFFICULTY_MIN, 0.94, 2.0, DIFFICULTY_MAX] {
+            assert_eq!(small_board_difficulty(value, 1), DIFFICULTY_MIN);
+        }
+    }
+
+    #[test]
+    fn boards_of_nine_cells_or_more_are_unchanged() {
+        for cells in [9, 10, 16, 100, 2000] {
+            for value in [DIFFICULTY_MIN, 0.631_234_567_891_23, 1.47, 3.141_592_653_589_793, DIFFICULTY_MAX] {
+                assert_eq!(small_board_difficulty(value, cells).to_bits(), value.to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn small_boards_move_linearly_with_cells() {
+        // 5 マスはちょうど半分。
+        assert!((small_board_difficulty(1.50, 5) - 1.00).abs() < 1e-12);
+        let mut previous = DIFFICULTY_MIN;
+        for cells in 2..=SMALL_BOARD_CELLS {
+            let value = small_board_difficulty(1.50, cells);
+            assert!(value > previous && value <= 1.50, "{cells}: {value}");
+            previous = value;
+        }
+        assert_eq!(previous, 1.50);
+        // 下限の値はどの大きさでも下限のまま。
+        assert_eq!(small_board_difficulty(DIFFICULTY_MIN, 4), DIFFICULTY_MIN);
     }
 }

@@ -271,24 +271,48 @@ fn main() -> ExitCode {
 }
 
 fn human(args: &[String]) -> Result<i32, String> {
-    let [source] = args else {
-        return Err("usage: heyawake human <problem>".into());
-    };
-    let board = read_problem(source)?;
+    let mut source = None;
+    let mut moves_json = false;
+    let mut profile = false;
+    for arg in args {
+        match arg.as_str() {
+            "--moves-json" => moves_json = true,
+            "--profile" => profile = true,
+            value if !value.starts_with("--") && source.is_none() => source = Some(value),
+            _ => return Err("usage: heyawake human <problem> [--moves-json] [--profile]".into()),
+        }
+    }
+    let board = read_problem(source.ok_or("human needs a problem")?)?;
+    if profile {
+        heyawake_kit::profile::enable();
+    }
     let outcome = heyawake_kit::human::driver::run(&board)?;
     let summary = outcome.level_summary(&board);
-    println!(
-        "{{\"status\":\"{:?}\",\"summary\":{},\"moves\":[",
-        outcome.status,
-        summary.json()
-    );
-    for (index, step) in outcome.moves.iter().enumerate() {
-        if index != 0 {
-            println!(",");
+    if moves_json {
+        eprintln!("HUMAN {:?} {}", outcome.status, outcome.answer.unknown_count());
+        eprintln!("HUMAN_LEVELS {}", summary.json());
+        for (index, step) in outcome.moves.iter().enumerate() {
+            println!("{}", step.json(&board, index + 1));
         }
-        print!("{}", step.json(&board, index + 1));
+    } else {
+        println!(
+            "{{\"status\":\"{:?}\",\"summary\":{},\"moves\":[",
+            outcome.status,
+            summary.json()
+        );
+        for (index, step) in outcome.moves.iter().enumerate() {
+            if index != 0 {
+                println!(",");
+            }
+            print!("{}", step.json(&board, index + 1));
+        }
+        println!("]}}");
     }
-    println!("]}}");
+    if profile {
+        for row in heyawake_kit::profile::report() {
+            eprintln!("WORK {} {} {}", row.name, row.calls, row.nanos);
+        }
+    }
     Ok(match outcome.status {
         SolveStatus::Broken => 1,
         SolveStatus::Stopped => 2,

@@ -45,6 +45,7 @@ mod memo;
 mod penalty;
 pub(crate) use penalty::{penalty_rooms, RoomLedger};
 mod rows;
+pub(crate) mod u23;
 pub(crate) use memo::CaseRooms;
 
 /// 検証用: 使い回しの回数と、探索し直した結果と食い違った回数。
