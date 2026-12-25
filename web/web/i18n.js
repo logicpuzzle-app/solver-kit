@@ -669,6 +669,10 @@ export const I18N = {
     "ja": "端の小川",
     "en": "Edge Creek"
   },
+  "hw_top_region_penalty": {
+    "ja": "領域のペナルティ",
+    "en": "Region Penalty"
+  },
   "hw_top_short_read": {
     "ja": "短い読み {n} 巡",
     "en": "Short lookahead ({n} rounds)"
@@ -832,6 +836,10 @@ export const I18N = {
   "hw_explain_edge_creek": {
     "ja": "端の2部屋で足りない黒を内側の部屋で補います。その数で部屋の黒を使い切れば残りは白です。",
     "en": "The inner room must supply the black cells the two edge rooms cannot. If that uses its full clue, mark the rest white."
+  },
+  "hw_explain_region_penalty": {
+    "ja": "数字のある部屋をいくつかまとめた範囲で、黒マスを置く余裕（ペナルティ）を数えます。余裕を超える置き方はできないので、マスの色が決まります。",
+    "en": "Group several numbered rooms and count the penalty budget for placing black cells. A placement that exceeds the budget is impossible, so the cell must have the other color."
   },
   "hw_explain_short_read": {
     "ja": "仮定の印の置き方は {n} 巡以内に破綻します。残った置き方でマスの色が決まります。",

@@ -24,6 +24,8 @@ mod penalty;
 pub use penalty::Position as PenaltyPosition;
 mod branches;
 mod region;
+mod region_penalty;
+pub use region_penalty::{candidates_json as region_candidates_json, RegionOptions, RegionPenaltyInfo};
 mod reserved_cut;
 mod residual;
 mod rooms;
@@ -182,6 +184,7 @@ pub struct Move {
     broken_branches: Option<usize>,
     nested: Option<branches::nested::Proof>,
     penalty: Option<penalty::Proof>,
+    region_penalty: Option<region_penalty::Proof>,
     maximum: Option<maximum::Proof>,
     reserved_cut: Option<reserved_cut::Proof>,
     wall_proof: Option<window_wall::Proof>,
@@ -213,6 +216,7 @@ impl Move {
             broken_branches: None,
             nested: None,
             penalty: None,
+            region_penalty: None,
             maximum: None,
             reserved_cut: None,
             wall_proof: None,
@@ -221,6 +225,10 @@ impl Move {
             needed_proof: None,
             strip_proof: None,
         }
+    }
+
+    pub fn region_penalty_info(&self, board: &Board) -> Option<RegionPenaltyInfo> {
+        self.region_penalty.as_ref().map(|proof| proof.info(board))
     }
 
     pub fn stage(&self) -> &'static str {
@@ -247,6 +255,7 @@ impl Move {
             river::TRANSVERSE => "HRt",
             river::GROUND => "HRg",
             river::CREEK => "HRe",
+            region_penalty::FIRST..=region_penalty::LAST => ["HQ0", "HQ1", "HQ2", "HQ3"][self.stage - region_penalty::FIRST],
             region::NEEDED_STAGE => "HN1+2",
             region::STRIP_STAGE => "HN3",
             _ => ROOT_NAMES[self.stage],
@@ -343,6 +352,9 @@ impl Move {
         if let Some(proof) = &self.penalty {
             extra.push_str(&proof.json(board));
         }
+        if let Some(proof) = &self.region_penalty {
+            extra.push_str(&proof.json(board));
+        }
         if let Some(proof) = &self.maximum {
             extra.push_str(&proof.json());
         }
@@ -432,6 +444,7 @@ pub(crate) struct Options {
     pub nested_budget: Option<usize>,
     pub nested_near: bool,
     pub penalty: PenaltyPosition,
+    pub region_penalty: RegionOptions,
     pub maximum_slack: Option<MaximumSlack>,
     pub maximum_at: MaximumPosition,
     pub residual_rank: ResidualRank,
@@ -456,6 +469,7 @@ impl Default for Options {
             nested_budget: None,
             nested_near: false,
             penalty: PenaltyPosition::Off,
+            region_penalty: RegionOptions::default(),
             maximum_slack: None,
             maximum_at: MaximumPosition::Early,
             residual_rank: ResidualRank::Shape,
@@ -483,7 +497,11 @@ pub struct Outcome {
 }
 
 pub fn run(board: &Board) -> Result<Outcome, String> {
-    run_with_options(board, crate::rating::human_options())
+    run_with_region(board, RegionOptions::default())
+}
+
+pub fn run_with_region(board: &Board, region_penalty: RegionOptions) -> Result<Outcome, String> {
+    run_with_options(board, Options { region_penalty, ..crate::rating::human_options() })
 }
 
 fn run_with_options(board: &Board, options: Options) -> Result<Outcome, String> {
@@ -565,6 +583,7 @@ struct Driver<'a> {
     penalty_counts: penalty::Counts,
     work: budget::Budget,
     rivers: Option<river::Geometry>,
+    region_penalty: Option<region_penalty::Regions>,
 }
 
 impl<'a> Driver<'a> {
@@ -586,6 +605,7 @@ impl<'a> Driver<'a> {
             penalty_counts: penalty::Counts::default(),
             work: budget::Budget::new(options),
             rivers: None,
+            region_penalty: None,
         }
     }
 
@@ -672,6 +692,9 @@ impl<'a> Driver<'a> {
                 return Ok(Some(step));
             }
         }
+        if self.options.region_penalty == RegionOptions::Enabled {
+            if let Some(step) = self.region_penalty(answer)? { return Ok(Some(step)); }
+        }
         if let Some(step) = self.branch_move(answer, stop)? {
             return Ok(Some(step));
         }
@@ -735,6 +758,10 @@ impl<'a> Driver<'a> {
         self.work.probe("HM", || {
             maximum::next(self.board, answer, &self.rooms.clues, slack, stage)
         })
+    }
+
+    fn region_penalty(&mut self, answer: &AnswerModel) -> Probe {
+        probe("HQ", || self.region_penalty.get_or_insert_with(|| region_penalty::Regions::new(self.board)).next(answer))
     }
 
     fn penalty(&mut self, answer: &AnswerModel, stop: usize) -> Probe {

@@ -2,7 +2,7 @@
 """解くところがない盤面の候補を作る(学習の錨にする)。
 
 どの部屋も「数字 0 の長方形」か「数字 1 の 1 マス」で、部屋の数字だけで全マスが決まる盤面。
-難易度 v9 の 192 特徴は `heyawake rate --tsv <この出力> --features` で取得する。
+難易度 v10 の 193 特徴は `heyawake rate --tsv <この出力> --features` で取得する。
 `train_rating.py --anchors` は、その結果から規則に合う候補 619 個を選ぶ。
 
   python3 tools/trivial_boards.py > candidates.tsv

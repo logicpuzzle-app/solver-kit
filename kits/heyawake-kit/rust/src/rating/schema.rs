@@ -150,7 +150,7 @@ pub(super) const PACKING_NAMES: &[&str] = &[
     "n_packing_slack1",
     "n_packing_slack2",
 ];
-pub(super) const NAMED_STAGES: [&str; 8] = ["HVa", "HVz", "HVb", "HVc", "HVd", "HRt", "HRg", "HRe"];
+pub(super) const NAMED_STAGES: [&str; 9] = ["HVa", "HVz", "HVb", "HVc", "HVd", "HRt", "HRg", "HRe", "HQ"];
 pub(super) const NAMED_LEVEL_NAMES: &[&str] = &[
     "named_level_max",
     "named_level_ge5",

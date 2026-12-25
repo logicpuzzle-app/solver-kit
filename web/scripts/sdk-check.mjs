@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.14.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.15.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -304,12 +304,12 @@ try {
     const wacky = await evaluate("sdk.solve('https://puzz.link/p?heyawacky/6/6/aa66aapv0fu0g2i3k')");
     const plain = await evaluate("sdk.solve('https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k')");
     assert.equal(wacky.kind, "heyawake"); assert.equal(wacky.status, plain.status); assert.equal(wacky.rating, plain.rating);
-    assert.equal(plain.difficultyVersion, 9);
-    assert.equal(plain.rating, 2.23);
+    assert.equal(plain.difficultyVersion, 10);
+    assert.equal(plain.rating, 2.24);
     assert.deepEqual(plain.raw.top_technique, {level: 2, key: "standard", extent: 6});
     const easyHeyawake = await evaluate("sdk.solve('p?heyawake/2/1/00')");
     contract(easyHeyawake, "heyawake");
-    assert.equal(easyHeyawake.difficultyVersion, 9);
+    assert.equal(easyHeyawake.difficultyVersion, 10);
     // 1 部屋で数字 0 の盤面は解くところがないので、下限(1.00)になる。
     assert.equal(easyHeyawake.rating, 1.00);
     assert.deepEqual(easyHeyawake.raw.top_technique, {level: 1, key: "basic", extent: 0});

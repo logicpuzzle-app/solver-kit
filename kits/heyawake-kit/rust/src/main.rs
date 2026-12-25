@@ -30,6 +30,11 @@ fn run(args: &[String]) -> Result<i32, String> {
     match args.first().map(String::as_str).unwrap_or("") {
         "rate" => rate_cli::run(&args[1..]),
         "human" => human(&args[1..]),
+        "region-candidates" => {
+            let board = read_problem(args.get(1).ok_or("region-candidates needs a problem")?)?;
+            println!("{}", heyawake_kit::human::driver::region_candidates_json(&board));
+            Ok(0)
+        }
         "show" => {
             let board = read_problem(args.get(1).ok_or("show needs a problem")?)?;
             print!("{}", format_board(&board));
@@ -273,8 +278,10 @@ fn main() -> ExitCode {
 fn human(args: &[String]) -> Result<i32, String> {
     let mut source = None;
     let mut moves_json = false;
+    let mut region = heyawake_kit::human::driver::RegionOptions::default();
     let mut profile = false;
     for arg in args {
+        if region.parse(arg)? { continue; }
         match arg.as_str() {
             "--moves-json" => moves_json = true,
             "--profile" => profile = true,
@@ -286,7 +293,7 @@ fn human(args: &[String]) -> Result<i32, String> {
     if profile {
         heyawake_kit::profile::enable();
     }
-    let outcome = heyawake_kit::human::driver::run(&board)?;
+    let outcome = heyawake_kit::human::driver::run_with_region(&board, region)?;
     let summary = outcome.level_summary(&board);
     if moves_json {
         eprintln!("HUMAN {:?} {}", outcome.status, outcome.answer.unknown_count());

@@ -46,10 +46,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('actual', type=Path, help='rate --tsv output whose id matches the reference row id')
     parser.add_argument('reference', type=Path, help='reference JSONL.GZ (id, difficulty, rating, max_level, top)')
-    parser.add_argument('--python', type=Path, help='v9-python.npz from train_rating.py; requires --features')
+    parser.add_argument('--python', type=Path, help='v10-python.npz from train_rating.py; requires --features')
     parser.add_argument('--anchors', type=Path, help='候補の rate --features JSONL または JSONL.GZ')
     parser.add_argument('--trace', type=Path,
-                        help='追加したレベル特徴を照合する手順の JSONL または JSONL.GZ (id, moves)')
+                        help='手筋のレベルと HQ の回数を照合する手順の JSONL または JSONL.GZ (id, moves)')
     parser.add_argument('--retrained', action='store_true',
                         help='学習し直したあと。基準の difficulty とは比べず、--python の予測とだけ比べる')
     args = parser.parse_args()
@@ -73,12 +73,13 @@ def main():
             traces = by_id(trace)
         if rows.keys() != traces.keys():
             raise SystemExit('Different IDs in the rate output and traces')
-        level_mismatches = Counter(dict.fromkeys(NAMED_LEVEL_NAMES, 0))
+        level_mismatches = Counter(dict.fromkeys((*NAMED_LEVEL_NAMES, 'n_HQ'), 0))
         for row_id, row in rows.items():
             if len(row['features']) != FEATURE_COUNT:
                 raise SystemExit(f'Expected {FEATURE_COUNT} features per board')
-            counted = move_features(m for m in traces[row_id]['moves'] if m['stage'] in NAMED_TECHNIQUES)
-            for name, value in zip(NAMED_LEVEL_NAMES, row['features'][-len(NAMED_LEVEL_NAMES):]):
+            counted = move_features(m for m in traces[row_id]['moves']
+                                    if m['stage'] in NAMED_TECHNIQUES or m['stage'].startswith('HQ'))
+            for name, value in zip((*NAMED_LEVEL_NAMES, 'n_HQ'), row['features'][-3:]):
                 level_mismatches[name] += value != counted.get(name, 0)
         result['named_level_mismatches'] = level_mismatches
         passed &= not any(level_mismatches.values())
@@ -115,7 +116,7 @@ def main():
             anchors = by_id(actual)
         result['anchors'] = len(anchor_ids)
         result['anchors_off_floor'] = sum(anchors[row_id]['rating'] != 1.00 for row_id in anchor_ids)
-        result['anchors_with_named_levels'] = sum(any(row[-len(NAMED_LEVEL_NAMES):]) for row in anchor_x)
+        result['anchors_with_named_levels'] = sum(any(row[-3:]) for row in anchor_x)
         passed &= result['anchors_off_floor'] == result['anchors_with_named_levels'] == 0
         if args.python:
             with np.load(args.python) as python:

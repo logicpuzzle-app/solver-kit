@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v9 モデルと照合用の Python 予想を作る。"""
+"""v10 モデルと照合用の Python 予想を作る。"""
 import argparse
 import csv
 import gzip
@@ -162,7 +162,7 @@ def main():
     pred = model.predict(x)
     anchor_pred = model.predict(anchor_x)
     print(f'{len(ids)} 問 + 解くところがない盤面 {len(anchor_ids)} 個、{x.shape[1]} 特徴、{trees} 木、{nodes} ノードを出力', flush=True)
-    np.savez_compressed(args.output / 'v9-python.npz', ids=ids, x=x, pred=pred, mono=mono,
+    np.savez_compressed(args.output / 'v10-python.npz', ids=ids, x=x, pred=pred, mono=mono,
                         anchor_ids=anchor_ids, anchor_x=anchor_x, anchor_pred=anchor_pred)
     summary = dict(sklearn=sklearn.__version__, rows=len(x), anchors=len(anchor_ids), anchor_target=args.anchor_target,
                    anchor_prediction=dict(min=float(anchor_pred.min()), mean=float(anchor_pred.mean()),
@@ -170,7 +170,7 @@ def main():
                    features=x.shape[1],
                    trees=trees, nodes=nodes, monotonicity=monotonicity(
                        model, np.vstack([x, anchor_x]), mono, np.concatenate([pred, anchor_pred])))
-    (args.output / 'v9-training.json').write_text(json.dumps(summary, indent=2) + '\n')
+    (args.output / 'v10-training.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(json.dumps(summary['monotonicity']), flush=True)
 
 

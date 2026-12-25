@@ -1,11 +1,14 @@
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 
 use heyawake_kit::rating;
+use heyawake_kit::human::driver::RegionOptions;
 
 pub(crate) fn run(args: &[String]) -> Result<i32, String> {
     let mut features = false;
+    let mut region = RegionOptions::default();
     let mut operands = Vec::new();
     for arg in args {
+        if region.parse(arg)? { continue; }
         match arg.as_str() {
             "--features" => features = true,
             _ => operands.push(arg.as_str()),
@@ -44,10 +47,10 @@ pub(crate) fn run(args: &[String]) -> Result<i32, String> {
                 };
                 let board = heyawake_kit::puzzlink::decode_url(code.trim())
                     .map_err(|error| format!("rate: TSV {} 行目: {error}", number + 2))?;
-                write_row(&board, Some(id), features, &mut stdout)?;
+                write_row(&board, Some(id), features, region, &mut stdout)?;
             }
         }
-        [source] => write_row(&super::read_problem(source)?, None, features, &mut stdout)?,
+        [source] => write_row(&super::read_problem(source)?, None, features, region, &mut stdout)?,
         _ => {
             return Err("usage: heyawake rate <problem> | rate --tsv <file|-> [--features]".into())
         }
@@ -60,8 +63,9 @@ fn write_row(
     board: &heyawake_kit::board::Board,
     id: Option<&str>,
     features: bool,
+    region: RegionOptions,
     mut output: impl Write,
 ) -> Result<(), String> {
-    writeln!(output, "{}", rating::rate(board)?.json(id, features))
+    writeln!(output, "{}", rating::rate_with_region(board, region)?.json(id, features))
         .map_err(|error| error.to_string())
 }

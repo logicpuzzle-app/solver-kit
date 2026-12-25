@@ -132,6 +132,7 @@ impl Move {
             "H9" => (8, 0, "全体の読み", "whole_board"),
             "HM" => (9, 0, "大部屋の最大充填", "max_packing"),
             "HP" => (9, 0, "余裕値の勘定", "slack"),
+            "HQ" => (self.level.expect("region penalty level"), 0, "領域のペナルティ", "region_penalty"),
             "HX" => (10, 0, "借り(手筋で進めず)", "borrowed"),
             _ => unreachable!("unknown human stage {stage}"),
         };
@@ -218,7 +219,9 @@ impl Outcome {
         let mut max_level = 0;
         let mut level_ge5 = 0;
         for step in &self.moves {
-            if let Some(column) = stages.iter().position(|&stage| stage == step.stage()) {
+            let stage = step.stage();
+            let family = if stage.starts_with("HQ") { "HQ" } else { stage };
+            if let Some(column) = stages.iter().position(|&stage| stage == family) {
                 counts[column] += 1.0;
                 let level = step.rated_technique(board).0;
                 max_level = max_level.max(level);
@@ -250,6 +253,7 @@ impl Outcome {
         let mut slack_cache = HashMap::new();
         for step in &self.moves {
             let stage = step.stage();
+            if stage.starts_with("HQ") { continue; }
             let family = match stage {
                 "HN1+2" => "HN1",
                 "HN3" | "HNs" | "H2T" => stage,

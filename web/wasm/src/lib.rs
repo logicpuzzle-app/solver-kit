@@ -953,6 +953,8 @@ struct HeyawakeStep {
     rounds: Option<usize>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     borrowed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region_penalty: Option<serde_json::Value>,
 }
 
 fn heyawake_steps(
@@ -984,7 +986,10 @@ fn heyawake_steps(
                 .region_windows()
                 .flat_map(|id| board.windows()[id].iter().copied())
                 .collect();
-            let seed = if windows.is_empty() {
+            let region = step.region_penalty_info(board);
+            let seed = if let Some(info) = &region {
+                Some(HeyawakeSeed::Window(info.cells.clone()))
+            } else if windows.is_empty() {
                 match step.seed() {
                     Seed::Room(room) => Some(HeyawakeSeed::Room(
                         board
@@ -1033,6 +1038,10 @@ fn heyawake_steps(
                 assume: colours(assumption),
                 rounds,
                 borrowed: key == "borrowed",
+                region_penalty: region.map(|info| serde_json::json!({
+                    "cells": info.cells, "room_count": info.room_count,
+                    "P": info.p, "N": info.n, "rest": info.rest, "reasons": info.reasons
+                })),
             }
         })
         .collect()
@@ -1279,11 +1288,31 @@ mod tests {
         assert_eq!(result["kind"], "heyawake");
         assert_eq!(result["status"], "COMPLETED");
         assert_eq!(result["level"], 5);
-        assert_eq!(result["difficulty_version"], 9);
-        assert_eq!(result["rating_hundredths"], 173);
+        assert_eq!(result["difficulty_version"], 10);
+        assert_eq!(result["rating_hundredths"], 174);
         assert_eq!(result["top_technique"], serde_json::json!({
             "level": 2, "key": "standard", "extent": 6
         }));
+    }
+
+    #[test]
+    fn heyawake_region_penalty_step_describes_the_region() {
+        // A randomly generated, self-authored board with a region penalty move.
+        let result: serde_json::Value = serde_json::from_str(
+            &solve_heyawake("heyawake/5/5/h760ffgv12g01202").unwrap(),
+        ).unwrap();
+        assert_eq!(result["solutions"], "1");
+        let step = result["steps"].as_array().unwrap().iter()
+            .find(|step| step["key"] == "region_penalty").unwrap();
+        assert_eq!(step["level"], 4);
+        assert_eq!(step["cells"], serde_json::json!([[0, 4, 1]]));
+        let region = &step["region_penalty"];
+        assert_eq!(region["room_count"], 4);
+        assert_eq!(region["P"], 13);
+        assert_eq!(region["N"], 6);
+        assert_eq!(region["rest"], 1);
+        assert_eq!(region["reasons"], serde_json::json!(["lines"]));
+        assert_eq!(step["seed"]["window"], region["cells"]);
     }
 
     #[test]

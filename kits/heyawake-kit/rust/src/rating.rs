@@ -1,11 +1,11 @@
-//! v9 difficulty from a fixed human trace and the kit's solve features.
+//! v10 difficulty from a fixed human trace and the kit's solve features.
 
 use std::collections::BTreeMap;
 
 use crate::board::Board;
 use crate::difficulty::{difficulty, puzsq_rating_hundredths};
 use crate::human::attribute::json_string;
-use crate::human::driver::{self, BranchReading, LevelSummary, MaximumSlack, Move, PenaltyPosition};
+use crate::human::driver::{self, BranchReading, LevelSummary, MaximumSlack, Move, PenaltyPosition, RegionOptions};
 use crate::solver::{
     judge_with_logic, run_all, Solutions, SolveOptions, SolveOutcome, SolveStatus,
 };
@@ -99,6 +99,10 @@ pub struct Rating {
 }
 
 pub fn rate(board: &Board) -> Result<Rating, String> {
+    rate_with_region(board, RegionOptions::default())
+}
+
+pub fn rate_with_region(board: &Board, region: RegionOptions) -> Result<Rating, String> {
     let solve = run_all(
         board,
         SolveOptions {
@@ -106,7 +110,7 @@ pub fn rate(board: &Board) -> Result<Rating, String> {
             ..SolveOptions::default()
         },
     );
-    from_logic(board, &solve, true, false)
+    from_logic(board, &solve, true, false, region)
 }
 
 /// 解の判定までの結果。難易度は [`Judged::rate`] であとから測れる(画面は答えを先に出す)。
@@ -148,7 +152,7 @@ impl Judged {
     fn rate_internal(&self, board: &Board, keep_moves: bool) -> Result<Option<Rating>, String> {
         self.will_rate()
             .then(|| {
-                from_logic(board, self.logic.as_ref().unwrap_or(&self.outcome), false, keep_moves)
+                from_logic(board, self.logic.as_ref().unwrap_or(&self.outcome), false, keep_moves, RegionOptions::default())
             })
             .transpose()
     }
@@ -169,8 +173,9 @@ fn from_logic(
     solve: &SolveOutcome,
     compare_old: bool,
     keep_moves: bool,
+    region: RegionOptions,
 ) -> Result<Rating, String> {
-    let human = driver::run(board)?;
+    let human = driver::run_with_region(board, region)?;
     let mut features = human.rating_features(board, HUMAN_NAMES);
 
     let clued = board.clue_rooms();
@@ -202,8 +207,10 @@ fn from_logic(
     features.extend(packing);
     let (stage_counts, levels): (_, [f64; NAMED_LEVEL_NAMES.len()]) =
         human.named_features(board, &NAMED_STAGES);
-    features.extend(stage_counts);
+    // Preserve the existing feature order: eight counts, two levels, then HQ.
+    features.extend(&stage_counts[..stage_counts.len() - 1]);
     features.extend(levels);
+    features.push(stage_counts[stage_counts.len() - 1]);
 
     let prediction = predict(&features);
     let difficulty_raw = small_board_difficulty(

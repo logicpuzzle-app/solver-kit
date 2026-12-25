@@ -1,4 +1,4 @@
-"""難易度 v9 の手順特徴と手筋の表示名。"""
+"""難易度 v10 の手順特徴と手筋の表示名。"""
 import functools
 
 
@@ -78,9 +78,10 @@ NAMED_TECHNIQUES = {
     'HRt': '川の伝播',
     'HRg': '角の川定理',
     'HRe': '端の小川',
+    'HQ': '領域のペナルティ',
 }
 NAMED_LEVEL_NAMES = ('named_level_max', 'named_level_ge5')
-FEATURE_COUNT = 192
+FEATURE_COUNT = 193
 
 
 def move_features(moves):
@@ -100,6 +101,8 @@ def move_features(moves):
 
     for move in moves:
         stage = move['stage']
+        if stage.startswith('HQ'):
+            stage = 'HQ'
         family = stage[:3] if stage.startswith('H1') else stage[:2]
         if stage in NAMED_TECHNIQUES:
             add(f'n_{stage}')
@@ -161,6 +164,8 @@ def top(move):
     stage = move['stage']
     family = stage[:2]
     rounds = move.get('rounds') or 1
+    if family == 'HQ':
+        return move['level'], 0, '領域のペナルティ'
     if stage in NAMED_TECHNIQUES:
         return move['level'], 0, NAMED_TECHNIQUES[stage]
     if family == 'H1':

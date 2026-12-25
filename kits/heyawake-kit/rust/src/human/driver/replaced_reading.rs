@@ -30,9 +30,12 @@ pub(super) fn assign(
     recent: &super::Colours,
     budget: &mut u64,
 ) {
-    let Some((base, _, _)) =
-        virtual_rooms::display(step.stage).or_else(|| river::display(step.stage))
-    else {
+    let (base, shape) = if step.region_penalty.is_some() {
+        let shape = step.level.expect("region penalty level");
+        (shape, shape)
+    } else if let Some((base, _, _)) = virtual_rooms::display(step.stage).or_else(|| river::display(step.stage)) {
+        (base, river::shape_level(step.stage, base, step.context))
+    } else {
         return;
     };
     let reading = crate::profile::measure("replaced_reading", || {
@@ -47,7 +50,6 @@ pub(super) fn assign(
     });
     *budget = budget.saturating_sub(reading.work);
     step.replaced_reading = Some(reading);
-    let shape = river::shape_level(step.stage, base, step.context);
     step.level = Some(if reading.reached {
         shape.max(base).max(reading.level.saturating_sub(1))
     } else {
@@ -75,6 +77,7 @@ fn replay(
         Options {
             budget: Some(work),
             move_budget: None,
+            region_penalty: super::RegionOptions::Off,
             ..options
         },
     );
