@@ -135,13 +135,13 @@ export function fallbackReason(result) {
   if (raw.solutions !== "1") return null;
   // Sudoku fills the remaining cells by assumptions, so its board is already complete.
   if (raw.kind === "sudoku") return Array.isArray(raw.solution) && raw.solution.every(Boolean) ? null : "incomplete";
-  // Star Battle counts the full answer before rating; unsolved describes only the technique pass.
-  return raw.unknown > 0 || (raw.kind !== "star_battle" && raw.unsolved > 0) || raw.status === "STOPPED" ? "incomplete" : null;
+  // Star Battle and Nurimisaki count the full answer before rating; unsolved describes only the technique pass.
+  return raw.unknown > 0 || (!["star_battle", "nurimisaki"].includes(raw.kind) && raw.unsolved > 0) || raw.status === "STOPPED" ? "incomplete" : null;
 }
 
-// Keep the cspuz example for Heyawake and the common marks for Hashiwokakero and Star Battle when the kit finds several answers.
+// Keep the cspuz example for Heyawake and the common marks for Hashiwokakero, Star Battle and Nurimisaki when the kit finds several answers.
 export function multipleReason(result, kind) {
-  return ["heyawake", "hashi", "star_battle"].includes(kind) && result.status === "ok" && result.raw.solutions === "2+" ? "multiple" : null;
+  return ["heyawake", "hashi", "star_battle", "nurimisaki"].includes(kind) && result.status === "ok" && result.raw.solutions === "2+" ? "multiple" : null;
 }
 
 export function shouldFallback(result) {
@@ -152,6 +152,29 @@ export function shouldFallback(result) {
 export function mergeFallback(result, fallback, reason) {
   if (fallback.status !== "ok") return reason === "undetermined" ? { ...fallback, engine: "cspuz-fallback" } : result;
   if (reason === "failed") return { ...fallback, engine: "cspuz-fallback" };
+  if (reason === "undetermined" && result.raw.kind === "nurimisaki") {
+    const raw = { ...result.raw, solutions: fallback.solutions, rating_pending: false };
+    const clearRating = () => Object.assign(raw, {
+      rating_hundredths: null, top_technique: null, tier: null, step_count: null,
+      unsolved: null, techniques: null, steps: null,
+    });
+    if (fallback.solutions === "1" && fallback.answerKind === "full") {
+      const board = fallback.raw.board;
+      const black = board.data.filter(cell => cell.item === "fill")
+        .map(cell => (cell.y - 1) / 2 * board.width + (cell.x - 1) / 2)
+        .sort((a, b) => a - b);
+      // The cspuz uniqueness verdict also verifies the technique solver's completed board.
+      if (raw.black.length && (raw.black.length !== black.length ||
+          raw.black.some((cell, i) => cell !== black[i]))) {
+        clearRating();
+        raw.black = black;
+      } else if (!raw.black.length) raw.black = black;
+      return { ...result, raw: { ...raw, status: "COMPLETED", unknown: 0 } };
+    }
+    clearRating();
+    return { ...fallback, engine: "cspuz-fallback",
+      raw: { ...raw, ...fallback.raw, black: [], unknown: 1 } };
+  }
   if (reason === "incomplete") {
     return fallback.solutions === "1" && fallback.answerKind === "full"
       ? { ...result, raw: { ...result.raw, fallback: fallback.raw } } : result;

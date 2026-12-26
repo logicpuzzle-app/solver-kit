@@ -15,7 +15,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
   const renderers = {
     sudoku: sudokuSVG, slitherlink: slitherSVG, yajilin: yajilinSVG,
     nurikabe: nurikabeSVG, akari: akariSVG, masyu: masyuSVG, numlin: numlinSVG,
-    heyawake: heyawakeSVG, hashi: hashiSVG, star_battle: starbattleSVG,
+    heyawake: heyawakeSVG, hashi: hashiSVG, star_battle: starbattleSVG, nurimisaki: nurimisakiSVG,
   };
   const render = renderers[raw.kind];
   if (typeof render !== "function" || !Object.hasOwn(renderers, raw.kind)) return null;
@@ -27,7 +27,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
     yajilin: ["clues", "blacks", "hlines", "vlines"], nurikabe: ["clues", "blacks", "whites"],
     akari: ["cells", "lit", "empties", "lamps"], masyu: ["whites", "blacks", "hlines", "vlines"],
     numlin: ["clues"], heyawake: ["vborders", "hborders", "clues", "blacks", "whites"],
-    hashi: ["islands", "bridges"], star_battle: ["rooms", "stars"],
+    hashi: ["islands", "bridges"], star_battle: ["rooms", "stars"], nurimisaki: ["clues", "black"],
   };
   if (!arrays[raw.kind].every(key => Array.isArray(raw[key]))) return null;
   if (raw.kind === "numlin" && raw.answer &&
@@ -38,7 +38,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
     if (text != null) el.textContent = text;
     return el;
   };
-  const progressFor = { heyawake: heyawakeProgress, hashi: hashiProgress, star_battle: starbattleProgress }[raw.kind];
+  const progressFor = { heyawake: heyawakeProgress, hashi: hashiProgress, star_battle: starbattleProgress, nurimisaki: nurimisakiProgress }[raw.kind];
   const progress = progressFor && Array.isArray(raw.steps) &&
     Number.isInteger(step) && step >= 0 && step <= raw.steps.length
     ? progressFor(raw.steps, step, recentFrom) : null;
@@ -668,6 +668,87 @@ function starbattleSVG(r, svgEl, _labels, _doc, progress) {
         svg.append(svgEl("line", { x1: x * CELL, y1: (y + 1) * CELL, x2: (x + 1) * CELL, y2: (y + 1) * CELL, ...border }));
       }
     }
+  }
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "none", stroke: "#111", "stroke-width": 2.5 }));
+  return svg;
+}
+
+function nurimisakiProgress(steps, at, recentFrom) {
+  const marks = new Map();
+  for (let i = 0; i < at; i++) {
+    const step = steps[i];
+    const color = i === at - 1 ? "current" : i >= recentFrom && step.basic ? "recent" : null;
+    for (const cell of step.black) marks.set(cell, { black: true, color });
+    for (const cell of step.white) marks.set(cell, { black: false, color });
+  }
+  return { marks, current: steps[at - 1] };
+}
+
+function nurimisakiSVG(r, svgEl, _labels, _doc, progress) {
+  const w = r.cols * CELL, h = r.rows * CELL;
+  const svg = svgEl("svg", { viewBox: `-2 -2 ${w + 4} ${h + 4}`, width: Math.min(w, 480) });
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "#fff" }));
+  if (progress) svg.classList.add("hw-step-board");
+  const marks = progress?.marks ?? new Map(r.black.map(cell => [cell, { black: true }]));
+  const current = progress?.current;
+  const focus = new Set(current?.focus ?? []);
+  const assumed = new Set((current?.assumed ?? []).map(mark => mark.cell));
+  const chain = new Map((current?.chain ?? []).map(mark => [mark.cell, mark.black]));
+  const colors = {
+    current: "var(--hw-step-current-stroke, #2456d6)",
+    recent: "var(--hw-step-recent-stroke, #8aa0bb)",
+  };
+  const seed = "var(--hw-step-seed, #af6206)";
+  for (let i = 0; i < r.clues.length; i++) {
+    const x = i % r.cols * CELL, y = Math.floor(i / r.cols) * CELL;
+    const cx = x + CELL / 2, cy = y + CELL / 2;
+    const mark = marks.get(i);
+    const clue = r.clues[i];
+    const isCurrent = mark?.color === "current";
+    if (isCurrent && !mark.black) {
+      svg.append(svgEl("rect", { x, y, width: CELL, height: CELL,
+        class: "hw-step-current", fill: "var(--hw-step-current-fill, #e3eeff)" }));
+    } else if (!isCurrent && focus.has(i) && !mark?.black) {
+      svg.append(svgEl("rect", { x, y, width: CELL, height: CELL,
+        class: "hw-step-seed", fill: seed, "fill-opacity": .15 }));
+    }
+    if (mark?.black) {
+      svg.append(svgEl("rect", { x, y, width: CELL, height: CELL,
+        fill: colors[mark.color] ?? "#111",
+        class: `hw-step-black${mark.color ? ` hw-step-${mark.color}` : ""}` }));
+      if (!isCurrent && focus.has(i)) {
+        svg.append(svgEl("rect", { x: x + 4, y: y + 4, width: CELL - 8, height: CELL - 8,
+          fill: "none", stroke: seed, "stroke-width": 2, class: "hw-step-seed" }));
+      }
+    } else if (mark && clue === -1) {
+      svg.append(svgEl("circle", { cx, cy, r: 2.5, fill: colors[mark.color] ?? "#888",
+        class: `hw-step-white${mark.color ? ` hw-step-${mark.color}` : ""}` }));
+    }
+    // What would follow from the assumption: drawn faintly, never as a decided mark.
+    const follow = isCurrent ? undefined : chain.get(i);
+    if (follow === true) {
+      svg.append(svgEl("rect", { x: x + 5, y: y + 5, width: CELL - 10, height: CELL - 10,
+        fill: "var(--hw-step-assume, #575079)", "fill-opacity": .35, class: "hw-step-chain hw-step-chain-black" }));
+    } else if (follow === false) {
+      svg.append(svgEl("circle", { cx, cy, r: 5, fill: "#fff",
+        stroke: "var(--hw-step-assume, #575079)", "stroke-width": 1.5, class: "hw-step-chain hw-step-chain-white" }));
+    }
+    if (assumed.has(i)) {
+      svg.append(svgEl("rect", { x: x + 3, y: y + 3, width: CELL - 6, height: CELL - 6,
+        fill: "none", stroke: isCurrent && mark.black ? "#fff" : "var(--hw-step-assume, #575079)", "stroke-width": 2,
+        "stroke-dasharray": "5 3", class: "hw-step-assumption" }));
+    }
+    if (clue >= 0) {
+      svg.append(svgEl("circle", { cx, cy, r: CELL * .35, fill: "none", stroke: "#111", "stroke-width": 1.5 }));
+      if (clue > 0) svg.append(svgEl("text", { x: cx, y: cy, "text-anchor": "middle",
+        "dominant-baseline": "central", fill: "#111" }, clue));
+    }
+  }
+  for (let x = 1; x < r.cols; x++) {
+    svg.append(svgEl("line", { x1: x * CELL, y1: 0, x2: x * CELL, y2: h, stroke: "#aaa", "stroke-width": 1 }));
+  }
+  for (let y = 1; y < r.rows; y++) {
+    svg.append(svgEl("line", { x1: 0, y1: y * CELL, x2: w, y2: y * CELL, stroke: "#aaa", "stroke-width": 1 }));
   }
   svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "none", stroke: "#111", "stroke-width": 2.5 }));
   return svg;

@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use masyu_kit::answer_methods::{AnswerMethods, Recorder};
 use masyu_kit::answer_model::AnswerModel;
 use masyu_kit::board::Board;
-use masyu_kit::difficulty::{difficulty, format_breakdown, puzsq_rating_hundredths};
+use masyu_kit::difficulty::{difficulty, format_breakdown};
 use masyu_kit::format::{format_answer, format_board};
 use masyu_kit::puzzlink::{decode_url, encode_code, encode_url};
 use masyu_kit::search::count_solutions_from;
@@ -76,8 +76,7 @@ fn cmd_solve(board: &Board, mut args: Vec<String>) -> Result<i32, String> {
         SolveStatus::Completed => "1".to_string(),
         SolveStatus::Broken => "0".to_string(),
         SolveStatus::Stopped => {
-            let found =
-                count_solutions_from(board, outcome.answer.clone(), 2, UNIQUENESS_NODES);
+            let found = count_solutions_from(board, outcome.answer.clone(), 2, UNIQUENESS_NODES);
             match (found.solutions.len(), found.aborted) {
                 (0, false) => "0".to_string(),
                 (1, false) => "1".to_string(),
@@ -101,7 +100,7 @@ fn cmd_solve(board: &Board, mut args: Vec<String>) -> Result<i32, String> {
     if unique {
         let score = difficulty(&outcome);
         println!("DP {}", score);
-        let rating = puzsq_rating_hundredths(score);
+        let rating = masyu_kit::rating::rating_hundredths(board, &outcome);
         println!("RATING {}.{:02}", rating / 100, rating % 100);
     } else {
         println!("DP -");
@@ -182,8 +181,41 @@ fn cmd_trace(board: &Board) -> Result<i32, String> {
     Ok(0)
 }
 
+/// 人が解く順の記録(human)か、難易度の特徴(features)を 1 行の JSON で出す。
+fn cmd_human(board: &Board, mut args: Vec<String>, features: bool) -> Result<i32, String> {
+    let mut options = masyu_kit::human::HumanOptions::default();
+    if let Some(n) = parse_value(&mut args, "--budget")? {
+        options.budget = n.max(0) as u64 * 1_000_000;
+    }
+    if !args.is_empty() {
+        return Err(format!("不明な引数: {}", args.join(" ")));
+    }
+    let human = masyu_kit::human::solve_human(board, &options);
+    if !features {
+        println!("{}", masyu_kit::human::to_json(board, &human));
+        return Ok(0);
+    }
+    let outcome = run_all(board, SolveOptions::default());
+    let values: Vec<String> = masyu_kit::rating::features(board, &outcome, &human)
+        .iter()
+        .map(|v| format!("{}", v))
+        .collect();
+    println!(
+        "{{\"status\":\"{:?}\",\"human\":\"{:?}\",\"work\":{},\"features\":[{}]}}",
+        outcome.status,
+        human.status,
+        human.work,
+        values.join(",")
+    );
+    Ok(0)
+}
+
 fn run(args: &[String]) -> Result<i32, String> {
-    let usage = "usage: masyu <show|solve|answer|trace> <URL or file> [options]";
+    let usage = "usage: masyu <show|solve|answer|trace|human|features> <URL or file> [options]";
+    if args.len() == 1 && args[0] == "feature-names" {
+        println!("{}", masyu_kit::rating::feature_names().join("\n"));
+        return Ok(0);
+    }
     if args.len() < 2 {
         return Err(usage.into());
     }
@@ -198,6 +230,8 @@ fn run(args: &[String]) -> Result<i32, String> {
         "solve" => cmd_solve(&board, rest),
         "answer" => cmd_answer(&board),
         "trace" => cmd_trace(&board),
+        "human" => cmd_human(&board, rest, false),
+        "features" => cmd_human(&board, rest, true),
         _ => Err(usage.into()),
     }
 }

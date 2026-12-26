@@ -3,7 +3,7 @@ name = "solver-wasm"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "puzz.link URL solver + difficulty rating (sudoku / yajilin / slitherlink / nurikabe / akari / masyu / heyawake / hashi / starbattle)"
+description = "puzz.link URL solver + difficulty rating (sudoku / yajilin / slitherlink / nurikabe / akari / masyu / heyawake / hashi / starbattle / nurimisaki)"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -21,6 +21,7 @@ masyu-kit = { path = "../../kits/masyu-kit/rust" }
 heyawake-kit = { path = "../../kits/heyawake-kit/rust" }
 hashi-kit = { path = "../../kits/hashi-kit/rust" }
 starbattle-kit = { path = "../../kits/starbattle-kit/rust" }
+nurimisaki-kit = { path = "../../kits/nurimisaki-kit/rust" }
 
 [profile.release]
 lto = true

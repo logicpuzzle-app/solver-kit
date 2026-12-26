@@ -19,9 +19,9 @@ use crate::techniques::small_loop_ban::small_loop_ban;
 use crate::techniques::white_neighbours::white_neighbours;
 
 /// 1 通りぶんの辺の割り当て。
-type Case = Vec<(usize, EdgeState)>;
+pub(crate) type Case = Vec<(usize, EdgeState)>;
 
-fn white_cases(board: &Board, cell: usize) -> Vec<Case> {
+pub(crate) fn white_cases(board: &Board, cell: usize) -> Vec<Case> {
     [RIGHT, DOWN]
         .iter()
         .filter_map(|&axis| {
@@ -44,7 +44,7 @@ fn white_cases(board: &Board, cell: usize) -> Vec<Case> {
         .collect()
 }
 
-fn black_cases(board: &Board, cell: usize) -> Vec<Case> {
+pub(crate) fn black_cases(board: &Board, cell: usize) -> Vec<Case> {
     let arm = |dir: usize| -> Option<Case> {
         let e1 = board.incident(cell)[dir];
         if e1 == NO_EDGE {

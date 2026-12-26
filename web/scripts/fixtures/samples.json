@@ -1,5 +1,5 @@
 {
-  "source": "\u753b\u9762\u306e\u4f8b\u984c\u3060\u3063\u305f\u3082\u306e(2026-12-20 \u306b\u753b\u9762\u304b\u3089\u5916\u3057\u305f)\u3002sudoku\u30fbyajilin\u30fbslither\u30fbakari\u30fbmashu \u306f\u81ea\u52d5\u751f\u6210\u307e\u305f\u306f\u5c0f\u3055\u306a\u624b\u4f5c\u308a\u306e\u76e4\u9762\u3002nurikabe \u306f \u30d1\u30ba\u30eb\u30b9\u30af\u30a8\u30a2 #374 by K.N.Y.\u3001numlin \u306e 20\u00d720 \u306f \u30d1\u30ba\u30eb\u30b9\u30af\u30a8\u30a2 #2592 by willow\u3002heyawake \u306f cspuz_core \u306e\u30c6\u30b9\u30c8\u76e4\u9762(MIT)\u3002hashi \u306f\u624b\u4f5c\u308a\u306e\u76e4\u9762\u3002",
+  "source": "\u753b\u9762\u306e\u4f8b\u984c\u3060\u3063\u305f\u3082\u306e(2026-12-20 \u306b\u753b\u9762\u304b\u3089\u5916\u3057\u305f)\u3002sudoku\u30fbyajilin\u30fbslither\u30fbakari\u30fbmashu \u306f\u81ea\u52d5\u751f\u6210\u307e\u305f\u306f\u5c0f\u3055\u306a\u624b\u4f5c\u308a\u306e\u76e4\u9762\u3002nurikabe \u306f \u30d1\u30ba\u30eb\u30b9\u30af\u30a8\u30a2 #374 by K.N.Y.\u3001numlin \u306e 20\u00d720 \u306f \u30d1\u30ba\u30eb\u30b9\u30af\u30a8\u30a2 #2592 by willow\u3002heyawake \u306f cspuz_core \u306e\u30c6\u30b9\u30c8\u76e4\u9762(MIT)\u3002hashi \u306f\u624b\u4f5c\u308a\u306e\u76e4\u9762\u3002 ぬりみさきは own.tsv・own-hard.tsv の自前の盤面と小さな検査用の手作り盤面。",
   "kit": {
     "sudoku": "https://puzz.link/p?sudoku/9/9/g8g2347g5g5i94g2i8i16h4j6g96g4g8g37g3j2h69i1i3g16i5g2g8593g7g",
     "yajilin": "https://puzz.link/p?yajilin/10/10/d21d40b10c21g30b1020b40c21b40v31d31b20e11f20a20e13f20b",
@@ -9,12 +9,19 @@
     "masyu": "https://puzz.link/p?mashu/10/10/0ii0000090iiii2j03o1ii000c00000j00",
     "heyawake": "https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k",
     "hashi": "https://puzz.link/p?hashi/5/5/3h42q12h2g22g",
-    "star_battle": "https://puzz.link/p?starbattle/7/7/1/0qo9h64ggcj2eehq38"
+    "star_battle": "https://puzz.link/p?starbattle/7/7/1/0qo9h64ggcj2eehq38",
+    "nurimisaki": "https://puzz.link/p?nurimisaki/5/5/5h.k.m.g3g2g.g"
   },
   "numlin": [
     "https://puzz.link/p?numlin/15/15/zg5do9-10n73h7l3h5jd4iaj-11q6hbz1k-10veap9ofm-11g6nfp8i1g2eh2ic4ici8gbw",
     "https://puzz.link/p?numlin/20/20/zzo12r3r1o4l2t5h6o7v8h8i7n9iapbcq5tdj3teqf-10pai9n-11i-10h-12veo4hdtfl-11obrcr-126zzo"
   ],
+  "nurimisaki": {
+    "hard": "https://puzz.link/p?nurimisaki/8/8/m.6g.g3l.i2h.g.x.l.h.g3j",
+    "wide": "https://puzz.link/p?nurimisaki/15/10/4i6i2i2g2g2g2h2h3g4k2zl6w2g.g3g3h.h2g4g4i7h.j3g2h2h3i3g3p2x9",
+    "multiple": "p?nurimisaki/2/2/j",
+    "none": "p?nurimisaki/1/1/1"
+  },
   "starbattle": {
     "k2": "https://puzz.link/p?starbattle/9/9/2/1188rllq4964iggp0jp59k8g4o0ovg",
     "multiple": "p?starbattle/4/4/1/000vvo",

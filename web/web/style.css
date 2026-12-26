@@ -267,12 +267,26 @@ footer a { color: inherit; }
   border: 2px solid var(--hw-step-recent-stroke);
   background: #fff;
 }
-#hw-steps.starbattle-steps .hw-legend-seed::before {
+#hw-steps.starbattle-steps .hw-legend-seed::before,
+#hw-steps.nurimisaki-steps .hw-legend-seed::before {
   border: 1px solid var(--hw-step-seed);
   background: color-mix(in srgb, var(--hw-step-seed) 15%, #fff);
 }
-#hw-steps.starbattle-steps .hw-legend-assume::before {
+#hw-steps.starbattle-steps .hw-legend-assume::before,
+#hw-steps.nurimisaki-steps .hw-legend-assume::before {
   border: 2px dashed var(--hw-step-assume);
   border-radius: 0;
   background: #fff;
+}
+
+#hw-steps.nurimisaki-steps .hw-legend-chain::before {
+  border: 1px solid #aaa;
+  border-radius: 0;
+  background: linear-gradient(color-mix(in srgb, var(--hw-step-assume) 35%, #fff) 0 0) center / 62% 62% no-repeat #fff;
+}
+.hw-step-legend li[hidden] { display: none; }
+
+#hw-steps.nurimisaki-steps .hw-legend-recent::before {
+  border: 2px solid var(--hw-step-recent-stroke);
+  background: var(--hw-step-recent-stroke);
 }

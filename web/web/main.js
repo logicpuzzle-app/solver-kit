@@ -202,15 +202,18 @@ async function solve(input) {
 
 function render(r) {
   lastResult = r;
-  stepBox.hidden = !["heyawake", "hashi", "star_battle"].includes(r.kind) || r.solutions !== "1" || !r.steps?.length;
+  stepBox.hidden = !["heyawake", "hashi", "star_battle", "nurimisaki"].includes(r.kind) || r.solutions !== "1" || !r.steps?.length;
   if (!stepBox.hidden) {
     const hashi = r.kind === "hashi";
     const starbattle = r.kind === "star_battle";
+    const nurimisaki = r.kind === "nurimisaki";
     stepBox.classList.toggle("hashi-steps", hashi);
     stepBox.classList.toggle("starbattle-steps", starbattle);
+    stepBox.classList.toggle("nurimisaki-steps", nurimisaki);
+    stepBox.querySelector(".hw-legend-chain").hidden = !nurimisaki;
     for (const key of ["current", "seed", "assume"]) {
       const item = stepBox.querySelector(`.hw-legend-${key}`);
-      item.dataset.i18n = `${starbattle ? "sb" : hashi && key !== "assume" ? "hashi" : "hw"}_step_${key}`;
+      item.dataset.i18n = `${nurimisaki ? key === "current" ? "hw" : key === "assume" ? "nurimisaki" : "sb" : starbattle ? "sb" : hashi && key !== "assume" ? "hashi" : "hw"}_step_${key}`;
       item.textContent = t(item.dataset.i18n);
     }
   }
@@ -224,6 +227,7 @@ function render(r) {
   else if (r.kind === "heyawake") renderHeyawake(r);
   else if (r.kind === "hashi") renderHashi(r);
   else if (r.kind === "star_battle") renderStarbattle(r);
+  else if (r.kind === "nurimisaki") renderNurimisaki(r);
   else if (r.kind === "numlin") renderNumlin(r);
   else renderYajilin(r);
   $("output").hidden = false;
@@ -720,6 +724,51 @@ function renderStarbattle(r) {
   ]);
 }
 
+function nurimisakiTechnique(technique) {
+  if (!technique) return null;
+  return lastResult.techniques?.find(info => info.id === (technique.id ?? technique.technique)) ?? technique;
+}
+
+function nurimisakiTopTechnique(technique) {
+  return nurimisakiTechnique(technique)?.[`name_${currentLang()}`] ?? null;
+}
+
+function renderNurimisaki(r) {
+  renderSteps(r);
+  let tone = "";
+  let label;
+  let rating = null;
+  const notes = [];
+  const top = nurimisakiTopTechnique(r.top_technique);
+  if (r.solutions === "0") {
+    tone = "bad"; label = t("none_short");
+  } else if (r.solutions === "2+") {
+    tone = "bad"; label = t("multiple_short");
+  } else if (r.solutions === "?") {
+    tone = "warn"; label = t("unrated");
+    notes.push(t("uniqueness_stopped"));
+  } else if (r.rating_pending || r.rating_stopped) {
+    label = t("unique_solution");
+    notes.push(t(r.rating_pending ? "rating_measuring" : "rating_stopped"));
+  } else {
+    rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
+    label = rating != null ? `★${starsOf(rating)}(${rating.toFixed(2)})` : t("unrated");
+    if (r.unsolved > 0) notes.push(t("nurimisaki_remaining", { n: r.unsolved }));
+    else if (top) notes.push(hardestTechnique(top));
+  }
+  verdict({ starCount: rating != null ? starsOf(rating) : null, label, sub: notes.join(" / "), tone, rating });
+  details([
+    [t("board"), `${r.cols}×${r.rows}`],
+    [t("nurimisaki_circle_count"), r.clues.filter(clue => clue >= 0).length],
+    [t("hardest_technique_label"), top ?? "—"],
+    [t("nurimisaki_tier"), r.tier ?? "—"],
+    [t("sb_step_count"), r.step_count ?? "—"],
+    [t("solution_count"), r.solutions],
+    [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
+    [t("engine"), "nurimisaki-kit"],
+  ]);
+}
+
 /**
  * へやわけ。黒マスは塗り、白と確定したマスは点、部屋の境界は太線。
  */
@@ -831,14 +880,35 @@ function starbattleStepDescription(step) {
   return parts.join(" ");
 }
 
+function nurimisakiStepDescription(step) {
+  if (!step) return t("nurimisaki_step_start");
+  const info = nurimisakiTechnique(step);
+  const black = step.black.length, white = step.white.length;
+  const key = black && white ? "nurimisaki_fix_both" : black
+    ? black === 1 ? "nurimisaki_fix_one_black" : "nurimisaki_fix_black"
+    : white === 1 ? "nurimisaki_fix_one_white" : "nurimisaki_fix_white";
+  const parts = [info[`text_${currentLang()}`]];
+  if (step.rounds && step.end && step.assumed.length) {
+    // A read: the dashed cells are tried in the colour that fails.
+    const what = t(step.assumed.length > 1 ? "nurimisaki_read_pair"
+      : step.assumed[0].black ? "nurimisaki_read_black" : "nurimisaki_read_white");
+    const frame = step.rounds > 1 ? "nurimisaki_read_rounds"
+      : step.chain.length ? "nurimisaki_read_next" : "nurimisaki_read_now";
+    parts.push(t(frame, { what, n: step.rounds, end: t(`nurimisaki_end_${step.end}`) }));
+  } else if (step.assumed.length) parts.push(t("nurimisaki_assume"));
+  parts.push(t(key, { black, white }));
+  return parts.join(" ");
+}
+
 function renderStepTypes(steps, kind) {
   const hashi = kind === "hashi";
   const starbattle = kind === "star_battle";
-  const technique = starbattle ? starbattleTopTechnique : hashi ? hashiTopTechnique : heyawakeTopTechnique;
-  const level = step => starbattle ? step.rank : hashi ? step.stars_hundredths ?? 0 : step.level;
+  const nurimisaki = kind === "nurimisaki";
+  const technique = nurimisaki ? nurimisakiTopTechnique : starbattle ? starbattleTopTechnique : hashi ? hashiTopTechnique : heyawakeTopTechnique;
+  const level = step => starbattle || nurimisaki ? step.rank : hashi ? step.stars_hundredths ?? 0 : step.level;
   const groups = new Map();
   for (const [i, step] of steps.entries()) {
-    const key = starbattle ? step.technique : hashi ? step.label : `${step.level}/${step.key}/${step.extent}`;
+    const key = starbattle || nurimisaki ? step.technique : hashi ? step.label : `${step.level}/${step.key}/${step.extent}`;
     if (!groups.has(key)) groups.set(key, { step, positions: [] });
     const group = groups.get(key);
     if (hashi && level(step) < level(group.step)) group.step = step;
@@ -867,12 +937,13 @@ function renderStep() {
   }
   const steps = lastResult.steps;
   const step = steps[stepAt - 1];
-  const position = t(lastResult.kind === "star_battle" ? "sb_step_position" : "hw_step_position", { at: stepAt, total: steps.length });
+  const position = t(["star_battle", "nurimisaki"].includes(lastResult.kind) ? "sb_step_position" : "hw_step_position", { at: stepAt, total: steps.length });
   const hashi = lastResult.kind === "hashi";
   const starbattle = lastResult.kind === "star_battle";
-  const name = step ? (starbattle ? starbattleTopTechnique(step) : hashi ? hashiTopTechnique(step) : heyawakeTopTechnique(step)) : hashi || starbattle ? t("problem") : "";
+  const nurimisaki = lastResult.kind === "nurimisaki";
+  const name = step ? (nurimisaki ? nurimisakiTopTechnique(step) : starbattle ? starbattleTopTechnique(step) : hashi ? hashiTopTechnique(step) : heyawakeTopTechnique(step)) : hashi || starbattle || nurimisaki ? t("problem") : "";
   $("hw-step-heading").textContent = name ? `${position}　${name}` : position;
-  $("hw-step-description").textContent = starbattle ? starbattleStepDescription(step) : hashi ? hashiStepDescription(step) : stepDescription(step);
+  $("hw-step-description").textContent = nurimisaki ? nurimisakiStepDescription(step) : starbattle ? starbattleStepDescription(step) : hashi ? hashiStepDescription(step) : stepDescription(step);
   stepRange.max = steps.length;
   stepRange.value = stepAt;
   stepRange.setAttribute("aria-valuetext", position);

@@ -1,0 +1,22 @@
+[package]
+name = "nurimisaki-kit"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Nurimisaki solving, step history and difficulty features"
+
+[lib]
+name = "nurimisaki_kit"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "nurimisaki"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1

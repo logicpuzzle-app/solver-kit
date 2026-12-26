@@ -1,6 +1,6 @@
 # solver-web — LogicPuzzle Solver
 
-puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解くツール。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトルは難易度も推定する。cspuz の141種は唯一性判定と解答に対応（上記9種を含む）。ナンバーリンクも解の有無・唯一性判定と解答図に対応。
+puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解くツール。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさきは難易度も推定する。cspuz の141種は唯一性判定と解答に対応（上記10種を含む）。ナンバーリンクも解の有無・唯一性判定と解答図に対応。
 
 - 本番: https://solver.logicpuzzle.app
   (App Hosting URL: https://solver--puzzle-square.asia-east1.hosted.app)
@@ -13,6 +13,7 @@ puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解く�
 - へやわけ: `kits/heyawake-kit`(難易度 v7)
 - 橋をかけろ: `kits/hashi-kit`(難易度 v2、[hashi-solver](https://github.com/mukki-kimukki/hashi-solver) by mukki の Rust 移植、MIT)
 - スターバトル: `kits/starbattle-kit`（難易度 v1）
+- ぬりみさき: `kits/nurimisaki-kit`（難易度 v1）
 - ナンバーリンク: cspuz_core fork の SAT cube-and-conquer / rowscan_dfs の Row-scan DFS(ともに MIT、難易度判定なし)
 - 一般パズル: cspuz_core（MIT、プリビルド済み wasm を共有）
 - 生成機能は初期スコープ外(エンジン側には存在する)
@@ -67,8 +68,14 @@ wasm は**ローカルでプリビルドしてコミットする**(App Hosting �
 
 ```
 cd wasm
-wasm-pack build --release --target web --out-dir ../web/pkg
+ROOT=$(git rev-parse --show-toplevel)
+RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup --remap-path-prefix=$ROOT=/solver-kit" \
+  wasm-pack build --release --target web --out-dir ../web/pkg
 ```
+
+`--remap-path-prefix` は、組んだ wasm に手元のフォルダーの絶対パスが文字列として残らないようにするための指定
+（`strings web/pkg/solver_wasm_bg.wasm | grep -c "$HOME"` が 0 になることを確かめる）。
+wasm-pack が `web/pkg` に作る `.gitignore` と `*.d.ts` は消す。
 
 ローカル確認:
 
@@ -190,13 +197,13 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.18.0"`）。1.18.0 でスターバトルが難易度・手順つきの `kit` になった。
+- `VERSION`: SDK のバージョン文字列（現在 `"1.20.0"`）。1.20.0 でぬりみさきが難易度・手順つきの `kit` になった。1.19.0 でましゅの難易度がモデル v3 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 3。引数と結果の形は同じ）。1.18.0 でスターバトルが難易度・手順つきの `kit` になった。
   1.17.1 で橋をかけろの判定が、全体がつながる場合を孤立としないようになった（引数と結果の形は同じ）。1.17.0 で橋をかけろの難易度が v2 になり、手順表示に対応した。1.16.0 で橋をかけろが難易度つきの `kit` になり、答えと解の数を先に渡すようになった。1.15.0 でへやわけの難易度が v10 になり、最高手筋と手順に「領域のペナルティ」（`region_penalty`）が加わった。1.14.0 でへやわけの難易度が v9 になり、最高手筋と手順に8つの手筋が加わった（結果の形は同じ）。1.13.0 でへやわけの難易度が v8 になった（結果の形は同じ）。1.12.0 でへやわけの難易度付き結果に `raw.steps` が加わった。1.11.0 でへやわけの難易度が v7 になり、最高手筋に「通れない窓」と「2 択の形」が加わった（結果の形は同じ）。1.10.0 でへやわけの難易度が v6 になり、最高手筋に「分断の予約」と「領域の勘定」が加わった（結果の形は同じ）。1.9.0 で `solve` に `onPartial` を足した（へやわけは答えと解の数を先に渡し、難易度はあとから。`onPartial` を渡さなければ結果は 1.8.0 と同じ）。1.8.0 でへやわけの難易度が v5 になった（結果の形は同じ）。1.7.0 で `supportedKind` が puzz.link の `heyawacky`(不定形へやわけ)にも `heyawake` を返すようになった（結果の形は同じ）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
   なった（それまでは `cspuz`。引数と結果の形は同じ）。1.4.0 でナンバーリンクの `engine: "auto"` が
   全サイズでハイブリッドになった（引数と結果の形は 1.3.0 と同じ。協調 SAT が解いたときは
   `raw.winner` が `"coop"` になる）。
 - `supportedKind(url)`: `sudoku` / `slitherlink` / `yajilin` / `nurikabe` / `akari` /
-  `masyu` / `heyawake` / `hashi` / `star_battle` / `numlin`、または生成一覧の `key`、未対応なら `null`。
+  `masyu` / `heyawake` / `hashi` / `star_battle` / `nurimisaki` / `numlin`、または生成一覧の `key`、未対応なら `null`。
   `key` は元ソースのモジュール名（例: `star_battle`、URL は `starbattle`）。
   種別の検出だけを行い、盤面のパース・解析は行わない。
   puzz.link URL と `p?kind/...`・クエリ部分を受け付ける。
@@ -207,7 +214,7 @@ if (sdk.supportedKind(url)) {
   自動選択は上記「ナンバーリンク」節と同じ。`onProgress` もナンバーリンクのみで、
   `{status, engine, done, total, percent, threads, wall_ms}`、DFS はさらに `stage, direction` を受け取る。
   `percent` は推定不能な間 `null`。コールバックの例外は解析に影響しない。
-  `onPartial` は、難易度の測定に時間がかかる種類（へやわけ・橋をかけろ・スターバトル）で、答えと解の数が決まった時点に
+  `onPartial` は、難易度の測定に時間がかかる種類（へやわけ・橋をかけろ・スターバトル・ぬりみさき）で、答えと解の数が決まった時点に
   1 回だけ呼ばれる。引数は `SolveResult` と同じ形で、`ratingPending` が `true`、`rating`・`stars` は `null`。
   唯一解で解答図が完成しているときだけ呼ばれる（複数解・解なし・cspuz での解き直しが要る盤面では呼ばれない）。
   このあと `solve` の Promise が難易度の入った結果で解決する。中止したときは `aborted` で解決する。
@@ -218,8 +225,8 @@ if (sdk.supportedKind(url)) {
   `doc` には生成先の Document を指定できる。SVG は白背景と描画属性を持ち、solver の CSS や
   i18n の読み込みは不要。`viewBox` と既存の上限幅を持つため、呼び出し側の CSS で
   `svg { max-width: 100%; height: auto; }` を指定して縮小できる。
-  へやわけ・橋をかけろ・スターバトルの `raw.steps` がある場合、`step` に 0 から `raw.steps.length` までの整数を指定すると、
-  その手までに確定した盤面を返す。0 は問題盤面で、最後の手では解答と同じマスの色・橋の本数・★ がそろう（スターバトルの手順図では × も表示）。
+  へやわけ・橋をかけろ・スターバトル・ぬりみさきの `raw.steps` がある場合、`step` に 0 から `raw.steps.length` までの整数を指定すると、
+  その手までに確定した盤面を返す。0 は問題盤面で、最後の手では解答と同じマスの色・橋の本数・★ がそろう（スターバトルの手順図では ×、ぬりみさきでは白の点も表示）。
   手順図の `aria-label` は `labels.step` で指定できる（既定値は `"Solution steps"`）。
   `step` を省略した場合や有効な手順がない場合は通常の解答図を返す。
 
@@ -284,6 +291,35 @@ if (sdk.supportedKind(url)) {
 手筋で行き詰まっても唯一解の答えは表示できる。900 マスを超える場合は難易度測定を省く。
 キットが ★ の配置を完了した時点で未記入のマスがあれば、最後の手順図で × を補う。
 
+ぬりみさき（`nurimisaki`）のキットの `raw` は以下の形で返る。マス番号は左上から行優先で 0 始まり。
+
+| 項目 | 内容 |
+|---|---|
+| `kind` | `"nurimisaki"` |
+| `cols`, `rows` | 盤面の列数・行数 |
+| `clues` | マスごとの丸の配列（-1 は丸なし、0 は数字なしの丸、正の整数は数字つきの丸） |
+| `black` | 答えの黒マス番号の配列。答えが未確定なら空 |
+| `status` | `"COMPLETED"` または `"STOPPED"`（解数探索の上限） |
+| `solutions` | `"0"` / `"1"` / `"2+"` / `"?"` |
+| `unknown` | 答えが決まっていれば 0、それ以外は 1 |
+| `rating_hundredths` | 難易度の内部値（整数）、未評価なら `null` |
+| `rating_pending` | 2 段めの難易度測定が予定されていれば `true` |
+| `top_technique` | `{ id, tier, rank }`（手筋で行き詰まった場合は `name_ja, name_en` も含む）、未評価なら `null` |
+| `tier`, `step_count` | 使った最高段階、手数。未評価なら `null` |
+| `unsolved` | 残った未定マス数。完解なら 0、未評価なら `null` |
+| `difficulty_version` | `1` |
+| `techniques` | `[{ id, tier, rank, name_ja, name_en, text_ja, text_en }, …]`、手筋で完解した場合のみ |
+| `steps` | `[{ technique, tier, rank, basic, black, white, focus, assumed, end, pivot, rounds, chain }, …]`、手筋で完解した場合のみ |
+
+`rank` はキットの21手筋の一覧における 0 始まりの順位。 `basic` は段階1の手で真。
+`black`・`white` はその手で確定したマス番号、`focus` は根拠のマス番号。
+`assumed` は仮に置いたマスと色の配列 `[{ cell, black }, …]`。仮置きと1マスの読みは1つ、岬のペアは2つ、その他は空。
+読みの手（仮に置いて基本の手を進めると矛盾する手）では、`rounds` が進めた回数（1〜3）、
+`end` が行き着く矛盾（`"black_square"` / `"white_square"` / `"dead_end"` / `"cape"`）、
+`chain` が矛盾までに決まるマスと色の配列 `[{ cell, black }, …]`、`pivot` が岬のペアに使った丸のマス番号（岬のペア以外は `null`）。
+読み以外の手では `rounds`・`end` が `null`、`chain` が空。手順図では、仮に置いたマスを破線、`chain` を薄い印で示す。
+手筋で行き詰まった場合も難易度を推定する。2500 マスを超える場合は難易度測定を省く。
+
 ```ts
 type SolveResult = {
   kind: string | null; // キット・ナンバーリンクの名前、または CSPUZ_KINDS の key
@@ -327,7 +363,7 @@ type SolveResult = {
 - `engine`: 既存6種は `kit`、ナンバーリンクは `numlin`、一般パズルは `cspuz`。
   既存6種の独自探索が `solutions: "?"` になった場合だけ cspuz で再判定し、
   `solutions` を置き換えて `cspuz-fallback` を返す。この場合も難易度は `null`。
-SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独自ソルバーを持つのは7種になった。SDK 1.16.0 で橋をかけろが加わり8種になった。SDK 1.18.0 でスターバトルが加わり9種になった。
+SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独自ソルバーを持つのは7種になった。SDK 1.16.0 で橋をかけろが加わり8種になった。SDK 1.18.0 でスターバトルが加わり9種になった。SDK 1.20.0 でぬりみさきが加わり10種になった。
 
 ### SDK 1.3.0 の cspuz 再判定
 
@@ -337,11 +373,14 @@ SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独�
 |---|---|---|
 | `invalid` / `error`（読めない・動かない） | cspuz で解く | cspuz が `ok` なら `engine: "cspuz-fallback"` の cspuz 結果。失敗なら独自ソルバーの結果のまま |
 | `solutions: "?"`（唯一性探索が上限） | cspuz で再判定 | 1.2.0 と同じ（`cspuz-fallback`、難易度 `null`） |
-| 唯一解だが手筋で盤面が埋まらない（`unknown` / `unsolved` / `STOPPED`。数独とスターバトルは唯一解の答えが得られていれば対象外） | cspuz で解答盤面を得る | `engine: "kit"` と推定難易度はそのまま。`raw.fallback = { engine: "cspuz", board }`、`answerKind: "full"`、`renderAnswer` は cspuz の盤面を描く |
+| 唯一解だが手筋で盤面が埋まらない（`unknown` / `unsolved` / `STOPPED`。数独・スターバトル・ぬりみさきは唯一解の答えが得られていれば対象外） | cspuz で解答盤面を得る | `engine: "kit"` と推定難易度はそのまま。`raw.fallback = { engine: "cspuz", board }`、`answerKind: "full"`、`renderAnswer` は cspuz の盤面を描く |
 
-へやわけ・橋をかけろ・スターバトルは、独自ソルバーが `solutions: "2+"` を返したときも cspuz を呼ぶ
+へやわけ・橋をかけろ・スターバトル・ぬりみさきは、独自ソルバーが `solutions: "2+"` を返したときも cspuz を呼ぶ
 （`multipleReason`、`engine: "cspuz-fallback"`）。へやわけは解の一例（`answerKind: "example"`）、
-橋をかけろ・スターバトルはすべての解で共通する部分（`answerKind: "common"`）を表示する。
+橋をかけろ・スターバトル・ぬりみさきはすべての解で共通する部分（`answerKind: "common"`）を表示する。
+
+ぬりみさきの `solutions: "?"` では、cspuz が唯一解と確認できれば `engine: "kit"` として難易度・手順を保持し、
+cspuz の完全解で `black` を確認または補完する。複数解・解なし・失敗の場合は難易度を返さない。
 
 cspuz を呼ぶときは、cspuz が知らない種類名（`pearl` など）を cspuz の key に置き換える。
 
@@ -420,7 +459,7 @@ node web/scripts/sdk-host.mjs     # http://localhost:8965/
 ホストページで URL を入力して解答盤面・解析結果の JSON・中止を確認できる。
 `?sdk=http%3A%2F%2Flocalhost%3A8964%2Fsdk%2Fv1%2Findex.js` で読み込み先を変更できる。
 自動検証は `node web/scripts/sdk-check.mjs`（Node 22以降）。両サーバーと専用 headless Chrome を
-起動・終了し、独自ソルバー9種とナンバーリンクのサンプル（`scripts/fixtures/samples.json`）の SVG・CSS 非依存の描画・CORS・中止と再解析・本体画面の
+起動・終了し、独自ソルバー10種とナンバーリンクのサンプル（`scripts/fixtures/samples.json`）の SVG・CSS 非依存の描画・CORS・中止と再解析・本体画面の
 SVG 構造（変更前の要素数・viewBox・width）を確認する。
 SDK 1.2.0 では別オリジンでの cspuz 11種、複数解（例示/共通マス）、解なし、全 item と
 全 defaultStyle、Worker の中止・上書き・読込失敗と復帰、独自探索上限から実 cspuz への

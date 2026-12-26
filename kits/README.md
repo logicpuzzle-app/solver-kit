@@ -8,6 +8,7 @@
 | [`yajilin-kit`](yajilin-kit/) | Rust / TypeScript / Python | puzsq 8,822 問 | 難易度 v5。3ポートがバイト単位で一致 |
 | [`slitherlink-kit`](slitherlink-kit/) | Rust | puzsq 1,585 問 | 難易度 v1 |
 | [`nurikabe-kit`](nurikabe-kit/) | Rust | puzsq 1,234 問 | 難易度 v1。完解 86% |
+| [`masyu-kit`](masyu-kit/) | Rust | puzsq 2,716 問 | 難易度 v3。人が解く順の記録から学習 |
 | [`akari-kit`](akari-kit/) | Rust | — | 着手中。最初から段階モデル |
 
 ## 骨格

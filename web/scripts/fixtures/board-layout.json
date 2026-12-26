@@ -1,5 +1,5 @@
 {
-  "source": "main 9a175bd, before board.js extraction; heyawake added with its kit (2026-12-20), hashi added with its kit (2026-12-26), starbattle added with its kit (2026-12-27)",
+  "source": "main 9a175bd, before board.js extraction; heyawake added with its kit (2026-12-20), hashi added with its kit (2026-12-26), starbattle and nurimisaki added with their kits (2026-12-27)",
   "boards": {
     "sudoku": {
       "viewBox": "-2 -2 364 364",
@@ -97,6 +97,12 @@
         "circle": 8,
         "text": 8
       }
+    },
+    "nurimisaki": {
+      "viewBox": "-2 -2 204 204",
+      "width": "200",
+      "elements": 29,
+      "tags": {"rect": 11, "circle": 7, "text": 3, "line": 8}
     },
     "star_battle": {
       "viewBox": "-2 -2 284 284",

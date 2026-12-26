@@ -188,10 +188,10 @@ try {
       window.Worker=class extends NativeWorker {
         constructor(url,options){
           super(url,options);this.testUrl=String(url);this.testTerminated=false;window.testWorkers.push(this);
-          // A test can keep back the final Heyawake or Hashiwokakero result (window.holdFinal) to look at the page while the rating is pending.
+          // A test can keep back the final two-stage kit result (window.holdFinal) to look at the page while the rating is pending.
           this.addEventListener('message',e=>{
             const d=e.data;
-            if(!window.holdFinal||!d||!d.ok||d.partial||typeof d.json!=='string'||!['heyawake','hashi','star_battle'].includes(JSON.parse(d.json).kind))return;
+            if(!window.holdFinal||!d||!d.ok||d.partial||typeof d.json!=='string'||!['heyawake','hashi','star_battle','nurimisaki'].includes(JSON.parse(d.json).kind))return;
             e.stopImmediatePropagation();
             window.releaseFinal=()=>{window.holdFinal=false;this.dispatchEvent(new MessageEvent('message',{data:d}))};
           });
@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.18.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.20.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -219,7 +219,7 @@ try {
       const kind = await evaluate(`sdk.supportedKind(${JSON.stringify(url)})`);
       if (kind && !samples[kind]) samples[kind] = url;
     }
-    assert.equal(Object.keys(samples).length, 10);
+    assert.equal(Object.keys(samples).length, 11);
     const sdkBoards = {}, sdkAppearance = {};
     for (const [kind, url] of Object.entries(samples)) {
       const result = await evaluate(`(async()=>{
@@ -287,7 +287,7 @@ try {
         .every(r=>sdk.renderAnswer(r)===null)&&['unsupported','invalid','aborted','error']
         .every(status=>sdk.renderAnswer({status,raw:renderResults.sudoku.raw})===null);
     })()`), true);
-    console.log("PASS renderAnswer: 10 SVG boards, white backgrounds, labels, custom Document, CSS-free SAT/DFS paths and problem fallback");
+    console.log("PASS renderAnswer: 11 SVG boards, white backgrounds, labels, custom Document, CSS-free SAT/DFS paths and problem fallback");
     assert.ok(!requests.some(url => url.includes("i18n.js")), "SDK imported i18n.js");
     assert.ok(await evaluate("testWorkers.length>0 && testWorkers.every(w=>w.testUrl.startsWith('blob:'))"));
     assert.equal(await evaluate("blobs.size"), 0);
@@ -367,6 +367,85 @@ try {
     })()`));
     console.log("PASS SDK Star Battle: K=1 and K=2, unique and nonunique, two stages, CSS-free steps and cspuz common board");
 
+
+    const nm = await evaluate("renderResults.nurimisaki");
+    const nmHard = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurimisaki.hard)})`);
+    for (const result of [nm, nmHard]) {
+      contract(result, "nurimisaki");
+      assert.equal(result.engine, "kit"); assert.equal(result.solutions, "1");
+      assert.equal(result.answerKind, "full"); assert.equal(result.difficultyVersion, 1);
+      assert.ok(result.rating >= 1 && result.rating <= 5.99);
+      assert.ok(result.stars >= 1 && result.stars <= 5);
+      const raw = result.raw;
+      assert.equal(raw.techniques.length, 21);
+      // A read names its rounds and what it runs into; the other steps name neither.
+      assert.ok(raw.steps.every(s => (s.rounds === null) === (s.end === null)));
+      assert.ok(raw.steps.every(s => !s.rounds || s.assumed.length >= 1));
+      assert.equal(raw.steps.length, raw.step_count);
+      assert.deepEqual(raw.steps.flatMap(s => s.black).sort((a,b)=>a-b), raw.black);
+      assert.ok(raw.steps.every(s => s.white.every(cell => !raw.black.includes(cell))));
+      assert.equal(raw.top_technique.rank, Math.max(...raw.steps.map(s => s.rank)));
+      const drawings = await evaluate(`(()=>{
+        const r=${JSON.stringify(result)}, steps=r.raw.steps;
+        const show=step=>sdk.renderAnswer(r,{step});
+        const answer=show(), start=show(0), middle=show(Math.ceil(steps.length/2)), end=show(steps.length);
+        return {svg:answer instanceof SVGSVGElement, answer:answer.querySelectorAll('.hw-step-black').length,
+          start:start.querySelectorAll('.hw-step-black,.hw-step-white').length,
+          end:end.querySelectorAll('.hw-step-black').length,
+          current:!!middle.querySelector('[fill*="--hw-step-current-stroke"]')};
+      })()`);
+      assert.deepEqual(drawings, {svg:true, answer:raw.black.length, start:0, end:raw.black.length, current:true});
+    }
+    const nmTrialAt = nmHard.raw.steps.findIndex(s => s.assumed.length) + 1;
+    assert.ok(nmTrialAt > 0);
+    assert.ok(await evaluate(`sdk.renderAnswer(${JSON.stringify(nmHard)}, {step:${nmTrialAt}}).querySelector('rect.hw-step-assumption[stroke-dasharray]')!==null`));
+    // A read draws what the assumption would force, faintly, on cells that stay undecided.
+    const nmReadAt = nmHard.raw.steps.findIndex(s => s.rounds && s.chain.length) + 1;
+    assert.ok(nmReadAt > 0);
+    const nmRead = nmHard.raw.steps[nmReadAt - 1];
+    const nmDecided = new Set([...nmRead.black, ...nmRead.white]);
+    assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(nmHard)}, {step:${nmReadAt}}).querySelectorAll('.hw-step-chain').length`),
+      nmRead.chain.filter(mark => !nmDecided.has(mark.cell)).length);
+    assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(nmHard)}, {step:${nmReadAt}}).querySelectorAll('rect.hw-step-assumption').length`), nmRead.assumed.length);
+    const stagedNM = await evaluate(`(async()=>{
+      const parts=[];const final=await sdk.solve(${JSON.stringify(samples.nurimisaki)},{onPartial:r=>parts.push(r)});
+      return {parts,final};
+    })()`);
+    assert.equal(stagedNM.parts.length,1);
+    const nmPart = stagedNM.parts[0];
+    contract(nmPart,"nurimisaki");
+    assert.equal(nmPart.ratingPending,true); assert.equal(nmPart.rating,null);
+    assert.equal(nmPart.solutions,"1"); assert.equal(nmPart.answerKind,"full");
+    assert.deepEqual(nmPart.raw.black,nm.raw.black); assert.equal(nmPart.raw.steps,null);
+    assert.equal(stagedNM.final.ratingPending,false); assert.deepEqual(stagedNM.final.raw,nm.raw);
+    const multiNM = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurimisaki.multiple)})`);
+    contract(multiNM,"nurimisaki");
+    assert.equal(multiNM.solutions,"2+"); assert.equal(multiNM.rating,null);
+    assert.equal(multiNM.engine,"cspuz-fallback"); assert.equal(multiNM.answerKind,"common");
+    assert.ok(multiNM.raw.board); assert.deepEqual(multiNM.raw.black,[]);
+    assert.ok(await evaluate(`sdk.renderAnswer(${JSON.stringify(multiNM)}) instanceof SVGSVGElement`));
+    const noNM = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurimisaki.none)})`);
+    contract(noNM,"nurimisaki"); assert.equal(noNM.solutions,"0"); assert.equal(noNM.rating,null);
+    assert.equal(noNM.engine,"kit");
+    assert.equal(await evaluate(`(async()=>{
+      const {cspuzQuery}=await import(${JSON.stringify(base+"sdk/kinds.js")});
+      return cspuzQuery(${JSON.stringify(samples.nurimisaki)},"nurimisaki");
+    })()`), samples.nurimisaki.split("?")[1]);
+    assert.ok(await evaluate(`(async()=>{
+      const {mergeFallback,fallbackReason}=await import(${JSON.stringify(base+"sdk/solver.js")});
+      const kit={status:"ok",engine:"kit",raw:{...${JSON.stringify(nm.raw)},solutions:"?",status:"STOPPED"}};
+      const common=${JSON.stringify(multiNM)};
+      const no={...common,solutions:"0",answerKind:null};
+      const failed={status:"error",raw:{}};
+      const fields=["rating_hundredths","top_technique","tier","step_count","unsolved","techniques","steps"];
+      return [common,no].every(f=>{
+        const merged=mergeFallback(kit,f,"undetermined");
+        return merged.engine==="cspuz-fallback"&&merged.solutions===f.solutions&&
+          merged.raw.black.length===0&&fields.every(key=>merged.raw[key]===null);
+      })&&mergeFallback(kit,failed,"undetermined").raw.rating_hundredths==null&&
+        fallbackReason({status:"ok",raw:{...kit.raw,status:"COMPLETED",solutions:"1",unknown:0,unsolved:4}})===null;
+    })()`));
+    console.log("PASS SDK Nurimisaki: easy and trial, unique and nonunique, two stages, CSS-free steps and cspuz common board");
 
     const hashi = await evaluate("renderResults.hashi");
     contract(hashi, "hashi");
@@ -759,8 +838,12 @@ try {
     contract(await evaluate(`sdk.solve(${JSON.stringify(cspuzUrl)})`),"hitori");
     assert.equal(await evaluate("blobs.size"),0);
     console.log("PASS cspuz abort, replacement, worker load failure/recovery and blob cleanup");
-    for (const [kind, reason] of [["akari", "undetermined"], ["hashi", "undetermined"], ["hashi", "failed"], ["star_battle", "undetermined"], ["star_battle", "failed"]]) {
+    for (const [kind, reason] of [["akari", "undetermined"], ["hashi", "undetermined"], ["hashi", "failed"], ["star_battle", "undetermined"], ["star_battle", "failed"], ["nurimisaki", "failed"], ["nurimisaki", "undetermined"], ["nurimisaki", "undetermined-stuck"]]) {
       const url = samples[kind];
+      const unknownRaw = kind === "nurimisaki" ? {
+        ...nm.raw, solutions: "?", status: "STOPPED", unknown: reason === "undetermined-stuck" ? 1 : 0,
+        ...(reason === "undetermined-stuck" ? { black: [], steps: null, techniques: null, unsolved: 5 } : {}),
+      } : { kind, solutions: "?", rating_hundredths: 250, difficulty_version: 1 };
       const fallbackResult=await evaluate(`(async()=>{
         const c=new AbortController();const pending=sdk.solve(${JSON.stringify(url)},{signal:c.signal});c.abort();await pending;
         const NativeWorker=window.Worker;
@@ -769,7 +852,7 @@ try {
           constructor(url,options){super();if(mockCreated)return new NativeWorker(url,options);mockCreated=true}
           postMessage({id}){queueMicrotask(()=>{
             const data=${JSON.stringify(reason)}==='failed' ? {id,ok:false,error:'Could not read URL'} :
-              {id,ok:true,json:JSON.stringify({kind:${JSON.stringify(kind)},solutions:'?',rating_hundredths:250,difficulty_version:1})};
+              {id,ok:true,json:JSON.stringify(${JSON.stringify(unknownRaw)})};
             this.dispatchEvent(new MessageEvent('message',{data}));this.onmessage?.({data});
           })}
           terminate(){}
@@ -777,16 +860,27 @@ try {
         try{return await sdk.solve(${JSON.stringify(url)})}finally{window.Worker=NativeWorker}
       })()`);
       contract(fallbackResult,kind);
-      assert.equal(fallbackResult.engine,"cspuz-fallback");assert.equal(fallbackResult.solutions,"1");
-      assert.equal(fallbackResult.rating,null);
-      if (reason === "undetermined") assert.equal(fallbackResult.raw.rating_hundredths,null);
-      assert.equal(fallbackResult.difficultyVersion,null);assert.equal(fallbackResult.answerKind,"full");
+      assert.equal(fallbackResult.solutions,"1");
+      assert.equal(fallbackResult.answerKind,"full");
+      if (kind === "nurimisaki" && reason !== "failed") {
+        assert.equal(fallbackResult.engine,"kit");
+        assert.equal(fallbackResult.rating,nm.rating);
+        assert.equal(fallbackResult.difficultyVersion,1);
+        assert.deepEqual(fallbackResult.raw.black,nm.raw.black);
+        assert.deepEqual(fallbackResult.raw.steps,unknownRaw.steps);
+        assert.equal(fallbackResult.raw.unsolved,unknownRaw.unsolved);
+      } else {
+        assert.equal(fallbackResult.engine,"cspuz-fallback");
+        assert.equal(fallbackResult.rating,null);
+        if (reason === "undetermined") assert.equal(fallbackResult.raw.rating_hundredths,null);
+        assert.equal(fallbackResult.difficultyVersion,null);
+      }
       assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(fallbackResult)}) instanceof SVGSVGElement`),true);
       assert.equal(await evaluate("blobs.size"),0);
       // A mocked kit worker must not remain cached for subsequent real solves.
       await evaluate(`(async()=>{const c=new AbortController();const p=sdk.solve(${JSON.stringify(url)},{signal:c.signal});c.abort();await p})()`);
     }
-    console.log("PASS kit search-limit and Hashiwokakero/Star Battle parse failure rechecked by real cspuz worker, null rating and full fallback SVG");
+    console.log("PASS kit search-limit and parse failure rechecked by real cspuz worker, full fallback SVG and Nurimisaki rating/steps retained for a unique solution");
     for (const [kind,url] of Object.entries(cspuzFixtures.kitIncomplete)) {
       const r=await evaluate(`sdk.solve(${JSON.stringify(url)})`);
       contract(r,kind);
@@ -820,9 +914,9 @@ try {
       assert.deepEqual(snapshot, sdkBoards[kind], `Main/SDK board mismatch: ${kind}`);
       assert.deepEqual(await evaluate("boardAppearance(document.querySelector('#board svg'))"), sdkAppearance[kind], `Main/SDK appearance mismatch: ${kind}`);
       assert.ok(await evaluate("document.querySelector('#error').hidden"));
-      assert.equal(await evaluate("document.querySelector('#hw-steps').hidden"), !["heyawake", "hashi", "star_battle"].includes(kind));
+      assert.equal(await evaluate("document.querySelector('#hw-steps').hidden"), !["heyawake", "hashi", "star_battle", "nurimisaki"].includes(kind));
     }
-    console.log("PASS main page: all 10 boards match fixture element counts/viewBox/width and CSS-free SDK appearance");
+    console.log("PASS main page: all 11 boards match fixture element counts/viewBox/width and CSS-free SDK appearance");
     await evaluate(`window.releaseFinal=null;window.holdFinal=true;document.querySelector('#url').value=${JSON.stringify(samples.hashi)};document.querySelector('#form').requestSubmit()`);
     await until("typeof window.releaseFinal==='function' && !document.querySelector('#output').hidden");
     assert.equal(await evaluate("document.querySelector('#verdict .label').textContent"), "唯一解");
@@ -948,6 +1042,77 @@ try {
     await send("Emulation.clearDeviceMetricsOverride");
     await evaluate("document.querySelector('[name=language][value=ja]').click()");
     console.log("PASS main page Star Battle: answer first, rating, navigation, grouping, technique buttons, bilingual steps and 390px/20x20 layout");
+    await evaluate(`window.releaseFinal=null;window.holdFinal=true;document.querySelector('#url').value=${JSON.stringify(samples.nurimisaki)};document.querySelector('#form').requestSubmit()`);
+    await until("typeof window.releaseFinal==='function' && !document.querySelector('#output').hidden");
+    assert.equal(await evaluate("document.querySelector('#verdict .sub').textContent"), "難易度を測定中…");
+    assert.ok(await evaluate("document.querySelector('#hw-steps').hidden"));
+    await evaluate("releaseFinal()"); await mainBoardReady();
+    assert.match(await evaluate("document.querySelector('#verdict .label').textContent"), /^★[1-5]\(\d\.\d\d\)$/);
+    assert.match(await evaluate("document.querySelector('#detail').textContent"), /nurimisaki-kit/);
+    assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden && !document.querySelector('#hw-steps').open"));
+    await evaluate("document.querySelector('#hw-steps summary').click()");
+    await until("document.querySelector('.hw-step-board')");
+    const nmState = () => evaluate(`({
+      at:document.querySelector('#hw-step-range').valueAsNumber,
+      heading:document.querySelector('#hw-step-heading').textContent,
+      black:document.querySelectorAll('#board .hw-step-black').length,
+      white:document.querySelectorAll('#board .hw-step-white').length,
+      recent:document.querySelectorAll('#board .hw-step-recent').length,
+      current:document.querySelectorAll('#board .hw-step-black.hw-step-current,#board .hw-step-white.hw-step-current').length
+    })`);
+    const checkNMAt = async at => {
+      const state = await nmState();
+      assert.equal(state.at,at);
+      assert.ok(state.heading.startsWith(`${at} / 全 ${nm.raw.steps.length} 手目`));
+      assert.equal(state.black,nm.raw.steps.slice(0,at).reduce((n,s)=>n+s.black.length,0));
+      assert.equal(state.white,nm.raw.steps.slice(0,at).reduce((n,s)=>n+s.white.length,0));
+      assert.equal(state.current,at ? nm.raw.steps[at-1].black.length+nm.raw.steps[at-1].white.length : 0);
+      return state;
+    };
+    await checkNMAt(0);
+    assert.match((await nmState()).heading,/問題/);
+    // Restore grouped navigation if the previous puzzle turned it off.
+    await evaluate("if(!document.querySelector('#hw-step-group').checked)document.querySelector('#hw-step-group').click();document.querySelector('#hw-step-next').click()");
+    const nmGroupedAt = nm.raw.steps.findIndex(s=>!s.basic)+1 || nm.raw.steps.length;
+    assert.equal((await checkNMAt(nmGroupedAt)).recent,nm.raw.steps.slice(0,nmGroupedAt-1).reduce((n,s)=>n+s.black.length+s.white.length,0));
+    await evaluate("document.querySelector('#hw-step-first').click();document.querySelector('#hw-step-group').click();document.querySelector('#hw-step-next').click()");
+    await checkNMAt(1);
+    await evaluate("document.querySelector('#hw-step-last').click()");
+    await checkNMAt(nm.raw.steps.length);
+    await evaluate("document.querySelector('#hw-step-first').click()");
+    await checkNMAt(0);
+    await evaluate("document.querySelector('#hw-step-types button:first-child').click()");
+    const nmChipAt=(await nmState()).at;
+    const nmChipId=nm.raw.steps[nmChipAt-1].technique;
+    const nmPositions=nm.raw.steps.flatMap((s,i)=>s.technique===nmChipId?[i+1]:[]);
+    assert.equal(nmChipAt,nmPositions[0]);
+    await evaluate("document.querySelector('#hw-step-types button:first-child').click()");
+    await checkNMAt(nmPositions[1]??nmPositions[0]);
+    await evaluate("document.querySelector('[name=language][value=en]').click()");
+    assert.ok((await nmState()).heading.endsWith(nm.raw.techniques.find(t=>t.id===nmChipId).name_en));
+    await evaluate(`document.querySelector('#url').value=${JSON.stringify(sampleFixtures.nurimisaki.wide)};document.querySelector('#form').requestSubmit()`);
+    await mainBoardReady();
+    assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden && !document.querySelector('#hw-steps').open"));
+    await evaluate("document.querySelector('#hw-steps summary').click()");
+    await until("document.querySelector('.hw-step-board')");
+    assert.equal((await nmState()).at,0);
+    await send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await until("innerWidth===390");
+    assert.ok(await evaluate(`(()=>{
+      const selectors=['#board svg','#hw-step-range','.hw-step-buttons','#hw-step-types','#hw-steps'];
+      return selectors.every(s=>{const el=document.querySelector(s),r=el.getBoundingClientRect();return r.left>=0&&r.right<=390&&el.scrollWidth<=el.clientWidth+1;});
+    })()`));
+    assert.ok(await evaluate(`(async()=>{
+      const {boardSVG}=await import('./board.js');
+      const raw={kind:'nurimisaki',cols:20,rows:20,clues:Array(400).fill(-1),black:[],solutions:'2+'};
+      const board=document.querySelector('#board'), old=board.firstElementChild, svg=boardSVG(raw);
+      board.replaceChildren(svg);
+      const rect=svg.getBoundingClientRect(), fits=rect.left>=0&&rect.right<=390&&board.scrollWidth<=board.clientWidth+1;
+      board.replaceChildren(old);return fits;
+    })()`));
+    await send("Emulation.clearDeviceMetricsOverride");
+    await evaluate("document.querySelector('[name=language][value=ja]').click();if(!document.querySelector('#hw-step-group').checked)document.querySelector('#hw-step-group').click()");
+    console.log("PASS main page Nurimisaki: answer first, rating, navigation, grouping, technique buttons, bilingual steps and 390px/15x10/20x20 layout");
     // Heyawake: uniqueness and the answer board come first; the rating replaces "measuring" when it arrives.
     const submitHeld = `window.releaseFinal=null;window.holdFinal=true;document.querySelector('#url').value=${JSON.stringify(samples.heyawake)};document.querySelector('#form').requestSubmit()`;
     await evaluate(submitHeld);

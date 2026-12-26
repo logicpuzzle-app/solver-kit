@@ -1,0 +1,419 @@
+mod area_square;
+mod black_exists;
+mod cape_exit;
+mod closed_area;
+mod local_cases;
+mod not_cape;
+pub(crate) mod read;
+mod run_end;
+mod sight;
+mod sight_cases;
+mod sight_chain;
+mod sight_overlap;
+mod square;
+pub(crate) mod trial;
+mod white_cut;
+
+use crate::{board::Geometry, solver::Step, Clue};
+
+pub(crate) const OPEN: u8 = 0;
+pub(crate) const WHITE: u8 = 1;
+pub(crate) const BLACK: u8 = 2;
+pub(crate) type Mark = (usize, u8);
+pub(crate) type Pattern = Vec<Mark>;
+pub(crate) type Scan = Result<(), ()>;
+type Apply = fn(&Geometry<'_>, &mut Context<'_>) -> Scan;
+
+#[derive(Clone, Copy, Debug)]
+pub struct TechniqueInfo {
+    pub id: &'static str,
+    pub tier: u8,
+    pub name_ja: &'static str,
+    pub name_en: &'static str,
+    pub text_ja: &'static str,
+    pub text_en: &'static str,
+}
+
+macro_rules! info {
+    ($id:ident,$tier:literal,$ja:literal,$en:literal,$text:literal,$eng:literal) => {
+        TechniqueInfo {
+            id: stringify!($id),
+            tier: $tier,
+            name_ja: $ja,
+            name_en: $en,
+            text_ja: $text,
+            text_en: $eng,
+        }
+    };
+}
+
+const INFO: &[TechniqueInfo] = &[
+    info!(
+        cape_exit,
+        1,
+        "岬の出口",
+        "Cape exit",
+        "丸は岬なので、白い隣はちょうど 1 つです。出口が決まれば残りの隣は黒、残りが 1 つならそこが出口です。",
+        "A circle is a cape, so exactly one neighbour is white. Once the exit is known the other neighbours are black; if only one candidate remains, it is the exit."
+    ),
+    info!(
+        square,
+        1,
+        "2×2",
+        "2×2",
+        "2×2 に同じ色が 3 マスあれば、残りの 1 マスは反対の色です。",
+        "When three cells of a 2×2 share a colour, the fourth takes the other colour."
+    ),
+    info!(
+        not_cape,
+        1,
+        "行き止まりを作らない",
+        "No dead end",
+        "丸のない白マスは行き止まりにできません。白い隣が 2 つ以上要ります。",
+        "A white cell without a circle cannot be a dead end; it needs at least two white neighbours."
+    ),
+    info!(
+        sight,
+        1,
+        "数字の長さ",
+        "Number length",
+        "出口の向きが決まった数字は、丸を含めて数字の分だけ白が続き、その先は黒です。",
+        "Once a numbered circle's exit is known, the white run has exactly that many cells including the circle, and the next cell is black."
+    ),
+    info!(
+        black_exists,
+        1,
+        "黒マスが必要",
+        "A black cell is needed",
+        "黒マスは 1 つ以上要ります。",
+        "The board needs at least one black cell."
+    ),
+    info!(
+        sight_cases,
+        2,
+        "岬からの見通し",
+        "Sight from a cape",
+        "丸の出口の向きを全部調べ、成り立つどの向きでも同じ色になるマスを決めます。",
+        "Check every exit direction of a circle and fix the cells that take the same colour in all directions that work."
+    ),
+    info!(
+        run_end,
+        2,
+        "伸びた先で曲がる",
+        "Turn at the end",
+        "数字から伸びた白の終点は、先が黒なので横へ曲がります。",
+        "The last cell of a numbered run has black ahead, so the white path turns sideways there."
+    ),
+    info!(
+        closed_area,
+        3,
+        "閉じた区画",
+        "Closed area",
+        "黒に囲まれて白地につながれないマスは黒です。",
+        "Cells enclosed by black that cannot reach the white area are black."
+    ),
+    info!(
+        white_cut,
+        3,
+        "白地のつなぎ目",
+        "White connection",
+        "黒にすると白地が分かれてしまうマスは白です。",
+        "A cell that would split the white area if black must be white."
+    ),
+    info!(
+        area_square,
+        3,
+        "区画の出口",
+        "Area exit",
+        "出口をふさぐと中が全部黒になり、黒の 2×2 ができてしまう区画は、出口が白です。",
+        "If closing the exit would turn an area all black and create a black 2×2, the exit is white."
+    ),
+    info!(
+        blockade,
+        4,
+        "封鎖",
+        "Blockade",
+        "丸のない白マスは、2 方向以上に白が伸びます。出口が 1 つ以下の白マスができる置き方はできません。",
+        "A white cell without a circle extends in at least two directions. A placement that leaves a white cell with at most one exit is forbidden."
+    ),
+    info!(
+        cup,
+        4,
+        "禁止形（カップ・N・T）",
+        "Forbidden shape (cup, N, T)",
+        "黒マスや壁に狭く囲まれたマスは、黒で埋まります。埋まった結果、黒の 2×2 ができる置き方はできません。",
+        "Cells tightly enclosed by black cells or walls fill in with black. A placement that would fill in a black 2×2 is forbidden."
+    ),
+    info!(
+        hollow,
+        4,
+        "くぼみ",
+        "Hollow",
+        "丸のない白マスは、2 方向以上に白が伸びます。伸びた結果、白の 2×2 ができる置き方はできません。",
+        "A white cell without a circle extends in at least two directions. A placement that would extend into a white 2×2 is forbidden."
+    ),
+    info!(
+        cape_hit,
+        4,
+        "岬にぶつかる",
+        "Running into a cape",
+        "丸は岬で、白い隣はちょうど 1 つです。丸の隣に白が 2 つ並ぶ・出口が無くなる・数字が合わなくなる置き方はできません。",
+        "A circle is a cape with exactly one white neighbour. A placement that gives it two white neighbours, leaves it without an exit or violates its number is forbidden."
+    ),
+    info!(
+        cape_pair,
+        4,
+        "岬のペア",
+        "Cape pair",
+        "丸の隣は 3 マスが黒なので、隣を 2 マスずつの組に分けると、どちらかの組は両方黒です。片方の組を両方黒にすると成り立たないので、もう片方の組が黒に決まります。",
+        "Three neighbours of a circle are black, counting walls as black. Split the four directions into two pairs. If one pair cannot be entirely black, the other pair must be black."
+    ),
+    info!(
+        short_read,
+        5,
+        "短い読み",
+        "Short lookahead",
+        "破線のマスを仮に置いて基本の手を 2〜3 回進めると、黒や白の 2×2・行き止まりの白マス・岬にならない丸のどれかができてしまいます。",
+        "Assuming the dashed cells' colours and applying two or three rounds of basic deductions creates a black or white 2×2, a white dead end or an invalid cape."
+    ),
+    info!(
+        sight_overlap,
+        5,
+        "見通しの重なり",
+        "Overlapping sights",
+        "2 つの丸の出口の向きの組を比べ、両立するどの組でも同じ色になるマスを決めます。",
+        "Compare the exit directions of two circles and fix the cells that take the same colour in every compatible pair."
+    ),
+    info!(
+        sight_chain,
+        5,
+        "見通しの連鎖",
+        "Sight chain",
+        "ほかの丸と両立しなくなった出口の向きを、丸から丸へ順に除いていきます。",
+        "Remove exit directions that no longer fit another circle, passing the effect from circle to circle."
+    ),
+    info!(
+        local_cases,
+        5,
+        "小さな範囲の塗り分け",
+        "Small-area colourings",
+        "小さな範囲の塗り方を全部並べ、成り立つどの塗り方でも同じ色になるマスを決めます。",
+        "List every colouring of a small area and fix the cells that take the same colour in all colourings that work."
+    ),
+    info!(
+        trial,
+        6,
+        "仮置き",
+        "Trial",
+        "1 マスを黒・白の両方で試します。片方が矛盾すればもう片方に決まり、どちらでも同じ色になるマスも決まります。",
+        "Try one cell as black and as white. If one side fails the other is fixed, and cells that end up the same either way are fixed too."
+    ),
+    info!(
+        nested_trial,
+        7,
+        "入れ子の仮置き",
+        "Nested trial",
+        "仮置きの中で、もう 1 段だけ仮置きを使います。",
+        "Use one more level of trial inside a trial."
+    ),
+];
+
+pub fn techniques() -> &'static [TechniqueInfo] {
+    INFO
+}
+
+pub(crate) const LOCAL: &[(usize, Apply)] = &[
+    (0, cape_exit::apply),
+    (1, square::apply),
+    (2, not_cape::apply),
+    (3, sight::apply),
+    (4, black_exists::apply),
+    (5, sight_cases::apply),
+    (6, run_end::apply),
+    (7, closed_area::apply),
+    (8, white_cut::apply),
+    (9, area_square::apply),
+    // One scan finds the four one-round shapes in cell order, then cape pairs.
+    (10, read::ahead),
+    (15, read::short),
+    (16, sight_overlap::apply),
+    (17, sight_chain::apply),
+    (18, local_cases::apply),
+];
+
+// The cheap sweeps used inside trial propagation. Sight cases here only
+// test colour compatibility; the full local-neighbourhood check is used
+// by the recorded human solver.
+const FAST: &[Apply] = &[
+    cape_exit::apply,
+    square::apply,
+    not_cape::apply,
+    sight::apply,
+    black_exists::apply,
+    sight_cases::fast,
+    run_end::apply,
+    closed_area::apply,
+    white_cut::apply,
+];
+
+pub(crate) struct Context<'a> {
+    pub cells: &'a mut [u8],
+    record: bool,
+    pub changed: bool,
+    pub step: Option<Step>,
+    index: usize,
+}
+
+impl<'a> Context<'a> {
+    pub fn new(cells: &'a mut [u8], index: usize, record: bool) -> Self {
+        Self {
+            cells,
+            record,
+            changed: false,
+            step: None,
+            index,
+        }
+    }
+
+    // In a trace, stop after one deduction. In trial propagation, sweep the
+    // entire technique, using the current colours for each new deduction.
+    pub fn emit(&mut self, marks: &[Mark], focus: &[usize]) -> Result<bool, ()> {
+        // Keep the final trace replayable even when a puzzle has no solution.
+        if self.record && !self.compatible(marks) {
+            return Err(());
+        }
+        let mut black = Vec::new();
+        let mut white = Vec::new();
+        for &(i, color) in marks {
+            match self.cells[i] {
+                OPEN => {
+                    self.cells[i] = color;
+                    self.changed = true;
+                    if self.record {
+                        if color == BLACK {
+                            black.push(i);
+                        } else {
+                            white.push(i);
+                        }
+                    }
+                }
+                c if c == color => {}
+                _ => return Err(()),
+            }
+        }
+        if self.record && (!black.is_empty() || !white.is_empty()) {
+            black.sort_unstable();
+            white.sort_unstable();
+            let mut focus = focus.to_vec();
+            focus.sort_unstable();
+            focus.dedup();
+            self.step = Some(Step {
+                technique: INFO[self.index].id,
+                tier: INFO[self.index].tier,
+                black,
+                white,
+                focus,
+                assumed: Vec::new(),
+                end: None,
+                pivot: None,
+                rounds: None,
+                chain: Vec::new(),
+                work: 0,
+            });
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub fn compatible(&self, marks: &[Mark]) -> bool {
+        compatible(self.cells, marks)
+    }
+}
+
+pub(crate) fn compatible(cells: &[u8], marks: &[Mark]) -> bool {
+    marks
+        .iter()
+        .all(|&(i, c)| cells[i] == OPEN || cells[i] == c)
+}
+
+pub(crate) fn common<P: AsRef<[Mark]>>(patterns: &[P]) -> Pattern {
+    patterns.first().map_or_else(Vec::new, |first| {
+        first
+            .as_ref()
+            .iter()
+            .copied()
+            .filter(|m| patterns[1..].iter().all(|p| p.as_ref().contains(m)))
+            .collect()
+    })
+}
+
+// Each numbered circle has at most four straight-run patterns. The same
+// representation handles an unnumbered circle's immediate exit.
+pub(crate) fn patterns(g: &Geometry<'_>, i: usize) -> Vec<Pattern> {
+    let n = match g.p.clues()[i] {
+        Clue::Number(n) if n < 2 => return Vec::new(),
+        Clue::Number(n) => usize::from(n),
+        _ => 2,
+    };
+    let numbered = matches!(g.p.clues()[i], Clue::Number(_));
+    let mut result = Vec::new();
+    for dir in 0..4 {
+        let mut marks = Vec::new();
+        for (d, j) in g.neighbours[i].iter().enumerate() {
+            if d != dir {
+                if let Some(j) = *j {
+                    marks.push((j, BLACK));
+                }
+            }
+        }
+        let mut end = i;
+        let mut valid = true;
+        for distance in 1..n {
+            let Some(next) = g.neighbours[end][dir] else {
+                valid = false;
+                break;
+            };
+            end = next;
+            if numbered && distance < n - 1 && g.p.clues()[end] != Clue::None {
+                valid = false;
+                break;
+            }
+            marks.push((end, WHITE));
+        }
+        if !valid {
+            continue;
+        }
+        if numbered {
+            if matches!(g.p.clues()[end],Clue::Number(m) if usize::from(m)!=n) {
+                continue;
+            }
+            if let Some(j) = g.neighbours[end][dir] {
+                marks.push((j, BLACK));
+            }
+        }
+        if marks
+            .iter()
+            .any(|&(j, c)| c == BLACK && g.p.clues()[j] != Clue::None)
+        {
+            continue;
+        }
+        result.push(marks);
+    }
+    result
+}
+
+#[cfg(test)]
+pub(crate) fn deduction(url: &str, fixed: &[(usize, u8)], index: usize) -> Step {
+    let p = crate::puzzlink::parse(url).unwrap();
+    let g = Geometry::new(&p);
+    let mut b = vec![OPEN; p.len()];
+    for &i in &g.circles {
+        b[i] = WHITE;
+    }
+    for &(i, c) in fixed {
+        b[i] = c;
+    }
+    let mut ctx = Context::new(&mut b, index, true);
+    LOCAL.iter().find(|(i, _)| *i == index).unwrap().1(&g, &mut ctx).unwrap();
+    ctx.step.unwrap()
+}

@@ -27,7 +27,7 @@
     </fieldset>
   </header>
   <h1>LogicPuzzle Solver</h1>
-  <p class="lead" data-i18n="lead">puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は142種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトルは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。</p>
+  <p class="lead" data-i18n="lead">puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は142種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさきは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。</p>
 
   <form id="form">
     <input id="url" type="text" inputmode="url" spellcheck="false"
@@ -56,7 +56,7 @@
 
   <details id="supported-puzzles">
     <summary data-i18n="supported_puzzles">対応パズル（日英名）</summary>
-    <p data-i18n="cspuz_support">ナンバーリンクと、cspuz が対応する141種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトルは難易度も推定します。</p>
+    <p data-i18n="cspuz_support">ナンバーリンクと、cspuz が対応する141種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさきは難易度も推定します。</p>
     <ul><li>ナンバーリンク / Numberlink</li></ul>
     <ul id="supported-kinds"></ul>
   </details>
@@ -90,6 +90,7 @@
           <li class="hw-legend-recent" data-i18n="hw_step_recent">直前の基本の手</li>
           <li class="hw-legend-seed" data-i18n="hw_step_seed">手の種</li>
           <li class="hw-legend-assume" data-i18n="hw_step_assume">仮定</li>
+          <li class="hw-legend-chain" data-i18n="nurimisaki_step_chain" hidden>仮に置くと決まるマス</li>
         </ul>
       </div>
     </details>
@@ -100,6 +101,10 @@
   <dialog id="changelog">
     <h2 data-i18n="changelog">更新履歴</h2>
     <ol class="changelog-list">
+      <li>
+        <p class="changelog-date">2026-12-27</p>
+        <p><strong data-i18n="news_nurimisaki_title">ぬりみさきの難易度推定に対応しました。</strong><span data-i18n="news_nurimisaki">唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。解く手順を 1 手ずつ見ることもできます。</span></p>
+      </li>
       <li>
         <p class="changelog-date">2026-12-27</p>
         <p><strong data-i18n="news_sb_title">スターバトルの難易度推定に対応しました。</strong><span data-i18n="news_sb">唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。解く手順を 1 手ずつ見ることもできます。</span></p>
@@ -288,6 +293,12 @@
           <td data-i18n="star_battle">スターバトル</td>
           <td>starbattle-kit</td>
           <td data-i18n="sb_calibration">270 問</td>
+          <td>v1</td>
+        </tr>
+        <tr>
+          <td data-i18n="nurimisaki">ぬりみさき</td>
+          <td>nurimisaki-kit</td>
+          <td data-i18n="nurimisaki_calibration">970 問</td>
           <td>v1</td>
         </tr>
         <tr>

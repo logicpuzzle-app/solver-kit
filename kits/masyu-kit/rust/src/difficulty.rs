@@ -16,7 +16,9 @@ pub const SHALLOW_UNKNOWN_WEIGHT: i32 = 40;
 pub const STOPPED_UNKNOWN_WEIGHT: i32 = 90;
 pub const LEVEL_SCALE: i32 = 1_000_000;
 /// v2 = 仮置きの入れ子を深さ 2 に(手詰まり 11 問 → 0 問)。2,704 問で再較正。
-pub const DIFFICULTY_VERSION: u32 = 2;
+/// v3 = 完解した問題の ★ を `rating` の学習したモデルで出す。この段階とスコアは
+///      モデルの材料と、解けなかった問題の ★ に使う。
+pub const DIFFICULTY_VERSION: u32 = 3;
 
 pub fn technique_work(outcome: &SolveOutcome) -> i32 {
     let mut work = 0;

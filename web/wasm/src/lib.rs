@@ -1,11 +1,13 @@
 //! puzz.link URL を受け取り、数独 (npgenerator) / スリザーリンク (slitherlink-kit) /
-//! ヤジリン (yajilin-kit) / ぬりかべ / 美術館 / ましゅ / へやわけ / 橋をかけろ / スターバトル(各 kit)を解いて、
+//! ヤジリン (yajilin-kit) / ぬりかべ / 美術館 / ましゅ / へやわけ / 橋をかけろ / スターバトル / ぬりみさき(各 kit)を解いて、
 //! 難易度判定つきの JSON を返す wasm バインディング。
 //!
 //! 難易度較正の出どころ: 数独は tmp/npgen-puzsq-sudoku-fit.md(puzsq 211 問)、
 //! スリザーリンクとヤジリンは各 kit 側(1,585 問 / 8,814 問)。
 //! モデル版はパズル種ごとに独立で、結果 JSON の difficulty_version が示す。
 
+mod nurimisaki;
+use nurimisaki::{is_nurimisaki, solve_nurimisaki, solve_nurimisaki_first, solve_nurimisaki_rating};
 mod starbattle;
 use starbattle::{is_starbattle, solve_starbattle, solve_starbattle_first, solve_starbattle_rating};
 
@@ -847,10 +849,7 @@ struct MasyuResult {
 
 fn solve_masyu(input: &str) -> Result<String, String> {
     use masyu_kit::board::{BLACK, DOWN, NO_EDGE, RIGHT, WHITE};
-    use masyu_kit::difficulty::{
-        difficulty as ms_difficulty, puzsq_rating_hundredths as ms_rating,
-        DIFFICULTY_VERSION as MS_VERSION,
-    };
+    use masyu_kit::difficulty::{difficulty as ms_difficulty, DIFFICULTY_VERSION as MS_VERSION};
     use masyu_kit::puzzlink::decode_url as ms_decode_url;
     use masyu_kit::search::count_solutions_from as ms_count_from;
     use masyu_kit::solver::{
@@ -919,7 +918,8 @@ fn solve_masyu(input: &str) -> Result<String, String> {
         unknown: outcome.answer.unknown_count(),
         // 「一意でないと分かった」ときだけ評価を伏せる。数えきれなかった(`?`)のは
         // 複数あるという証拠ではないので、評価は出す(CLI と同じ規則)。
-        rating_hundredths: (solutions != "2+" && solutions != "0").then(|| ms_rating(score)),
+        rating_hundredths: (solutions != "2+" && solutions != "0")
+            .then(|| masyu_kit::rating::rating_hundredths(&board, &outcome)),
         difficulty_version: MS_VERSION,
     };
     serde_json::to_string(&out).map_err(|e| e.to_string())
@@ -1519,7 +1519,7 @@ fn is_heyawake(query: &str) -> bool {
     query.starts_with("heyawake/") || query.starts_with("heyawacky/")
 }
 
-/// 2 段に分けて解くときの 1 段め。難易度の測定に時間がかかる種類(へやわけ・橋をかけろ・スターバトル)は、答えと解の数までを返す
+/// 2 段に分けて解くときの 1 段め。難易度の測定に時間がかかる種類(へやわけ・橋をかけろ・スターバトル・ぬりみさき)は、答えと解の数までを返す
 /// (`rating_pending` が真)。続けて同じ入力で `solve_url_rating` を呼ぶと、難易度まで入った結果が返る。
 /// ほかの種類は `solve_url` と同じ結果を返す。
 #[wasm_bindgen]
@@ -1530,6 +1530,8 @@ pub fn solve_url_first(input: &str) -> Result<String, JsError> {
         solve_hashi_first(input).map_err(|message| JsError::new(&message))
     } else if is_starbattle(strip_query(input)) {
         solve_starbattle_first(input).map_err(|message| JsError::new(&message))
+    } else if is_nurimisaki(strip_query(input)) {
+        solve_nurimisaki_first(input).map_err(|message| JsError::new(&message))
     } else {
         solve_url(input)
     }
@@ -1544,6 +1546,8 @@ pub fn solve_url_rating(input: &str) -> Result<String, JsError> {
         solve_hashi_rating(input).map_err(|message| JsError::new(&message))
     } else if is_starbattle(strip_query(input)) {
         solve_starbattle_rating(input).map_err(|message| JsError::new(&message))
+    } else if is_nurimisaki(strip_query(input)) {
+        solve_nurimisaki_rating(input).map_err(|message| JsError::new(&message))
     } else {
         solve_url(input)
     }
@@ -1572,9 +1576,11 @@ pub fn solve_url(input: &str) -> Result<String, JsError> {
         solve_hashi(input)
     } else if is_starbattle(query) {
         solve_starbattle(input)
+    } else if is_nurimisaki(query) {
+        solve_nurimisaki(input)
     } else {
         Err(format!(
-            "対応していないパズルです(数独 / ヤジリン / スリザーリンク / ぬりかべ / 美術館 / ましゅ / へやわけ / 橋をかけろ / スターバトル): {}",
+            "対応していないパズルです(数独 / ヤジリン / スリザーリンク / ぬりかべ / 美術館 / ましゅ / へやわけ / 橋をかけろ / スターバトル / ぬりみさき): {}",
             query.chars().take(40).collect::<String>()
         ))
     };
