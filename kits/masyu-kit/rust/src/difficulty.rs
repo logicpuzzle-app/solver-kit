@@ -18,7 +18,9 @@ pub const LEVEL_SCALE: i32 = 1_000_000;
 /// v2 = 仮置きの入れ子を深さ 2 に(手詰まり 11 問 → 0 問)。2,704 問で再較正。
 /// v3 = 完解した問題の ★ を `rating` の学習したモデルで出す。この段階とスコアは
 ///      モデルの材料と、解けなかった問題の ★ に使う。
-pub const DIFFICULTY_VERSION: u32 = 3;
+/// v4 = 手筋を足し(通路・内と外・くびれ)、仮置きの進め方を変えた。段階の分布が
+///      変わったので、モデルを学習し直した。
+pub const DIFFICULTY_VERSION: u32 = 4;
 
 pub fn technique_work(outcome: &SolveOutcome) -> i32 {
     let mut work = 0;

@@ -163,6 +163,27 @@ impl AnswerModel {
         board.pearls().iter().all(|&(i, _)| self.line_count[i] == 2)
     }
 
+    /// 線がちょうど 1 本の輪になっていて、全部の丸を通っているか。
+    /// (`is_complete` は輪が 2 本に分かれていても真になる。こちらは分かれていれば偽。)
+    pub fn is_single_loop(&mut self, board: &Board) -> bool {
+        if !self.is_complete(board) {
+            return false;
+        }
+        let mut root = usize::MAX;
+        for cell in 0..board.cell_count() {
+            if self.line_count[cell] == 0 {
+                continue;
+            }
+            let r = self.find(cell);
+            if root == usize::MAX {
+                root = r;
+            } else if r != root {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn clone_for_trial(&self) -> Self {
         self.clone()
     }
@@ -212,5 +233,22 @@ mod tests {
         answer.set(&board, incident[0], EdgeState::Line).unwrap();
         answer.set(&board, incident[1], EdgeState::Line).unwrap();
         assert!(answer.set(&board, incident[2], EdgeState::Line).is_err());
+    }
+
+    #[test]
+    fn two_separate_loops_are_not_a_single_loop() {
+        // 4x2 に 2x2 の輪を 2 つ。端点はなく丸もないので is_complete は真になるが、
+        // 1 本の輪ではない。
+        let board = Board::new(4, 2, vec![0; 8]).unwrap();
+        let mut answer = AnswerModel::new(&board);
+        for e in [0, 3, 6, 7] {
+            answer.set(&board, e, EdgeState::Line).unwrap();
+        }
+        assert!(answer.is_single_loop(&board));
+        for e in [2, 5, 8, 9] {
+            answer.set(&board, e, EdgeState::Line).unwrap();
+        }
+        assert!(answer.is_complete(&board));
+        assert!(!answer.is_single_loop(&board));
     }
 }

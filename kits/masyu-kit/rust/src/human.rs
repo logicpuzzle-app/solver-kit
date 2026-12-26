@@ -20,8 +20,11 @@ use crate::status::Status;
 use crate::techniques::connectivity::connectivity;
 use crate::techniques::cut_parity::cut_parity;
 use crate::techniques::degree::degree;
+use crate::techniques::inout::inout;
+use crate::techniques::passage::passage;
 use crate::techniques::pearl_basic::pearl_basic;
 use crate::techniques::pearl_cases::{black_cases, white_cases, Case};
+use crate::techniques::pinch::pinch;
 use crate::techniques::region_parity::region_parity;
 use crate::techniques::small_loop_ban::small_loop_ban;
 use crate::techniques::white_neighbours::white_neighbours;
@@ -30,28 +33,35 @@ type Technique = fn(&mut AnswerMethods<'_>) -> Status;
 
 /// 丸と線のすぐ近くだけを見る手筋。番号が `Step::kind` になる。
 const NEAR: [Technique; 3] = [pearl_basic, white_neighbours, small_loop_ban];
-/// 盤面全体を見る手筋。`Step::kind` は 3〜5。
-const WIDE: [Technique; 3] = [connectivity, cut_parity, region_parity];
+/// 盤面全体を見る手筋。`Step::kind` は 3〜7(連結性・カット偶奇・領域の出入り・
+/// 通路・くびれ)。
+const WIDE: [Technique; 5] = [connectivity, cut_parity, region_parity, passage, pinch];
 pub const KIND_SMALL_LOOP: u8 = 2;
+/// 盤面全体を見る手筋の最初の番号。
+pub const KIND_WIDE: u8 = 3;
+/// 内と外。近くだけの読みで決まらないときに使う。
+pub const KIND_INOUT: u8 = 8;
 /// 読み。丸の通り方を並べる。
-pub const KIND_READ_PEARL: u8 = 6;
+pub const KIND_READ_PEARL: u8 = 9;
 /// 読み。線の先の辺を線か × かで読む。
-pub const KIND_READ_EDGE: u8 = 7;
+pub const KIND_READ_EDGE: u8 = 10;
 /// 読み。盤面全体を見る手筋まで使う(丸の通り方)。
-pub const KIND_READ_WIDE_PEARL: u8 = 8;
+pub const KIND_READ_WIDE_PEARL: u8 = 11;
 /// 読み。盤面全体を見る手筋まで使う(線の先の辺)。
-pub const KIND_READ_WIDE_EDGE: u8 = 9;
-pub const KIND_COUNT: usize = 10;
+pub const KIND_READ_WIDE_EDGE: u8 = 12;
+pub const KIND_COUNT: usize = 13;
 
 /// 読みの中で 1 巡に使う手筋(マスの次数は別に閉じる)。
 const READ_NEAR: [Technique; 3] = [pearl_basic, white_neighbours, small_loop_ban];
-const READ_WIDE: [Technique; 6] = [
+const READ_WIDE: [Technique; 8] = [
     pearl_basic,
     white_neighbours,
     small_loop_ban,
     connectivity,
     cut_parity,
     region_parity,
+    passage,
+    inout,
 ];
 /// 浅い読みから順に試す打ち切りの巡数。
 const CAPS: [u32; 6] = [1, 2, 4, 8, 16, u32::MAX];
@@ -568,7 +578,14 @@ pub fn solve_human(board: &Board, options: &HumanOptions) -> HumanOutcome {
                 (&READ_NEAR, (KIND_READ_PEARL, KIND_READ_EDGE)),
                 (&READ_WIDE, (KIND_READ_WIDE_PEARL, KIND_READ_WIDE_EDGE)),
             ];
-            'plans: for (techniques, kinds) in plans {
+            'plans: for (index, (techniques, kinds)) in plans.into_iter().enumerate() {
+                // 近くだけの読みで決まらなければ、盤面全体の読みの前に「内と外」を見る。
+                if index == 1 {
+                    found = ladder(KIND_INOUT, inout, &answer);
+                    if !matches!(found, Ok(None)) {
+                        break 'plans;
+                    }
+                }
                 for cap in CAPS {
                     let pick = shortest_reading(
                         board, &answer, &focus, techniques, cap, kinds, &mut meter,

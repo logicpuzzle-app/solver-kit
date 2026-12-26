@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""難易度モデル v3 を作る。
+"""難易度モデル(`rust/src/rating.rs`)の木を作る。
 
   python3 tools/train_rating.py features --output <特徴.jsonl> [--jobs 8] [--timeout 150]
   python3 tools/train_rating.py fit --features <特徴.jsonl> --target <補正申告.tsv> [--export]
@@ -25,12 +25,12 @@ HERE = Path(__file__).resolve().parents[1]
 BIN = HERE / 'rust/target/release/masyu'
 CORPUS = HERE / 'testdata/corpus.tsv'
 MODEL = HERE / 'rust/src/rating'
-FEATURE_COUNT = 95
+FEATURE_COUNT = 104
 # 増えたら ★ が下がることはない、と縛る特徴(難しい手の数・読みの深さ・残り)。
 MONOTONE = set("""
 s_level s_trial s_nested s_pure_unknown s_shallow_unknown
-s_reason4 s_reason5 s_reason6 s_reason7 s_reason8 s_reason9
-h_n_conn h_n_cut h_n_region h_n_rpearl h_n_redge h_n_wpearl h_n_wedge
+s_reason4 s_reason5 s_reason6 s_reason7 s_reason8 s_reason9 s_reason10 s_reason11 s_reason12
+h_n_conn h_n_cut h_n_region h_n_passage h_n_pinch h_n_inout h_n_rpearl h_n_redge h_n_wpearl h_n_wedge
 h_sl_sum h_sl_max h_sl_ge20 h_sl_sumsqrt
 r_n r_max r_sum r_sumsqrt r_ge2 r_ge3 r_ge5 r_cost r_costmax r_w1 r_hard_w
 w_n w_max w_sum w_ge3 w_cost

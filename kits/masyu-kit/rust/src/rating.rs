@@ -1,4 +1,4 @@
-//! 難易度(モデル v3)。人が解く順の記録・いまの解き方の内訳・盤面の大きさから、
+//! 難易度(学習したモデル。v3 から)。人が解く順の記録・いまの解き方の内訳・盤面の大きさから、
 //! 学習した木の集まりで出す。
 //!
 //! 学習の道具は `tools/train_rating.py`。特徴の並びは [`FEATURE_NAMES`] で、
@@ -9,10 +9,13 @@
 
 use crate::board::{Board, NO_EDGE, WHITE};
 use crate::difficulty::{difficulty, puzsq_rating_hundredths, LEVEL_SCALE};
-use crate::human::{solve_human, HumanOptions, HumanOutcome, Step, KIND_COUNT};
+use crate::human::{
+    solve_human, HumanOptions, HumanOutcome, Step, KIND_COUNT, KIND_READ_EDGE, KIND_READ_PEARL,
+    KIND_READ_WIDE_EDGE, KIND_READ_WIDE_PEARL, KIND_SMALL_LOOP, KIND_WIDE,
+};
 use crate::reasons::{
-    CONNECTIVITY, CUT_PARITY, DEGREE, PEARL_BASIC, PEARL_CASES, REGION_PARITY, SMALL_LOOP_BAN,
-    TRIAL_ANY_CASE, TRIAL_CONTRADICTION, WHITE_NEIGHBOURS,
+    CONNECTIVITY, CUT_PARITY, DEGREE, INOUT, PASSAGE, PEARL_BASIC, PEARL_CASES, PINCH,
+    REGION_PARITY, SMALL_LOOP_BAN, TRIAL_ANY_CASE, TRIAL_CONTRADICTION, WHITE_NEIGHBOURS,
 };
 use crate::solver::{SolveOutcome, SolveStatus};
 
@@ -25,7 +28,7 @@ const NODE_SIZE: usize = 20;
 pub const RATING_MIN: i32 = 50;
 pub const RATING_MAX: i32 = 549;
 
-const REASONS: [&str; 10] = [
+const REASONS: [&str; 13] = [
     PEARL_BASIC,
     DEGREE,
     SMALL_LOOP_BAN,
@@ -36,13 +39,17 @@ const REASONS: [&str; 10] = [
     PEARL_CASES,
     TRIAL_CONTRADICTION,
     TRIAL_ANY_CASE,
+    PASSAGE,
+    INOUT,
+    PINCH,
 ];
 
 const KIND_NAMES: [&str; KIND_COUNT] = [
-    "basic", "wnb", "sloop", "conn", "cut", "region", "rpearl", "redge", "wpearl", "wedge",
+    "basic", "wnb", "sloop", "conn", "cut", "region", "passage", "pinch", "inout", "rpearl",
+    "redge", "wpearl", "wedge",
 ];
 
-pub const FEATURE_COUNT: usize = 95;
+pub const FEATURE_COUNT: usize = 104;
 
 /// 特徴の名前。並びは `features` と同じ。
 pub fn feature_names() -> Vec<String> {
@@ -135,9 +142,9 @@ pub fn feature_names() -> Vec<String> {
 /// 1 歩の難しさを 1 本の物差しにする(手筋の種類と読みの深さ)。
 fn step_score(s: &Step) -> f64 {
     match s.kind {
-        0..=2 => f64::from(s.kind),
-        3..=5 => 3.0,
-        6 | 7 => 4.0 + f64::from(s.trace.min(20)),
+        kind if kind < KIND_WIDE => f64::from(kind),
+        kind if kind < KIND_READ_PEARL => 3.0,
+        KIND_READ_PEARL | KIND_READ_EDGE => 4.0 + f64::from(s.trace.min(20)),
         _ => 30.0 + f64::from(s.trace.min(20)),
     }
 }
@@ -196,7 +203,7 @@ pub fn features(board: &Board, outcome: &SolveOutcome, human: &HumanOutcome) -> 
     }
 
     // 使える場所の数(盤面全体を見る手筋まで)。
-    let ladder: Vec<&Step> = steps.iter().filter(|s| s.kind <= 5).collect();
+    let ladder: Vec<&Step> = steps.iter().filter(|s| s.kind < KIND_READ_PEARL).collect();
     let count = |pred: &dyn Fn(&Step) -> bool| steps.iter().filter(|s| pred(s)).count() as f64;
     let w_inv: f64 = ladder.iter().map(|s| 1.0 / f64::from(s.width.max(1))).sum();
     let w1 = ladder.iter().filter(|s| s.width == 1).count() as f64;
@@ -224,7 +231,7 @@ pub fn features(board: &Board, outcome: &SolveOutcome, human: &HumanOutcome) -> 
     // 小ループ禁でたどった線の長さ。
     let traced: Vec<f64> = steps
         .iter()
-        .filter(|s| s.kind == 2)
+        .filter(|s| s.kind == KIND_SMALL_LOOP)
         .map(|s| f64::from(s.trace))
         .collect();
     f.push(traced.iter().sum());
@@ -235,7 +242,7 @@ pub fn features(board: &Board, outcome: &SolveOutcome, human: &HumanOutcome) -> 
     // 近くだけの読み。
     let near: Vec<&Step> = steps
         .iter()
-        .filter(|s| s.kind == 6 || s.kind == 7)
+        .filter(|s| s.kind == KIND_READ_PEARL || s.kind == KIND_READ_EDGE)
         .collect();
     let level = |s: &&Step| f64::from(s.trace);
     let in_range = |lo: u16, hi: u16| {
@@ -273,7 +280,7 @@ pub fn features(board: &Board, outcome: &SolveOutcome, human: &HumanOutcome) -> 
     // 盤面全体を見る手筋まで使う読み。
     let wide: Vec<&Step> = steps
         .iter()
-        .filter(|s| s.kind == 8 || s.kind == 9)
+        .filter(|s| s.kind == KIND_READ_WIDE_PEARL || s.kind == KIND_READ_WIDE_EDGE)
         .collect();
     f.push(wide.len() as f64);
     f.push(wide.iter().map(level).fold(0.0, f64::max));
@@ -281,7 +288,7 @@ pub fn features(board: &Board, outcome: &SolveOutcome, human: &HumanOutcome) -> 
     f.push(wide.iter().filter(|s| s.trace >= 3).count() as f64);
     f.push(wide.iter().map(|s| f64::from(s.cost)).sum());
 
-    f.push(count(&|s| s.kind >= 3));
+    f.push(count(&|s| s.kind >= KIND_WIDE));
 
     // はじめて難しい手が要った時点で残っていた辺の割合。
     let first = |pred: &dyn Fn(&Step) -> bool| {
@@ -291,10 +298,12 @@ pub fn features(board: &Board, outcome: &SolveOutcome, human: &HumanOutcome) -> 
             .map_or(0.0, |s| f64::from(s.unknown) / edges)
     };
     f.push(first(&|s| s.kind >= 1));
-    f.push(first(&|s| s.kind >= 3));
-    f.push(first(&|s| s.kind >= 6));
-    f.push(first(&|s| s.kind >= 8 || (s.kind >= 6 && s.trace >= 2)));
-    f.push(first(&|s| s.kind >= 8));
+    f.push(first(&|s| s.kind >= KIND_WIDE));
+    f.push(first(&|s| s.kind >= KIND_READ_PEARL));
+    f.push(first(&|s| {
+        s.kind >= KIND_READ_WIDE_PEARL || (s.kind >= KIND_READ_PEARL && s.trace >= 2)
+    }));
+    f.push(first(&|s| s.kind >= KIND_READ_WIDE_PEARL));
 
     let mut scores: Vec<f64> = steps.iter().map(step_score).collect();
     scores.sort_by(|a, b| b.partial_cmp(a).unwrap());
@@ -381,7 +390,7 @@ mod tests {
         // モデルを作り直したら(tools/train_rating.py fit --export)ここも直す。
         let board = decode_url("mashu/6/6/1063000i3000").unwrap();
         let outcome = run_all(&board, SolveOptions::default());
-        assert_eq!(rating_hundredths(&board, &outcome), 137);
+        assert_eq!(rating_hundredths(&board, &outcome), 120);
     }
 
     #[test]

@@ -13,6 +13,9 @@ pub const WHITE_NEIGHBOURS: &str = "白丸の隣の曲がり";
 pub const CONNECTIVITY: &str = "連結性";
 pub const CUT_PARITY: &str = "カット偶奇";
 pub const REGION_PARITY: &str = "領域の出入り";
+pub const INOUT: &str = "内と外";
+pub const PASSAGE: &str = "通路";
+pub const PINCH: &str = "くびれ";
 
 // 段階 4: 場合分け
 pub const PEARL_CASES: &str = "丸まわりの場合分け";
@@ -30,6 +33,9 @@ pub fn weight(reason: &str) -> i32 {
         CONNECTIVITY => 4,
         CUT_PARITY => 8,
         REGION_PARITY => 8,
+        INOUT => 8,
+        PASSAGE => 8,
+        PINCH => 8,
         PEARL_CASES => 8,
         TRIAL_CONTRADICTION | TRIAL_ANY_CASE => 0,
         _ => 1,

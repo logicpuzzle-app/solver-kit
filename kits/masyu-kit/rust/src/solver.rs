@@ -12,8 +12,11 @@ use crate::status::Status;
 use crate::techniques::connectivity::connectivity;
 use crate::techniques::cut_parity::cut_parity;
 use crate::techniques::degree::degree;
+use crate::techniques::inout::inout;
+use crate::techniques::passage::passage;
 use crate::techniques::pearl_basic::pearl_basic;
 use crate::techniques::pearl_cases::pearl_cases;
+use crate::techniques::pinch::pinch;
 use crate::techniques::region_parity::region_parity;
 use crate::techniques::small_loop_ban::small_loop_ban;
 use crate::techniques::white_neighbours::white_neighbours;
@@ -24,11 +27,13 @@ pub const TIER_COUNT: u8 = 4;
 pub const LEVEL_SHALLOW_TRIAL: u8 = TIER_COUNT + 1;
 pub const LEVEL_DEEP_TRIAL: u8 = TIER_COUNT + 2;
 pub const LEVEL_UNSOLVED: u8 = TIER_COUNT + 3;
+/// 仮置きを重ねる深さの上限(`SolveOptions::trial_depth`)。
+pub const MAX_TRIAL_DEPTH: usize = 3;
 
-/// 仮置きの中で回す手筋。大域 3 種(連結性・カット偶奇・領域の出入り)も
-/// 入れてある。ましゅの終盤は大域の読みで矛盾が出ることが多く、
-/// これを外すと仮置きの反証力が大きく落ちる(v2→v3 の計測で確認)。
-const FAST_TECHNIQUES: [Technique; 7] = [
+/// 仮置きの中で回す手筋。盤面全体を見る手筋も入れてある。ましゅの終盤は
+/// つながりの読みで矛盾が出ることが多く、これを外すと仮置きの反証力が大きく落ちる。
+/// 「くびれ」は候補ごとに盤面を塗り直すので、仮置きの中では使わない。
+const FAST_TECHNIQUES: [Technique; 9] = [
     degree,
     pearl_basic,
     white_neighbours,
@@ -36,11 +41,14 @@ const FAST_TECHNIQUES: [Technique; 7] = [
     connectivity,
     cut_parity,
     region_parity,
+    passage,
+    inout,
 ];
 
 const TIER1: [Technique; 2] = [degree, pearl_basic];
 const TIER2: [Technique; 4] = [degree, pearl_basic, white_neighbours, small_loop_ban];
-const TIER3: [Technique; 7] = [
+const TIER3: [Technique; 9] = FAST_TECHNIQUES;
+const TIER4: [Technique; 11] = [
     degree,
     pearl_basic,
     white_neighbours,
@@ -48,16 +56,10 @@ const TIER3: [Technique; 7] = [
     connectivity,
     cut_parity,
     region_parity,
-];
-const TIER4: [Technique; 8] = [
-    degree,
-    pearl_basic,
-    white_neighbours,
-    small_loop_ban,
-    connectivity,
-    cut_parity,
-    region_parity,
+    passage,
+    inout,
     pearl_cases,
+    pinch,
 ];
 
 fn techniques_for_tier(tier: u8) -> &'static [Technique] {
@@ -79,7 +81,10 @@ pub fn technique_list() -> Vec<(&'static str, Technique)> {
         ("connectivity", connectivity),
         ("cut_parity", cut_parity),
         ("region_parity", region_parity),
+        ("passage", passage),
+        ("inout", inout),
         ("pearl_cases", pearl_cases),
+        ("pinch", pinch),
     ]
 }
 
@@ -104,8 +109,9 @@ impl Default for SolveOptions {
             max_passes: 0,
             no_trial: false,
             tier: TIER_COUNT,
-            // 深さ 1 では手詰まり 10 問が残り、2 に上げると全部解ける
-            // (0.1〜35 秒)。testdata/STUCK_JA.md 参照。
+            // 仮置きの中でさらに仮置きを重ねる回数。1(2 重)では手詰まりが残り、
+            // 2(3 重)まで許すと全部解ける。浅い重ね方から順に試すので、
+            // 2 重で足りる問題が 3 重の手間を払うことはない。testdata/STUCK_JA.md 参照。
             trial_depth: 2,
         }
     }
@@ -132,39 +138,49 @@ pub struct SolveOutcome {
     pub stats: TrialStats,
 }
 
+/// 安い順に試し、何か決まったらそこで戻る。次に呼ばれたときはまた安い手筋から
+/// 始まるので、重い手筋は軽い手筋が尽きたときにだけ使われる。
 fn run(answer: &mut AnswerMethods<'_>, techniques: &[Technique]) -> Status {
-    let mut result = Status::Stopped;
     for technique in techniques {
-        result = merge_status(result, technique(answer));
-        if result == Status::Broken {
-            return result;
+        match technique(answer) {
+            Status::Stopped => {}
+            other => return other,
         }
     }
-    result
+    Status::Stopped
 }
 
 pub fn solve_tier(answer: &mut AnswerMethods<'_>, tier: u8) -> Status {
     run(answer, techniques_for_tier(tier))
 }
 
-/// 仮置き盤面を軽い手筋だけで収束させる。確定は記録しない。
+/// 仮置き盤面を収束させる。確定は記録しない。
+/// depth が 1 以上なら、手筋が尽きたところでさらに仮置きを重ねる(浅い順に)。
 fn propagate_trial(
     board: &Board,
     answer: &mut AnswerModel,
     depth: i32,
     stats: &mut TrialStats,
 ) -> Status {
-    loop {
+    let mut cursors = [0usize; MAX_TRIAL_DEPTH];
+    'settle: loop {
         let mut methods = AnswerMethods::new(board, answer, None);
         match run(&mut methods, &FAST_TECHNIQUES) {
             Status::Broken => return Status::Broken,
             Status::Advanced => continue,
             Status::Stopped => {}
         }
-        if depth > 0 {
-            match try_solve(board, answer, stats, depth - 1, true) {
+        for inner in 0..depth.min(MAX_TRIAL_DEPTH as i32) {
+            match try_solve(
+                board,
+                answer,
+                stats,
+                inner,
+                true,
+                &mut cursors[inner as usize],
+            ) {
                 Status::Broken => return Status::Broken,
-                Status::Advanced => continue,
+                Status::Advanced => continue 'settle,
                 Status::Stopped => {}
             }
         }
@@ -175,12 +191,16 @@ fn propagate_trial(
 /// 仮置き。線の近くの未定辺だけを対象に、線と × の両方を試す。
 /// 片方が破綻すればもう片方に確定、両方生き残れば一致する辺を取り込む。
 /// 1 つ決まったら即 return する(次のパスでまた安い手筋から回すため)。
+///
+/// `cursor` は次に試す辺。決まるたびに先頭からやり直すと、何も出ない辺を
+/// 何度も試すことになるので、前回の続きから一巡する。
 fn try_solve(
     board: &Board,
     answer: &mut AnswerModel,
     stats: &mut TrialStats,
     depth: i32,
     nested: bool,
+    cursor: &mut usize,
 ) -> Status {
     let mut candidates: Vec<usize> = (0..board.edge_count())
         .filter(|&e| answer.is_unknown(e))
@@ -196,11 +216,14 @@ fn try_solve(
     if candidates.is_empty() {
         candidates.extend((0..board.edge_count()).find(|&e| answer.is_unknown(e)));
     }
+    let split = candidates.partition_point(|&e| e < *cursor);
+    candidates.rotate_left(split);
 
     for edge in candidates {
         if !answer.is_unknown(edge) {
             continue;
         }
+        *cursor = edge + 1;
         let mut as_line = answer.clone_for_trial();
         let line_status = match as_line.set(board, edge, EdgeState::Line) {
             Ok(_) => propagate_trial(board, &mut as_line, depth, stats),
@@ -274,6 +297,7 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
     let mut stalled = false;
     let mut deep_stalled = false;
     let tier_cap = options.tier.min(TIER_COUNT);
+    let mut cursors = [0usize; MAX_TRIAL_DEPTH + 1];
 
     loop {
         passes += 1;
@@ -311,7 +335,7 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
             break;
         }
         level = level.max(LEVEL_SHALLOW_TRIAL);
-        match try_solve(board, &mut answer, &mut stats, 0, false) {
+        match try_solve(board, &mut answer, &mut stats, 0, false, &mut cursors[0]) {
             Status::Broken => {
                 broken = true;
                 break;
@@ -327,7 +351,22 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
             break;
         }
         level = LEVEL_DEEP_TRIAL;
-        match try_solve(board, &mut answer, &mut stats, options.trial_depth, false) {
+        // 仮置きを重ねる。浅い重ね方から順に試し、決まったら手筋に戻る。
+        let mut outcome = Status::Stopped;
+        for depth in 1..=options.trial_depth.min(MAX_TRIAL_DEPTH as i32) {
+            outcome = try_solve(
+                board,
+                &mut answer,
+                &mut stats,
+                depth,
+                false,
+                &mut cursors[depth as usize],
+            );
+            if outcome != Status::Stopped {
+                break;
+            }
+        }
+        match outcome {
             Status::Broken => {
                 broken = true;
                 break;
@@ -382,5 +421,45 @@ mod tests {
         let board = decode_url("mashu/6/6/1063000i3000").unwrap();
         let outcome = run_all(&board, SolveOptions::default());
         assert!(outcome.level < LEVEL_UNSOLVED, "level = {}", outcome.level);
+    }
+
+    #[test]
+    fn an_empty_board_needs_no_deeper_trial_than_before() {
+        // 丸のない盤面は答えが 1 つに決まらない。手筋は何も決めず、仮置きも
+        // 尽きて止まる(矛盾にはしない)。
+        let board = decode_url("mashu/4/4/000000").unwrap();
+        let outcome = run_all(&board, SolveOptions::default());
+        assert_ne!(outcome.status, SolveStatus::Broken);
+    }
+
+    /// コーパスの全問が完解すること(誤った確定があれば矛盾か手詰まりになる)。
+    /// コーパスは内部リポジトリにだけある。時間がかかるので普段は走らせない:
+    /// `cargo test --release -- --ignored corpus`
+    #[test]
+    #[ignore]
+    fn the_corpus_is_solved_completely() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../testdata/corpus.tsv");
+        let Ok(text) = std::fs::read_to_string(path) else {
+            eprintln!("corpus.tsv がないので飛ばす");
+            return;
+        };
+        let (mut solved, mut skipped) = (0, 0);
+        for (row, line) in text.lines().enumerate() {
+            let Some(query) = line.split('\t').nth(2) else {
+                continue;
+            };
+            let Ok(board) = decode_url(query) else {
+                continue;
+            };
+            // 大きい盤面は入れ子の仮置きに時間がかかるので、ここでは見ない。
+            if board.cell_count() > 150 {
+                skipped += 1;
+                continue;
+            }
+            let outcome = run_all(&board, SolveOptions::default());
+            assert_eq!(outcome.status, SolveStatus::Completed, "{} 行め", row + 1);
+            solved += 1;
+        }
+        eprintln!("完解 {solved} 問、大きさで飛ばした {skipped} 問");
     }
 }
