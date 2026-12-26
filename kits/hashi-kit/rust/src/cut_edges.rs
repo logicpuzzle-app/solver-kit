@@ -273,7 +273,11 @@ pub(crate) fn cut_ends(nums: &[Num]) -> Option<CutEnd> {
         if rear.len() + 2 >= nums.len() {
             continue;
         }
-        candidates.retain(|(id, _)| !rear.contains(id));
+        // The island of the notified number, the gate and the numbers behind it must leave
+        // something outside; otherwise entering the gate joins the whole board.
+        let island = |id: usize| nums.iter().filter(|n| n.parent == nums[id].parent).count();
+        candidates
+            .retain(|&(id, _)| !rear.contains(&id) && island(id) + 1 + rear.len() < nums.len());
         if !candidates.is_empty() {
             let mut checked = vec![gate.id];
             checked.extend(rear);

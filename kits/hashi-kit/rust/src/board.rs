@@ -56,6 +56,9 @@ pub(crate) struct Solver {
     pub current: usize,
     pub error: bool,
     pub has_unknown: bool,
+    /// 1G02 notices still in force: the notified number, the direction of the gate, and the
+    /// numbers (the gate and those behind it) that would be closed off.
+    gates: Vec<(usize, usize, Rc<[usize]>)>,
 }
 impl Solver {
     pub fn new(board: Board) -> Self {
@@ -71,6 +74,7 @@ impl Solver {
             current: 0,
             error: false,
             has_unknown,
+            gates: vec![],
         }
     }
     pub fn result(&self) -> &'static str {
@@ -138,6 +142,98 @@ impl Solver {
         self.islands[a].members.extend(members);
         self.islands[a].active.extend(active);
         self.islands[a].checked = false;
+        self.clear_last_dead_ends();
+        self.clear_covering_gates(a);
+    }
+    /// A 1G02 notice says that using up the gate closes off the numbers behind it. Once the
+    /// island of the notified number and those numbers make up the whole board, nothing is left
+    /// outside, so the notice is withdrawn.
+    fn clear_covering_gates(&mut self, island: usize) {
+        let mut i = 0;
+        while i < self.gates.len() {
+            let (id, d, closed) = &self.gates[i];
+            let (id, d) = (*id, *d);
+            let outside = closed
+                .iter()
+                .filter(|&&c| self.nums[c].parent != island)
+                .count();
+            if self.nums[id].parent != island
+                || self.islands[island].members.len() + outside < self.nums.len()
+            {
+                i += 1;
+                continue;
+            }
+            self.gates.remove(i);
+            if self.nums[id].clear_dead_end(d) | self.nums[id].clear_entered_dead_end(d) {
+                self.stack.push(id);
+            }
+        }
+    }
+    /// Whether some way of placing the remaining bridges of `id` joins every number into one
+    /// island. A contradiction that says the number gets isolated cannot hold then.
+    fn can_join_all(&self, id: usize) -> bool {
+        let n = &self.nums[id];
+        let cap = DIRS.map(|d| match n.adj[d] {
+            NONE => 0,
+            to => n.limits[d].min(self.nums[to].remain),
+        });
+        for a in 0..=cap[0] {
+            for b in 0..=cap[1] {
+                for c in 0..=cap[2] {
+                    let last = n.remain - a - b - c;
+                    if !(0..=cap[3]).contains(&last) {
+                        continue;
+                    }
+                    let mut islands = vec![n.parent];
+                    for d in DIRS {
+                        if [a, b, c, last][d] > 0 {
+                            insert(&mut islands, self.nums[n.adj[d]].parent);
+                        }
+                    }
+                    let joined: usize =
+                        islands.iter().map(|&i| self.islands[i].members.len()).sum();
+                    if joined == self.nums.len() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+    /// Whether the islands of `a` and `b` together hold every number. Entering a dead end between
+    /// them then connects the whole board instead of isolating a part of it.
+    fn covers_board(&self, a: usize, b: usize) -> bool {
+        let (pa, pb) = (self.nums[a].parent, self.nums[b].parent);
+        let other = if pa == pb {
+            0
+        } else {
+            self.islands[pb].members.len()
+        };
+        self.islands[pa].members.len() + other == self.nums.len()
+    }
+    /// Once only two islands remain, a dead-end notice towards the other island no longer means
+    /// isolation, so notices given while there were more islands are withdrawn.
+    fn clear_last_dead_ends(&mut self) {
+        if self
+            .islands
+            .iter()
+            .filter(|i| !i.members.is_empty())
+            .count()
+            > 2
+        {
+            return;
+        }
+        for id in 0..self.nums.len() {
+            for d in DIRS {
+                let to = self.nums[id].adj[d];
+                if to != NONE
+                    && self.nums[to].parent != self.nums[id].parent
+                    && self.nums[id].clear_dead_end(d)
+                {
+                    self.stack.push(id);
+                }
+            }
+        }
     }
     fn crossing_limits(&self, id: usize, dir: usize) -> Vec<(usize, usize)> {
         let across = if dir.is_multiple_of(2) {
@@ -329,6 +425,7 @@ impl Solver {
                         if to != NONE
                             && !self.nums[id].unknown
                             && r <= 2
+                            && !self.covers_board(id, to)
                             && r <= self.nums[to].limits[OPP[d]]
                             && self.nums[to].set_end_dir(OPP[d], r)
                         {
@@ -383,10 +480,14 @@ impl Solver {
         else {
             return false;
         };
-        let targets: Vec<_> = ts
-            .into_iter()
-            .filter_map(|(id, d)| self.nums[id].set_end_dir(d, count).then_some(id))
-            .collect();
+        let closed: Rc<[usize]> = checked.as_slice().into();
+        let mut targets = vec![];
+        for (id, d) in ts {
+            if self.nums[id].set_end_dir(d, count) {
+                targets.push(id);
+                self.gates.push((id, d, Rc::clone(&closed)));
+            }
+        }
         if targets.is_empty() {
             return false;
         }
@@ -482,7 +583,8 @@ impl Solver {
                             continue;
                         }
                         let to = self.nums[id].adj[dir];
-                        if self.nums[to].parent == self.nums[id].parent {
+                        if self.nums[to].parent == self.nums[id].parent || self.covers_board(id, to)
+                        {
                             continue;
                         }
                         if self.nums[to].set_end_dir(OPP[dir], 1) {
@@ -714,7 +816,11 @@ impl Solver {
     // bridge capacities and connectivity before using it.
     pub fn preview(&self, id: usize) -> crate::num::Logic {
         let n = &self.nums[id];
-        let proposed = n.preview();
+        let mut proposed = n.preview();
+        // "Isolated" is wrong when the number can join every island at once.
+        if proposed.1.starts_with('9') && proposed.1 != "901" && self.can_join_all(id) {
+            proposed = ([0; 4], "000");
+        }
         if !self.has_unknown || n.unknown || n.remain == 0 {
             return proposed;
         }
@@ -836,6 +942,7 @@ impl Solver {
             current: self.current,
             error: self.error,
             has_unknown: self.has_unknown,
+            gates: self.gates.clone(),
         }
     }
     fn trial_copy(&mut self) -> Self {
@@ -1033,7 +1140,8 @@ impl Solver {
                 for d in DIRS {
                     if n.hands[d] == 0 && n.limits[d] == remain {
                         let to = n.adj[d];
-                        if self.nums[to].set_end_dir(OPP[d], remain) {
+                        if !trial.covers_board(id, to) && self.nums[to].set_end_dir(OPP[d], remain)
+                        {
                             self.stack.push(to);
                             changed = true;
                             let mut log = Log::new("1T41", vec![id], vec![to], vec![one(d, -1)]);

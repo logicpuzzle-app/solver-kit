@@ -29,23 +29,29 @@ fn own_parity_and_count() {
     parity_and_count(
         include_str!("../../testdata/own.tsv"),
         include_str!("../../testdata/own-upstream-d4.jsonl"),
-        true,
     );
 }
 
-/// Boards with several answers that hashi-solver nevertheless finishes: a look-ahead reports a
-/// contradiction that does not exist. The port reproduces this, so callers must count the answers
-/// first (`count_solutions`) and rate only boards with exactly one.
+/// Boards with several answers. hashi-solver (commit 8c9d3f4) finishes them or calls them
+/// contradictory, because it takes joining the last islands for isolation. The kit departs from
+/// the upstream there (see the README), so these boards stay unfinished.
 #[test]
-fn own_multiple_answers_follow_upstream() {
-    parity_and_count(
-        include_str!("../../testdata/own-multi.tsv"),
-        include_str!("../../testdata/own-multi-upstream-d4.jsonl"),
-        false,
-    );
+fn own_multiple_answers_stay_unfinished() {
+    let tsv = include_str!("../../testdata/own-multi.tsv");
+    for line in tsv.lines().filter(|l| !l.trim().is_empty()) {
+        let fields: Vec<_> = line.splitn(3, '\t').collect();
+        let (id, url) = (fields[0], fields[2]);
+        for depth in [0, 1, 4] {
+            let state = rate(url, depth).unwrap().state;
+            assert_eq!(state, State::Unfinished, "{id}, depth {depth}");
+        }
+        let count = count_solutions(&Board::parse(url).unwrap(), 2, 1_000_000);
+        assert_eq!(count.solutions, 2, "{id}");
+        assert!(!count.exhausted, "{id}");
+    }
 }
 
-fn parity_and_count(tsv: &str, traces: &str, unique: bool) {
+fn parity_and_count(tsv: &str, traces: &str) {
     let upstream: Vec<Value> = traces
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -82,9 +88,9 @@ fn parity_and_count(tsv: &str, traces: &str, unique: bool) {
             compare(&actual[key], &expected[key], &format!("{id} {key}"));
         }
         let count = count_solutions(&Board::parse(url).unwrap(), 2, 1_000_000);
-        assert_eq!(count.solutions, if unique { 1 } else { 2 }, "{id}");
+        assert_eq!(count.solutions, 1, "{id}");
         assert!(!count.exhausted, "{id}");
-        if unique && matches!(result.state, State::Solved | State::Unrated) {
+        if matches!(result.state, State::Solved | State::Unrated) {
             assert_eq!(result.bridges, count.first.unwrap(), "{id}");
         }
     }

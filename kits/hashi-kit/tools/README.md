@@ -31,6 +31,8 @@ python3 kits/hashi-kit/tools/parity.py /tmp/hashi-own.jsonl kits/hashi-kit/testd
 
 数字なしの島を含む盤面は Rust 版のみ判定に対応しているため、コーパスの移植元との照合では `--numbered-from` で数字だけの問題を選びます。
 
+このキットは、閉じる範囲が盤面全体になる場合を孤立としないように移植元から変えています（[キットの README](../README.md) の「移植元と変えたところ」）。`corpus.tsv` の数字だけの問題と `own.tsv` では、この変更のあとも移植元と全問一致します。複数解の盤面（`own-multi.tsv`）は移植元と違う結果になるので、照合には使いません。
+
 比較は問題 ID ごとに行い、最初に異なる項目、総件数を表示します。数値の許容誤差は絶対値で 1e-9 です。不一致がある場合の終了コードは 1 です。
 
 コーパスは非公開の照合用データです。公開テストは自作盤面のみを使用します。
@@ -45,6 +47,12 @@ cargo test --release --manifest-path kits/hashi-kit/rust/Cargo.toml
 ```
 
 自作の `own-dots.tsv` は全問、`corpus.tsv` は数字なしの島を含む唯一解の問題を対象に、深度 0・1・4 の各手を検査します。コーパスが存在しない環境では対応するテストをスキップします。
+
+一覧をまとめて確かめるときは `examples/check` を使います。複数解の盤面は、探索で見つけた 1 つめの解と突き合わせます（途中の手がその解と両立しなければ `check_failed`）。
+
+```sh
+cargo run --release --example check --manifest-path kits/hashi-kit/rust/Cargo.toml -- kits/hashi-kit/testdata/own-multi.tsv 4
+```
 
 
 ## 難易度をパズルスクエアの申告に合わせる（puzsq_rating）

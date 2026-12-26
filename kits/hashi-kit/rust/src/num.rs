@@ -101,6 +101,25 @@ impl Num {
         self.checked = false;
         true
     }
+    /// Withdraws the notice that adding bridges in this direction leads into a dead end.
+    pub fn clear_dead_end(&mut self, d: usize) -> bool {
+        if !self.ends[d][1] && !self.ends[d][2] {
+            return false;
+        }
+        self.ends[d][1] = false;
+        self.ends[d][2] = false;
+        self.checked = false;
+        true
+    }
+    /// Withdraws the notice that the bridges already drawn in this direction lead into a dead end.
+    pub fn clear_entered_dead_end(&mut self, d: usize) -> bool {
+        if self.hands[d] == 0 || !self.ends[d][0] {
+            return false;
+        }
+        self.ends[d][0] = false;
+        self.checked = false;
+        true
+    }
     pub fn set_end(&mut self) -> bool {
         let mut change = false;
         for d in DIRS {

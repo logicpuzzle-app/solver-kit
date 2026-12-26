@@ -4,7 +4,7 @@ import { supportedKind, query, cspuzKinds, KIT_KINDS } from "../kinds.js";
 import { shownRating, starsOf } from "../rating.js";
 export { supportedKind };
 
-export const VERSION = "1.17.0";
+export const VERSION = "1.17.1";
 
 export function renderAnswer(result, options) {
   if (result?.status !== "ok" || !result.raw) return null;
