@@ -135,12 +135,13 @@ export function fallbackReason(result) {
   if (raw.solutions !== "1") return null;
   // Sudoku fills the remaining cells by assumptions, so its board is already complete.
   if (raw.kind === "sudoku") return Array.isArray(raw.solution) && raw.solution.every(Boolean) ? null : "incomplete";
-  return raw.unknown > 0 || raw.unsolved > 0 || raw.status === "STOPPED" ? "incomplete" : null;
+  // Star Battle counts the full answer before rating; unsolved describes only the technique pass.
+  return raw.unknown > 0 || (raw.kind !== "star_battle" && raw.unsolved > 0) || raw.status === "STOPPED" ? "incomplete" : null;
 }
 
-// Keep the cspuz example for Heyawake and the common bridges for Hashiwokakero when the kit finds several answers.
+// Keep the cspuz example for Heyawake and the common marks for Hashiwokakero and Star Battle when the kit finds several answers.
 export function multipleReason(result, kind) {
-  return (kind === "heyawake" || kind === "hashi") && result.status === "ok" && result.raw.solutions === "2+" ? "multiple" : null;
+  return ["heyawake", "hashi", "star_battle"].includes(kind) && result.status === "ok" && result.raw.solutions === "2+" ? "multiple" : null;
 }
 
 export function shouldFallback(result) {

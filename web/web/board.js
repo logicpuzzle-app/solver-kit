@@ -15,7 +15,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
   const renderers = {
     sudoku: sudokuSVG, slitherlink: slitherSVG, yajilin: yajilinSVG,
     nurikabe: nurikabeSVG, akari: akariSVG, masyu: masyuSVG, numlin: numlinSVG,
-    heyawake: heyawakeSVG, hashi: hashiSVG,
+    heyawake: heyawakeSVG, hashi: hashiSVG, star_battle: starbattleSVG,
   };
   const render = renderers[raw.kind];
   if (typeof render !== "function" || !Object.hasOwn(renderers, raw.kind)) return null;
@@ -27,7 +27,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
     yajilin: ["clues", "blacks", "hlines", "vlines"], nurikabe: ["clues", "blacks", "whites"],
     akari: ["cells", "lit", "empties", "lamps"], masyu: ["whites", "blacks", "hlines", "vlines"],
     numlin: ["clues"], heyawake: ["vborders", "hborders", "clues", "blacks", "whites"],
-    hashi: ["islands", "bridges"],
+    hashi: ["islands", "bridges"], star_battle: ["rooms", "stars"],
   };
   if (!arrays[raw.kind].every(key => Array.isArray(raw[key]))) return null;
   if (raw.kind === "numlin" && raw.answer &&
@@ -38,7 +38,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
     if (text != null) el.textContent = text;
     return el;
   };
-  const progressFor = { heyawake: heyawakeProgress, hashi: hashiProgress }[raw.kind];
+  const progressFor = { heyawake: heyawakeProgress, hashi: hashiProgress, star_battle: starbattleProgress }[raw.kind];
   const progress = progressFor && Array.isArray(raw.steps) &&
     Number.isInteger(step) && step >= 0 && step <= raw.steps.length
     ? progressFor(raw.steps, step, recentFrom) : null;
@@ -585,5 +585,90 @@ function hashiSVG(r, svgEl, labels, doc, progress) {
       "dominant-baseline": "central", "font-size": 20, fill: "#111",
     }, number));
   }
+  return svg;
+}
+
+function starbattleProgress(steps, at, recentFrom) {
+  const marks = new Map();
+  for (let i = 0; i < at; i++) {
+    const step = steps[i];
+    const color = i === at - 1 ? "current" : i >= recentFrom && step.basic ? "recent" : null;
+    for (const cell of step.stars) marks.set(cell, { star: true, color });
+    for (const cell of step.crosses) marks.set(cell, { star: false, color });
+  }
+  return { marks, current: steps[at - 1], complete: at === steps.length };
+}
+
+function starbattleSVG(r, svgEl, _labels, _doc, progress) {
+  const w = r.cols * CELL, h = r.rows * CELL;
+  const svg = svgEl("svg", { viewBox: `-2 -2 ${w + 4} ${h + 4}`, width: Math.min(w, 480) });
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "#fff" }));
+  if (progress) svg.classList.add("hw-step-board");
+  const marks = progress?.marks ?? new Map(
+    (r.solutions === "1" ? r.stars : []).map(cell => [cell, { star: true }]));
+  const current = progress?.current;
+  const focus = new Set(current?.focus ?? []);
+  // The kit can finish once all stars are placed, leaving implicit crosses.
+  if (progress?.complete) {
+    for (let i = 0; i < r.rooms.length; i++) {
+      if (!marks.has(i)) marks.set(i, { star: false });
+    }
+  }
+  const colors = {
+    current: "var(--hw-step-current-stroke, #2456d6)",
+    recent: "var(--hw-step-recent-stroke, #8aa0bb)",
+  };
+  for (let i = 0; i < r.rooms.length; i++) {
+    const x = i % r.cols * CELL, y = Math.floor(i / r.cols) * CELL;
+    const cx = x + CELL / 2, cy = y + CELL / 2;
+    const mark = marks.get(i);
+    if (mark?.color === "current") {
+      svg.append(svgEl("rect", { x, y, width: CELL, height: CELL,
+        class: "hw-step-current", fill: "var(--hw-step-current-fill, #e3eeff)" }));
+    } else if (focus.has(i)) {
+      svg.append(svgEl("rect", { x, y, width: CELL, height: CELL,
+        class: "hw-step-seed", fill: "var(--hw-step-seed, #af6206)", "fill-opacity": .15 }));
+    }
+    if (mark?.star) {
+      const points = Array.from({ length: 10 }, (_, j) => {
+        const angle = j * Math.PI / 5 - Math.PI / 2;
+        const radius = CELL * (j % 2 ? .13 : .3);
+        return `${cx + radius * Math.cos(angle)},${cy + radius * Math.sin(angle)}`;
+      }).join(" ");
+      svg.append(svgEl("polygon", { points, fill: colors[mark.color] ?? "#111",
+        ...(mark.color && { class: `hw-step-${mark.color}` }) }));
+    } else if (mark) {
+      const d = CELL * .15;
+      svg.append(svgEl("path", {
+        d: `M${cx-d} ${cy-d} L${cx+d} ${cy+d} M${cx-d} ${cy+d} L${cx+d} ${cy-d}`,
+        fill: "none", stroke: colors[mark.color] ?? "#888", "stroke-width": 1.5,
+        ...(mark.color && { class: `hw-step-${mark.color}` }),
+      }));
+    }
+    if (current?.assumed?.cell === i) {
+      svg.append(svgEl("rect", { x: x + 3, y: y + 3, width: CELL - 6, height: CELL - 6,
+        fill: "none", stroke: "var(--hw-step-assume, #575079)", "stroke-width": 2,
+        "stroke-dasharray": "5 3", class: "hw-step-assumption" }));
+    }
+  }
+  for (let x = 1; x < r.cols; x++) {
+    svg.append(svgEl("line", { x1: x * CELL, y1: 0, x2: x * CELL, y2: h, stroke: "#aaa", "stroke-width": 1 }));
+  }
+  for (let y = 1; y < r.rows; y++) {
+    svg.append(svgEl("line", { x1: 0, y1: y * CELL, x2: w, y2: y * CELL, stroke: "#aaa", "stroke-width": 1 }));
+  }
+  const border = { stroke: "#111", "stroke-width": 2.5, "stroke-linecap": "square" };
+  for (let y = 0; y < r.rows; y++) {
+    for (let x = 0; x < r.cols; x++) {
+      const i = y * r.cols + x;
+      if (x + 1 < r.cols && r.rooms[i] !== r.rooms[i + 1]) {
+        svg.append(svgEl("line", { x1: (x + 1) * CELL, y1: y * CELL, x2: (x + 1) * CELL, y2: (y + 1) * CELL, ...border }));
+      }
+      if (y + 1 < r.rows && r.rooms[i] !== r.rooms[i + r.cols]) {
+        svg.append(svgEl("line", { x1: x * CELL, y1: (y + 1) * CELL, x2: (x + 1) * CELL, y2: (y + 1) * CELL, ...border }));
+      }
+    }
+  }
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "none", stroke: "#111", "stroke-width": 2.5 }));
   return svg;
 }

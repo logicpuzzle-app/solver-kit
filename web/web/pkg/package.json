@@ -1,7 +1,7 @@
 {
   "name": "solver-wasm",
   "type": "module",
-  "description": "puzz.link URL solver + difficulty rating (sudoku / yajilin / slitherlink / nurikabe / akari / masyu / heyawake / hashi)",
+  "description": "puzz.link URL solver + difficulty rating (sudoku / yajilin / slitherlink / nurikabe / akari / masyu / heyawake / hashi / starbattle)",
   "version": "0.1.0",
   "license": "GPL-3.0-or-later",
   "files": [

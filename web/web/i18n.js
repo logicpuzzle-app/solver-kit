@@ -3,15 +3,15 @@ import { CSPUZ_KINDS } from "./sdk/cspuz-kinds.js";
 export const I18N = {
   "other_cspuz_puzzles": {"ja": "その他（対応パズル一覧を参照）", "en": "Others (see supported puzzles)"},
   "supported_puzzles": {"ja": "対応パズル（日英名）", "en": "Supported puzzles (Japanese / English)"},
-  "cspuz_support": {"ja": "ナンバーリンクと、cspuz が対応する{n}種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろは難易度も推定します。", "en": "Numberlink and the {n} types supported by cspuz. Difficulty is also estimated for Sudoku, Slitherlink, Yajilin, Nurikabe, Akari, Masyu, Heyawake and Hashiwokakero."},
+  "cspuz_support": {"ja": "ナンバーリンクと、cspuz が対応する{n}種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトルは難易度も推定します。", "en": "Numberlink and the {n} types supported by cspuz. Difficulty is also estimated for Sudoku, Slitherlink, Yajilin, Nurikabe, Akari, Masyu, Heyawake, Hashiwokakero and Star Battle."},
   "common_cells": {"ja": "確定しているマスのみ", "en": "Cells determined in all solutions"},
   "example_solution": {"ja": "解の一例", "en": "One example solution"},
   "undetermined": {"ja": "判定できず", "en": "Could not determine uniqueness"},
   "unsupported_puzzle": {"ja": "対応していないパズルです。", "en": "Unsupported puzzle type."},
 
   "lead": {
-    "ja": "puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は{total}種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。",
-    "en": "Paste a puzz.link URL to solve the puzzle, check whether its solution is unique and view the answer. {total} puzzle types are supported. For Sudoku, Slitherlink, Yajilin, Nurikabe, Akari, Masyu, Heyawake and Hashiwokakero, difficulty is also estimated. Everything runs in your browser (WebAssembly)."
+    "ja": "puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は{total}種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトルは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。",
+    "en": "Paste a puzz.link URL to solve the puzzle, check whether its solution is unique and view the answer. {total} puzzle types are supported. For Sudoku, Slitherlink, Yajilin, Nurikabe, Akari, Masyu, Heyawake, Hashiwokakero and Star Battle, difficulty is also estimated. Everything runs in your browser (WebAssembly)."
   },
   "solve": {
     "ja": "解く",
@@ -354,16 +354,16 @@ export const I18N = {
     "en": "LogicPuzzle Solver — {total} puzzle types"
   },
   "description": {
-    "ja": "puzz.link の URL から{total}種のパズルを解き、唯一解かどうかと解答を示すソルバー。数独など8種は難易度も推定。ブラウザ内で動作。",
-    "en": "Solve {total} puzzle types from a puzz.link URL, check uniqueness and view the answer. Difficulty is also estimated for eight types including Sudoku. Runs in your browser."
+    "ja": "puzz.link の URL から{total}種のパズルを解き、唯一解かどうかと解答を示すソルバー。数独など9種は難易度も推定。ブラウザ内で動作。",
+    "en": "Solve {total} puzzle types from a puzz.link URL, check uniqueness and view the answer. Difficulty is also estimated for nine types including Sudoku. Runs in your browser."
   },
   "og_title": {
     "ja": "LogicPuzzle Solver — {total}種のパズルに対応",
     "en": "LogicPuzzle Solver — {total} puzzle types"
   },
   "og_description": {
-    "ja": "puzz.link の URL から{total}種のパズルを解き、唯一解かどうかと解答を示します。数独など8種は難易度も推定。",
-    "en": "Solve {total} puzzle types from a puzz.link URL and check uniqueness. Difficulty is also estimated for eight types including Sudoku."
+    "ja": "puzz.link の URL から{total}種のパズルを解き、唯一解かどうかと解答を示します。数独など9種は難易度も推定。",
+    "en": "Solve {total} puzzle types from a puzz.link URL and check uniqueness. Difficulty is also estimated for nine types including Sudoku."
   },
   "placeholder": {
     "ja": "https://puzz.link/p?sudoku/9/9/… または p?numlin/15/15/…",
@@ -597,6 +597,51 @@ export const I18N = {
     "ja": "最高手筋",
     "en": "Hardest technique"
   },
+  "sb_tech_around": {"ja": "星のまわり", "en": "Around a star"},
+  "sb_tech_around_text": {"ja": "★ のまわりの 8 マスには × が入ります。", "en": "Mark the eight cells around a star with crosses."},
+  "sb_tech_full": {"ja": "数がそろった列", "en": "Quota filled"},
+  "sb_tech_full_text": {"ja": "★ がそろった行・列・部屋の、残りのマスには × が入ります。", "en": "Cross out the remaining cells of a row, column or region that has all its stars."},
+  "sb_tech_last": {"ja": "残りのマス", "en": "Remaining cells"},
+  "sb_tech_last_text": {"ja": "★ を置けるマスが、足りない数と同じだけしか残っていなければ、そこはすべて ★ です。", "en": "If the number of available cells equals the number of stars still needed, every one of those cells must contain a star."},
+  "sb_tech_placements": {"ja": "置き方を並べる", "en": "Enumerate placements"},
+  "sb_tech_placements_text": {"ja": "行・列・部屋に残りの ★ を置く方法を、すべて考えます。どう置いても ★ になるマスには ★ が、どう置いても ★ が来ないマスや ★ の隣になるマスには × が入ります。", "en": "Consider every placement of the remaining stars in a row, column or region. Place stars where every placement has a star, and crosses where no placement has a star or every placement touches a star."},
+  "sb_tech_band": {"ja": "行と部屋の数え合わせ", "en": "Band and region counts"},
+  "sb_tech_band_text": {"ja": "何本かの行（列）に、同じ数の部屋がすっぽり入っていれば、その行の残りのマスには × が入ります。行（列）の空きマスがすべて同じ数の部屋のマスなら、その部屋の外側のマスには × が入ります。", "en": "If a band of rows or columns contains the same number of whole regions, cross out its remaining cells. If all available cells in a band belong to the same number of regions, cross out the cells of those regions outside the band."},
+  "sb_tech_block": {"ja": "部屋をふさぐ", "en": "Block a region"},
+  "sb_tech_block_text": {"ja": "そのマスに ★ を置くと、まわりのマスや、★ がそろう行・列の残りのマスに × が入り、ある部屋に ★ を置ける場所がなくなります。なので、そのマスには × が入ります。", "en": "Placing a star here would cross out nearby cells and the remaining cells of any filled row or column, leaving a region with no place for a star. Cross out this cell."},
+  "sb_tech_tiling": {"ja": "2×2 に分ける", "en": "2×2 tiling"},
+  "sb_tech_tiling_text": {"ja": "2×2 のマスには ★ が 1 個しか入りません。隣り合う 2 本の行（列）を 2×2 の塊に分けて、塊の数が残りの ★ の数と同じなら、どの塊にも ★ が 1 個入ります。", "en": "A 2×2 block can hold at most one star. Divide two adjacent rows or columns into 2×2 blocks. If their number equals the remaining star quota, each block must contain one star."},
+  "sb_tech_reserve": {"ja": "予約", "en": "Reservation"},
+  "sb_tech_reserve_text": {"ja": "1 本の行（列）について、各部屋がそこに必ず置く ★ の数と、置ける ★ の数の上限を数えます。足りなくなる側のマスには × が入ります。", "en": "For a row or column, count the minimum and maximum stars each region can place there. Cross out cells whose use would cause a shortage."},
+  "sb_tech_count": {"ja": "数え合わせ（一般）", "en": "General counting"},
+  "sb_tech_count_text": {"ja": "何本かの行（列）について、掛かっている各部屋がそこに置ける ★ の数の幅を数えます。合計が合わなくなる側のマスには × が入ります。", "en": "For a band of rows or columns, count the range of stars each intersecting region can place there. Cross out cells that would make the total impossible."},
+  "sb_tech_remainder": {"ja": "数え合わせの余り", "en": "Remaining quota"},
+  "sb_tech_remainder_text": {"ja": "何本かの行（列）に入る ★ の数から、すっぽり入っている部屋の ★ を引くと、残りの ★ は、はみ出している部屋のその行の中のマスに入ります。その入れ方をすべて考えて、★ が入らないマスや、どう入っても ★ の隣になるマスには × が入ります。", "en": "Subtract the stars in wholly contained regions from the quota of a band of rows or columns. The remaining stars must lie in the parts of other regions inside the band. Consider all their placements and cross out cells that cannot hold a star or always touch one."},
+  "sb_tech_enclose": {"ja": "囲んで考える", "en": "Enclosure"},
+  "sb_tech_enclose_text": {"ja": "★ がいくつ入るか分かるマスを囲みます。囲みを部屋のように使ったり、中の ★ を行・列・部屋ごとに分けたりして、★ や × が入るマスを探します。", "en": "Enclose cells with a known star count. Treat the enclosure as a region or split its stars by row, column or region to find forced stars and crosses."},
+  "sb_tech_bounds": {"ja": "数の幅を持ち回る", "en": "Propagate bounds"},
+  "sb_tech_bounds_text": {"ja": "ある範囲に ★ が何個以上、何個まで入るかを考えます。その数を行・列・部屋の残りの数から引いて、別の範囲に入る ★ の数を絞ります。", "en": "Find the minimum and maximum stars in an area. Subtract these bounds from the remaining row, column or region quota to narrow the range of stars in another area."},
+  "sb_tech_overlap": {"ja": "行と列の帯を重ねる", "en": "Overlapping bands"},
+  "sb_tech_overlap_text": {"ja": "行の帯と列の帯で、それぞれ帯に収まる部屋の分を引き、残りの ★ を置けるマスを調べます。2 つの範囲が重なるマスに ★ を置くと、両方の残りが 1 個ずつ減ります。これでほかの部屋に必要な ★ が足りなくなるなら、そのマスは × です。", "en": "Subtract the wholly contained regions from the quotas of a row band and a column band, and find where their remaining stars can go. A star in the overlap reduces both quotas by one. If this leaves too few stars for other regions, cross out that cell."},
+  "sb_tech_trial": {"ja": "仮置き", "en": "Trial assumption"},
+  "sb_tech_trial_text": {"ja": "そのマスに ★（または ×）を仮に置くと、ほかの手筋で行き詰まります。なので、そのマスには逆の印が入ります。", "en": "Assuming a star or cross in this cell leads to a contradiction using other techniques. Place the opposite mark."},
+  "sb_step_start": {"ja": "問題。★ と × はまだ入っていません。", "en": "Problem. No stars or crosses have been placed yet."},
+  "sb_step_position": {"ja": "{at} / 全 {total} 手目", "en": "Step {at} / {total}"},
+  "sb_step_count": {"ja": "手数", "en": "Steps"},
+  "sb_star_count": {"ja": "★ の数（1 行・1 列・1 部屋あたり）", "en": "Stars per row, column and region"},
+  "sb_remaining": {"ja": "手筋では {n} マス残る（盤面はキットの解答）", "en": "{n} cells unresolved by techniques (full solution shown)"},
+  "sb_step_current": {"ja": "今回入れた印", "en": "Marks placed this step"},
+  "sb_step_seed": {"ja": "根拠のマス", "en": "Cells used as evidence"},
+  "sb_step_assume": {"ja": "仮置き", "en": "Trial assumption"},
+  "sb_assume_star": {"ja": "このマスに ★ を仮に置くと行き詰まる。", "en": "Assuming a star in this cell leads to a contradiction."},
+  "sb_assume_cross": {"ja": "このマスに × を仮に置くと行き詰まる。", "en": "Assuming a cross in this cell leads to a contradiction."},
+  "sb_place_both": {"ja": "★ を {stars} 個、× を {crosses} 個入れる。", "en": "Place {stars} star(s) and {crosses} cross(es)."},
+  "sb_place_stars": {"ja": "★ を {stars} 個入れる。", "en": "Place {stars} star(s)."},
+  "sb_place_crosses": {"ja": "× を {crosses} 個入れる。", "en": "Place {crosses} cross(es)."},
+  "star_battle": {"ja": "スターバトル", "en": "Star Battle"},
+  "sb_calibration": {"ja": "270 問", "en": "270 puzzles"},
+  "news_sb_title": {"ja": "スターバトルの難易度推定に対応しました。", "en": "Star Battle now gets a difficulty estimate."},
+  "news_sb": {"ja": "唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。解く手順を 1 手ずつ見ることもできます。", "en": " For puzzles with a unique solution, the solver shows a difficulty rating (★1–5) and the hardest technique. You can also step through the solution one move at a time."},
   "hashi_tech_1101": {"ja": "残り1・引けるのは1方向", "en": "1 remaining: only one direction"},
   "hashi_tech_1121": {"ja": "残り1・2方向が行き止まり", "en": "1 remaining: two dead ends"},
   "hashi_tech_1122": {"ja": "残り1・3方向が行き止まり", "en": "1 remaining: three dead ends"},

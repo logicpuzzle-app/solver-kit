@@ -262,3 +262,17 @@ footer a { color: inherit; }
 #cancel:hover { opacity: 1; }
 #cancel:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
+
+#hw-steps.starbattle-steps .hw-legend-recent::before {
+  border: 2px solid var(--hw-step-recent-stroke);
+  background: #fff;
+}
+#hw-steps.starbattle-steps .hw-legend-seed::before {
+  border: 1px solid var(--hw-step-seed);
+  background: color-mix(in srgb, var(--hw-step-seed) 15%, #fff);
+}
+#hw-steps.starbattle-steps .hw-legend-assume::before {
+  border: 2px dashed var(--hw-step-assume);
+  border-radius: 0;
+  background: #fff;
+}

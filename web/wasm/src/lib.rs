@@ -1,10 +1,13 @@
 //! puzz.link URL を受け取り、数独 (npgenerator) / スリザーリンク (slitherlink-kit) /
-//! ヤジリン (yajilin-kit) / ぬりかべ / 美術館 / ましゅ / へやわけ / 橋をかけろ(各 kit)を解いて、
+//! ヤジリン (yajilin-kit) / ぬりかべ / 美術館 / ましゅ / へやわけ / 橋をかけろ / スターバトル(各 kit)を解いて、
 //! 難易度判定つきの JSON を返す wasm バインディング。
 //!
 //! 難易度較正の出どころ: 数独は tmp/npgen-puzsq-sudoku-fit.md(puzsq 211 問)、
 //! スリザーリンクとヤジリンは各 kit 側(1,585 問 / 8,814 問)。
 //! モデル版はパズル種ごとに独立で、結果 JSON の difficulty_version が示す。
+
+mod starbattle;
+use starbattle::{is_starbattle, solve_starbattle, solve_starbattle_first, solve_starbattle_rating};
 
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -1516,7 +1519,7 @@ fn is_heyawake(query: &str) -> bool {
     query.starts_with("heyawake/") || query.starts_with("heyawacky/")
 }
 
-/// 2 段に分けて解くときの 1 段め。難易度の測定に時間がかかる種類(へやわけ)は、答えと解の数までを返す
+/// 2 段に分けて解くときの 1 段め。難易度の測定に時間がかかる種類(へやわけ・橋をかけろ・スターバトル)は、答えと解の数までを返す
 /// (`rating_pending` が真)。続けて同じ入力で `solve_url_rating` を呼ぶと、難易度まで入った結果が返る。
 /// ほかの種類は `solve_url` と同じ結果を返す。
 #[wasm_bindgen]
@@ -1525,6 +1528,8 @@ pub fn solve_url_first(input: &str) -> Result<String, JsError> {
         solve_heyawake_first(input).map_err(|message| JsError::new(&message))
     } else if is_hashi(strip_query(input)) {
         solve_hashi_first(input).map_err(|message| JsError::new(&message))
+    } else if is_starbattle(strip_query(input)) {
+        solve_starbattle_first(input).map_err(|message| JsError::new(&message))
     } else {
         solve_url(input)
     }
@@ -1537,6 +1542,8 @@ pub fn solve_url_rating(input: &str) -> Result<String, JsError> {
         solve_heyawake_rating(input).map_err(|message| JsError::new(&message))
     } else if is_hashi(strip_query(input)) {
         solve_hashi_rating(input).map_err(|message| JsError::new(&message))
+    } else if is_starbattle(strip_query(input)) {
+        solve_starbattle_rating(input).map_err(|message| JsError::new(&message))
     } else {
         solve_url(input)
     }
@@ -1563,9 +1570,11 @@ pub fn solve_url(input: &str) -> Result<String, JsError> {
         solve_heyawake(input)
     } else if is_hashi(query) {
         solve_hashi(input)
+    } else if is_starbattle(query) {
+        solve_starbattle(input)
     } else {
         Err(format!(
-            "対応していないパズルです(数独 / ヤジリン / スリザーリンク / ぬりかべ / 美術館 / ましゅ / へやわけ / 橋をかけろ): {}",
+            "対応していないパズルです(数独 / ヤジリン / スリザーリンク / ぬりかべ / 美術館 / ましゅ / へやわけ / 橋をかけろ / スターバトル): {}",
             query.chars().take(40).collect::<String>()
         ))
     };

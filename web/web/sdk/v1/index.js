@@ -4,7 +4,7 @@ import { supportedKind, query, cspuzKinds, KIT_KINDS } from "../kinds.js";
 import { shownRating, starsOf } from "../rating.js";
 export { supportedKind };
 
-export const VERSION = "1.17.1";
+export const VERSION = "1.18.0";
 
 export function renderAnswer(result, options) {
   if (result?.status !== "ok" || !result.raw) return null;
@@ -24,7 +24,7 @@ function normalize(kind, result, elapsedMs) {
   const answerKind = status !== "ok" ? null : cspuz ? result.answerKind : kind === "numlin"
     ? raw.answer ? solutions === "1" ? "full" : "example" : null
     : solutions === "0" ? null : solutions === "1" && raw.fallback?.engine === "cspuz" ? "full"
-    : solutions === "1" && !(raw.unknown > 0 || raw.unsolved > 0 || raw.status === "STOPPED") ? "full"
+    : solutions === "1" && !(raw.unknown > 0 || (kind !== "star_battle" && raw.unsolved > 0) || raw.status === "STOPPED") ? "full"
     : kind === "sudoku" && raw.solution?.every(Boolean) ? "example" : "common";
   return { kind, status, solutions, rating, engine, answerKind,
     displayName: name ? { ja: name.ja, en: name.en } : null,

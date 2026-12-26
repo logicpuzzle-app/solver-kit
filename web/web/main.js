@@ -202,13 +202,15 @@ async function solve(input) {
 
 function render(r) {
   lastResult = r;
-  stepBox.hidden = !["heyawake", "hashi"].includes(r.kind) || r.solutions !== "1" || !r.steps?.length;
+  stepBox.hidden = !["heyawake", "hashi", "star_battle"].includes(r.kind) || r.solutions !== "1" || !r.steps?.length;
   if (!stepBox.hidden) {
     const hashi = r.kind === "hashi";
+    const starbattle = r.kind === "star_battle";
     stepBox.classList.toggle("hashi-steps", hashi);
-    for (const key of ["current", "seed"]) {
+    stepBox.classList.toggle("starbattle-steps", starbattle);
+    for (const key of ["current", "seed", "assume"]) {
       const item = stepBox.querySelector(`.hw-legend-${key}`);
-      item.dataset.i18n = `${hashi ? "hashi" : "hw"}_step_${key}`;
+      item.dataset.i18n = `${starbattle ? "sb" : hashi && key !== "assume" ? "hashi" : "hw"}_step_${key}`;
       item.textContent = t(item.dataset.i18n);
     }
   }
@@ -221,6 +223,7 @@ function render(r) {
   else if (r.kind === "masyu") renderMasyu(r);
   else if (r.kind === "heyawake") renderHeyawake(r);
   else if (r.kind === "hashi") renderHashi(r);
+  else if (r.kind === "star_battle") renderStarbattle(r);
   else if (r.kind === "numlin") renderNumlin(r);
   else renderYajilin(r);
   $("output").hidden = false;
@@ -678,6 +681,45 @@ function renderHashi(r) {
   ]);
 }
 
+function starbattleTopTechnique(technique) {
+  return technique ? t(`sb_tech_${technique.id ?? technique.technique}`) : null;
+}
+
+function renderStarbattle(r) {
+  renderSteps(r);
+  let tone = "";
+  let label;
+  let rating = null;
+  const notes = [];
+  const top = starbattleTopTechnique(r.top_technique);
+  if (r.solutions === "0") {
+    tone = "bad"; label = t("none_short");
+  } else if (r.solutions === "2+") {
+    tone = "bad"; label = t("multiple_short");
+  } else if (r.solutions === "?") {
+    tone = "warn"; label = t("unrated");
+    notes.push(t("uniqueness_stopped"));
+  } else if (r.rating_pending || r.rating_stopped) {
+    label = t("unique_solution");
+    notes.push(t(r.rating_pending ? "rating_measuring" : "rating_stopped"));
+  } else {
+    rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
+    label = rating != null ? `★${starsOf(rating)}(${rating.toFixed(2)})` : t("unrated");
+    if (top) notes.push(hardestTechnique(top));
+    if (r.unsolved > 0) notes.push(t("sb_remaining", { n: r.unsolved }));
+  }
+  verdict({ starCount: rating != null ? starsOf(rating) : null, label, sub: notes.join(" / "), tone, rating });
+  details([
+    [t("board"), `${r.cols}×${r.rows}`],
+    [t("sb_star_count"), r.star_count],
+    [t("hardest_technique_label"), top ?? "—"],
+    [t("sb_step_count"), r.step_count ?? "—"],
+    [t("solution_count"), r.solutions],
+    [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
+    [t("engine"), "starbattle-kit"],
+  ]);
+}
+
 /**
  * へやわけ。黒マスは塗り、白と確定したマスは点、部屋の境界は太線。
  */
@@ -778,13 +820,25 @@ function hashiStepDescription(step) {
   return currentLang() === "ja" ? parts.join("。") + "。" : parts.join(". ") + ".";
 }
 
+function starbattleStepDescription(step) {
+  if (!step) return t("sb_step_start");
+  const parts = [];
+  if (step.assumed) parts.push(t(step.assumed.star ? "sb_assume_star" : "sb_assume_cross"));
+  parts.push(t(`sb_tech_${step.technique}_text`));
+  const key = step.stars.length && step.crosses.length ? "sb_place_both"
+    : step.stars.length ? "sb_place_stars" : "sb_place_crosses";
+  parts.push(t(key, { stars: step.stars.length, crosses: step.crosses.length }));
+  return parts.join(" ");
+}
+
 function renderStepTypes(steps, kind) {
   const hashi = kind === "hashi";
-  const technique = hashi ? hashiTopTechnique : heyawakeTopTechnique;
-  const level = step => hashi ? step.stars_hundredths ?? 0 : step.level;
+  const starbattle = kind === "star_battle";
+  const technique = starbattle ? starbattleTopTechnique : hashi ? hashiTopTechnique : heyawakeTopTechnique;
+  const level = step => starbattle ? step.rank : hashi ? step.stars_hundredths ?? 0 : step.level;
   const groups = new Map();
   for (const [i, step] of steps.entries()) {
-    const key = hashi ? step.label : `${step.level}/${step.key}/${step.extent}`;
+    const key = starbattle ? step.technique : hashi ? step.label : `${step.level}/${step.key}/${step.extent}`;
     if (!groups.has(key)) groups.set(key, { step, positions: [] });
     const group = groups.get(key);
     if (hashi && level(step) < level(group.step)) group.step = step;
@@ -813,11 +867,12 @@ function renderStep() {
   }
   const steps = lastResult.steps;
   const step = steps[stepAt - 1];
-  const position = t("hw_step_position", { at: stepAt, total: steps.length });
+  const position = t(lastResult.kind === "star_battle" ? "sb_step_position" : "hw_step_position", { at: stepAt, total: steps.length });
   const hashi = lastResult.kind === "hashi";
-  const name = step ? (hashi ? hashiTopTechnique(step) : heyawakeTopTechnique(step)) : hashi ? t("problem") : "";
+  const starbattle = lastResult.kind === "star_battle";
+  const name = step ? (starbattle ? starbattleTopTechnique(step) : hashi ? hashiTopTechnique(step) : heyawakeTopTechnique(step)) : hashi || starbattle ? t("problem") : "";
   $("hw-step-heading").textContent = name ? `${position}　${name}` : position;
-  $("hw-step-description").textContent = hashi ? hashiStepDescription(step) : stepDescription(step);
+  $("hw-step-description").textContent = starbattle ? starbattleStepDescription(step) : hashi ? hashiStepDescription(step) : stepDescription(step);
   stepRange.max = steps.length;
   stepRange.value = stepAt;
   stepRange.setAttribute("aria-valuetext", position);
@@ -834,7 +889,7 @@ function goToStep(at, basicsFrom) {
 }
 
 function isBasicStep(step) {
-  return lastResult.kind === "hashi" ? step.basic : step.level === 1;
+  return lastResult.kind === "heyawake" ? step.level === 1 : step.basic;
 }
 
 function moveStep(direction, isBasic = isBasicStep) {

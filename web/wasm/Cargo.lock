@@ -147,8 +147,17 @@ dependencies = [
  "serde",
  "serde_json",
  "slitherlink-kit",
+ "starbattle-kit",
  "wasm-bindgen",
  "yajilin-kit",
+]
+
+[[package]]
+name = "starbattle-kit"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

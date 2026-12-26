@@ -1,5 +1,5 @@
 {
-  "source": "main 9a175bd, before board.js extraction; heyawake added with its kit (2026-12-20), hashi added with its kit (2026-12-26)",
+  "source": "main 9a175bd, before board.js extraction; heyawake added with its kit (2026-12-20), hashi added with its kit (2026-12-26), starbattle added with its kit (2026-12-27)",
   "boards": {
     "sudoku": {
       "viewBox": "-2 -2 364 364",
@@ -96,6 +96,16 @@
         "line": 9,
         "circle": 8,
         "text": 8
+      }
+    },
+    "star_battle": {
+      "viewBox": "-2 -2 284 284",
+      "width": "280",
+      "elements": 55,
+      "tags": {
+        "rect": 2,
+        "polygon": 7,
+        "line": 46
       }
     }
   }

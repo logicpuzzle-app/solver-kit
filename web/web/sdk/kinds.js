@@ -1,6 +1,6 @@
 import { CSPUZ_KINDS, createCspuzAliasMap } from "./cspuz-kinds.js";
 
-export const KIT_KINDS = new Set(["sudoku", "slitherlink", "yajilin", "nurikabe", "akari", "masyu", "heyawake", "hashi"]);
+export const KIT_KINDS = new Set(["sudoku", "slitherlink", "yajilin", "nurikabe", "akari", "masyu", "heyawake", "hashi", "star_battle"]);
 const legacy = new Map([
   ["sudoku", "sudoku"], ["slither", "slitherlink"], ["yajilin", "yajilin"],
   ["nurikabe", "nurikabe"], ["akari", "akari"], ["mashu", "masyu"],
@@ -9,6 +9,7 @@ const legacy = new Map([
   ["heyawacky", "heyawake"],
   // hashikake is pzpr's own name for Hashiwokakero (hashi and bridges are its aliases); cspuz knows only hashi.
   ["hashi", "hashi"], ["hashikake", "hashi"], ["bridges", "hashi"],
+  ["starbattle", "star_battle"],
 ]);
 const aliases = createCspuzAliasMap();
 export const cspuzKinds = new Map(CSPUZ_KINDS.map(kind => [kind.key, kind]));

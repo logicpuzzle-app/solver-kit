@@ -40,6 +40,7 @@ puzsq(パズルスクエア)の人手評価つきコーパスで較正してい�
 | [美術館](kits/akari-kit/README_JA.md) | Rust | 2,591 問 | **99.8%** | **62.8%** | v1 |
 | [へやわけ](kits/heyawake-kit/README_JA.md) | Rust | 7,357 問 | **99.99%** | **64.8%** | v4 |
 | [橋をかけろ](kits/hashi-kit/README.md) | Rust | 178 問 | **100%** | 61.2% | v2 |
+| [スターバトル](kits/starbattle-kit/README.md) | Rust | 270 問 | **99.6%** | 55.9% | v1 |
 
 ヤジリンは3ポートが**同じ入力に対してバイト単位で同じ出力**を返す。整数演算だけで
 書いてあり、ゴールデン(`kits/yajilin-kit/typescript/testdata/expected/`)が正典。
@@ -47,6 +48,8 @@ puzsq(パズルスクエア)の人手評価つきコーパスで較正してい�
 橋をかけろは、mukki さんの [hashi-solver](https://github.com/mukki-kimukki/hashi-solver)（MIT）を Rust に移植したもの。
 手筋と星の基準は hashi-solver のもので、盤面全体の難易度だけを申告難易度に合わせて読み替えている
 (一致率は 1 問ずつ抜いて確かめた値。[記録](kits/hashi-kit/tools/README.md))。
+
+スターバトルは、Puzsq Lite のヒント用に作った手筋探索を移したもの。手筋はやさしい順に 14 種類で、最後が仮置き。
 
 ## 難易度の考え方
 
