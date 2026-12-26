@@ -154,6 +154,18 @@ h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
   border-radius: 50%;
   background: linear-gradient(135deg, #fff 44%, var(--hw-step-assume) 44% 56%, #fff 56%);
 }
+#hw-steps.hashi-steps .hw-legend-current::before,
+#hw-steps.hashi-steps .hw-legend-recent::before,
+#hw-steps.hashi-steps .hw-legend-assume::before {
+  height: 0;
+  border: 0;
+  border-top: 3px solid var(--hw-step-current-stroke);
+  border-radius: 0;
+  background: none;
+}
+#hw-steps.hashi-steps .hw-legend-recent::before { border-color: var(--hw-step-recent-stroke); }
+#hw-steps.hashi-steps .hw-legend-assume::before { border-top: 2px dashed var(--hw-step-assume); }
+#hw-steps.hashi-steps .hw-legend-seed::before { border-radius: 50%; }
 .numlin-answer { background: #fff; }
 .numlin-answer .answer-grid { fill: none; stroke: #aaa; stroke-width: .6; }
 .numlin-answer .answer-border { fill: none; stroke: #aaa; stroke-width: 1.5; }

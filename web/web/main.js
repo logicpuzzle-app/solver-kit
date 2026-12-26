@@ -202,7 +202,16 @@ async function solve(input) {
 
 function render(r) {
   lastResult = r;
-  stepBox.hidden = r.kind !== "heyawake" || r.solutions !== "1" || !r.steps?.length;
+  stepBox.hidden = !["heyawake", "hashi"].includes(r.kind) || r.solutions !== "1" || !r.steps?.length;
+  if (!stepBox.hidden) {
+    const hashi = r.kind === "hashi";
+    stepBox.classList.toggle("hashi-steps", hashi);
+    for (const key of ["current", "seed"]) {
+      const item = stepBox.querySelector(`.hw-legend-${key}`);
+      item.dataset.i18n = `${hashi ? "hashi" : "hw"}_step_${key}`;
+      item.textContent = t(item.dataset.i18n);
+    }
+  }
   $("board-heading").hidden = true;
   if (r.raw?.engine === "cspuz") renderCspuz(r);
   else if (r.kind === "sudoku") renderSudoku(r);
@@ -628,17 +637,15 @@ function renderMasyu(r) {
 
 function hashiTopTechnique(technique) {
   if (!technique) return null;
-  const { code, label, depth } = technique;
+  const { code, label } = technique;
   if (currentLang() === "ja") return label;
   const key = `hashi_tech_${code.split("-")[0]}`;
   if (!Object.hasOwn(I18N, key)) return label;
-  const name = depth === 1 ? t("hashi_look_ahead")
-    : depth > 1 ? t("hashi_assumption", { n: depth }) : t(key);
-  return name + (label.includes("（交差考慮）") ? t("hashi_crossings") : "");
+  return t(key) + (label.includes("（交差考慮）") ? t("hashi_crossings") : "");
 }
 
 function renderHashi(r) {
-  replaceBoard(r);
+  renderSteps(r);
   let tone = "";
   let label;
   let rating = null;
@@ -664,6 +671,7 @@ function renderHashi(r) {
     [t("board"), `${r.cols}×${r.rows}`],
     [t("hardest_technique_label"), top ?? "—"],
     [t("hashi_step_count"), r.step_count ?? "—"],
+    [t("hashi_solver_stars"), r.hashi_solver_stars == null ? "—" : `★${r.hashi_solver_stars.toFixed(1)}`],
     [t("solution_count"), r.solutions],
     [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
     [t("engine"), "hashi-kit"],
@@ -673,12 +681,16 @@ function renderHashi(r) {
 /**
  * へやわけ。黒マスは塗り、白と確定したマスは点、部屋の境界は太線。
  */
-function renderHeyawake(r) {
+function renderSteps(r) {
   if (stepBox.hidden) replaceBoard(r);
   else {
-    renderStepTypes(r.steps);
-    renderHeyawakeStep();
+    renderStepTypes(r.steps, r.kind);
+    renderStep();
   }
+}
+
+function renderHeyawake(r) {
+  renderSteps(r);
 
   let tone = "";
   let starCount = null;
@@ -738,19 +750,52 @@ function stepDescription(step) {
   return t(`hw_explain_${key}`, { n: step.rounds ?? step.extent });
 }
 
-function renderStepTypes(steps) {
+function hashiStepDescription(step) {
+  if (!step) return t("hashi_step_start");
+  const parts = [];
+  const count = step.bridges.reduce((n, bridge) => n + bridge[4], 0);
+  if (count) parts.push(t("hashi_step_draw", { n: count }));
+  if (step.blocked.length) parts.push(t("hashi_step_block", { n: step.blocked.length }));
+  if (!parts.length) parts.push(t("hashi_step_mark"));
+  if (step.stars_hundredths != null) {
+    const stars = (Math.floor((step.stars_hundredths + 50) / 10) / 10).toFixed(1);
+    parts.push(t("hashi_step_stars", { stars }));
+  }
+  if (step.trial?.rows.length) {
+    const [start, ...rest] = step.trial.rows;
+    const assumptions = [];
+    if (start.bridges.length) assumptions.push(t("hashi_step_assume_draw"));
+    if (start.blocked.length) assumptions.push(t("hashi_step_assume_block"));
+    const names = [assumptions.join(" / ") || hashiTopTechnique(start)];
+    const rows = rest.filter(row => row.kind !== "excluded");
+    const terminal = step.trial.terminal;
+    if (terminal && rows.at(-1)?.code === terminal.code) rows.pop();
+    names.push(...rows.map(hashiTopTechnique));
+    if (terminal) names.push(hashiTopTechnique(terminal));
+    if (names.length > 8) names.splice(4, names.length - 7, "…");
+    parts.push(t("hashi_step_trial", { flow: names.join(" → ") }));
+  }
+  return currentLang() === "ja" ? parts.join("。") + "。" : parts.join(". ") + ".";
+}
+
+function renderStepTypes(steps, kind) {
+  const hashi = kind === "hashi";
+  const technique = hashi ? hashiTopTechnique : heyawakeTopTechnique;
+  const level = step => hashi ? step.stars_hundredths ?? 0 : step.level;
   const groups = new Map();
   for (const [i, step] of steps.entries()) {
-    const key = `${step.level}/${step.key}/${step.extent}`;
+    const key = hashi ? step.label : `${step.level}/${step.key}/${step.extent}`;
     if (!groups.has(key)) groups.set(key, { step, positions: [] });
-    groups.get(key).positions.push(i + 1);
+    const group = groups.get(key);
+    if (hashi && level(step) < level(group.step)) group.step = step;
+    group.positions.push(i + 1);
   }
   const sorted = [...groups.values()].sort((a, b) =>
-    a.step.level - b.step.level || heyawakeTopTechnique(a.step).localeCompare(heyawakeTopTechnique(b.step), currentLang()));
+    level(a.step) - level(b.step) || technique(a.step).localeCompare(technique(b.step), currentLang()));
   $("hw-step-types").replaceChildren(...sorted.map(({ step, positions }) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = `${heyawakeTopTechnique(step)} ×${positions.length}`;
+    button.textContent = `${technique(step)} ×${positions.length}`;
     button.addEventListener("click", () => {
       const next = activeStepType === button ? positions.indexOf(stepAt) + 1 : 0;
       goToStep(positions[next] ?? positions[0]);
@@ -760,7 +805,7 @@ function renderStepTypes(steps) {
   }));
 }
 
-function renderHeyawakeStep() {
+function renderStep() {
   if (stepBox.hidden) return;
   if (!stepBox.open) {
     replaceBoard(lastResult);
@@ -769,8 +814,10 @@ function renderHeyawakeStep() {
   const steps = lastResult.steps;
   const step = steps[stepAt - 1];
   const position = t("hw_step_position", { at: stepAt, total: steps.length });
-  $("hw-step-heading").textContent = step ? `${position}　${heyawakeTopTechnique(step)}` : position;
-  $("hw-step-description").textContent = stepDescription(step);
+  const hashi = lastResult.kind === "hashi";
+  const name = step ? (hashi ? hashiTopTechnique(step) : heyawakeTopTechnique(step)) : hashi ? t("problem") : "";
+  $("hw-step-heading").textContent = name ? `${position}　${name}` : position;
+  $("hw-step-description").textContent = hashi ? hashiStepDescription(step) : stepDescription(step);
   stepRange.max = steps.length;
   stepRange.value = stepAt;
   stepRange.setAttribute("aria-valuetext", position);
@@ -783,10 +830,14 @@ function goToStep(at, basicsFrom) {
   stepAt = at;
   recentFrom = basicsFrom;
   activeStepType = undefined;
-  renderHeyawakeStep();
+  renderStep();
 }
 
-function moveStep(direction) {
+function isBasicStep(step) {
+  return lastResult.kind === "hashi" ? step.basic : step.level === 1;
+}
+
+function moveStep(direction, isBasic = isBasicStep) {
   const steps = lastResult.steps;
   let next = stepAt + direction;
   if (next < 0 || next > steps.length) return;
@@ -794,11 +845,11 @@ function moveStep(direction) {
     goToStep(next);
     return;
   }
-  while (next > 0 && next < steps.length && steps[next - 1].level === 1) next += direction;
+  while (next > 0 && next < steps.length && isBasic(steps[next - 1])) next += direction;
   let from = stepAt;
   if (direction < 0) {
     from = next - 1;
-    while (from > 0 && steps[from - 1].level === 1) from--;
+    while (from > 0 && isBasic(steps[from - 1])) from--;
   }
   goToStep(next, from);
 }
@@ -806,7 +857,7 @@ function moveStep(direction) {
 stepBox.addEventListener("toggle", () => {
   if (stepBox.hidden) return;
   if (stepBox.open) goToStep(0);
-  else renderHeyawakeStep();
+  else renderStep();
 });
 $("hw-step-first").addEventListener("click", () => goToStep(0));
 $("hw-step-back").addEventListener("click", () => moveStep(-1));

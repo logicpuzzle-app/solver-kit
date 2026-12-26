@@ -105,6 +105,10 @@
         <p><strong data-i18n="news_hashi_title">橋をかけろの難易度推定に対応しました。</strong><span data-i18n="news_hashi">唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。判定には、mukki さんの hashi-solver を移植したものを使っています。</span></p>
       </li>
       <li>
+        <p class="changelog-date">2026-12-26</p>
+        <p><strong data-i18n="news_hashi_steps">橋をかけろの手順を 1 手ずつ見られるようになりました。</strong></p>
+      </li>
+      <li>
         <p class="changelog-date">2026-12-23</p>
         <p><strong data-i18n="news_heyawake_v8_title">へやわけの難易度を v8 に更新しました。</strong><span data-i18n="news_heyawake_v8">部屋いっぱいに黒が入る形を、決まった形か崩れた形か、置き方が 1 通りか複数通りかで分けて数えるようにしました。易しい問題と難しい問題を見分けやすくなり、★1 と ★5 が出やすくなります。最高手筋と解く手順は変わりません。</span></p>
       </li>
@@ -223,7 +227,7 @@
     <a href="https://github.com/logicpuzzle-app/solver-kit" rel="noopener" data-i18n="source_code">ソースコード</a></p>
 
     <table class="footer-engines">
-      <caption><span data-i18n="calibration_intro">難易度は</span><a href="https://puzsq.logicpuzzle.app/" data-i18n="puzzle_square">パズルスクエア</a><span data-i18n="calibration_outro">の人手評価との較正に基づく推定です。スリザーリンクとヤジリンは盤面の大きさで補正しますが、数独は 9×9 の較正をそのまま使うため、それ以外の大きさでは★がずれることがあります。橋をかけろは hashi-solver の難易度基準を使い、パズルスクエアの人手評価による較正は行っていません。</span></caption>
+      <caption><span data-i18n="calibration_intro">難易度は</span><a href="https://puzsq.logicpuzzle.app/" data-i18n="puzzle_square">パズルスクエア</a><span data-i18n="calibration_outro">の人手評価との較正に基づく推定です。スリザーリンクとヤジリンは盤面の大きさで補正しますが、数独は 9×9 の較正をそのまま使うため、それ以外の大きさでは★がずれることがあります。橋をかけろの難易度は、hashi-solver の判定（星・手数・手筋の種類など）を、パズルスクエアの申告難易度に合わせて読み替えたものです。</span></caption>
       <thead>
         <tr><th data-i18n="puzzle">パズル</th><th data-i18n="engine">エンジン</th><th data-i18n="calibration">較正</th><th data-i18n="model">モデル</th></tr>
       </thead>
@@ -273,8 +277,8 @@
         <tr>
           <td data-i18n="hashi">橋をかけろ</td>
           <td>hashi-kit<span data-i18n="hashi_port_license">（mukki さんの</span> <a href="https://github.com/mukki-kimukki/hashi-solver" rel="noopener">hashi-solver</a> <span data-i18n="hashi_port_outro">を Rust に移植。MIT）</span></td>
-          <td data-i18n="hashi_calibration">hashi-solver の基準</td>
-          <td>v1</td>
+          <td data-i18n="hashi_calibration">178 問</td>
+          <td>v2</td>
         </tr>
         <tr>
           <td data-i18n="numberlink">ナンバーリンク</td>

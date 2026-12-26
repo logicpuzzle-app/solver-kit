@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.16.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.17.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -309,11 +309,34 @@ try {
     const hashi = await evaluate("renderResults.hashi");
     contract(hashi, "hashi");
     assert.equal(hashi.engine, "kit"); assert.equal(hashi.solutions, "1");
-    assert.equal(hashi.answerKind, "full"); assert.equal(hashi.difficultyVersion, 1);
+    assert.equal(hashi.answerKind, "full"); assert.equal(hashi.difficultyVersion, 2);
     assert.deepEqual(hashi.displayName, {ja: "橋をかけろ", en: "Hashiwokakero"});
     assert.equal(typeof hashi.raw.top_technique.code, "string");
     assert.ok(hashi.raw.bridges.length > 0);
     assert.ok(Number.isInteger(hashi.raw.step_count));
+    function checkHashiSteps(result) {
+      const raw = result.raw;
+      assert.equal(raw.steps.length, raw.step_count);
+      assert.equal(typeof raw.hashi_solver_stars, "number");
+      const sum = new Map();
+      for (const step of raw.steps) {
+        for (const bridge of step.bridges) {
+          const key = bridge.slice(0, 4).join(",");
+          sum.set(key, (sum.get(key) ?? 0) + bridge[4]);
+        }
+      }
+      assert.deepEqual(sum, new Map(raw.bridges.map(b => [b.slice(0, 4).join(","), b[4]])));
+    }
+    checkHashiSteps(hashi);
+    assert.equal(await evaluate(`(()=>{
+      const result=renderResults.hashi, steps=result.raw.steps;
+      const at=steps.findIndex(s=>s.bridges.length)+1;
+      const first=sdk.renderAnswer(result,{step:0}), middle=sdk.renderAnswer(result,{step:at});
+      const last=sdk.renderAnswer(result,{step:steps.length}), answer=sdk.renderAnswer(result);
+      return first.querySelectorAll('line').length===0 &&
+        middle.querySelector('line[stroke*="--hw-step-current-stroke"]')!==null &&
+        last.querySelectorAll('line').length===answer.querySelectorAll('line').length;
+    })()`), true);
     assert.equal(await evaluate(`(()=>{
       const svg=sdk.renderAnswer(renderResults.hashi),raw=renderResults.hashi.raw;
       const lines=[...svg.querySelectorAll('line')];
@@ -340,11 +363,20 @@ try {
     assert.equal(hashiPart.ratingPending, true); assert.equal(hashiPart.rating, null);
     assert.equal(hashiPart.solutions, "1"); assert.equal(hashiPart.answerKind, "full");
     assert.deepEqual(hashiPart.raw.bridges, hashi.raw.bridges);
+    assert.equal(hashiPart.raw.steps, null);
+    assert.equal(hashiPart.raw.hashi_solver_stars, null);
     assert.equal(stagedHashi.final.ratingPending, false);
     assert.deepEqual(stagedHashi.final.raw, hashi.raw);
     const unnumberedHashi = await evaluate("sdk.solve('p?hashi/5/5/1i.l1h3j1k')");
     contract(unnumberedHashi, "hashi");
     assert.equal(unnumberedHashi.solutions, "1"); assert.equal(unnumberedHashi.answerKind, "full");
+    checkHashiSteps(unnumberedHashi);
+    const trialHashi = await evaluate("sdk.solve('p?hashi/10/10/g2h4h3h2h2g.q2r2h.g1i2p3h4g3g4g4p1h2h1h1j1h2h')");
+    checkHashiSteps(trialHashi);
+    const trialAt = trialHashi.raw.steps.findIndex(s => s.trial) + 1;
+    assert.ok(trialAt > 0);
+    assert.equal(trialHashi.raw.steps[trialAt - 1].trial.rows[0].kind, "start");
+    assert.ok(await evaluate(`sdk.renderAnswer(${JSON.stringify(trialHashi)}, {step:${trialAt}}).querySelector('path[stroke*="--hw-step-assume"]')!==null`));
     assert.equal(await evaluate(`(()=>{
       const svg=sdk.renderAnswer(${JSON.stringify(unnumberedHashi)});
       return svg instanceof SVGSVGElement&&svg.querySelectorAll('circle').length>svg.querySelectorAll('text').length;
@@ -725,7 +757,7 @@ try {
       assert.deepEqual(snapshot, sdkBoards[kind], `Main/SDK board mismatch: ${kind}`);
       assert.deepEqual(await evaluate("boardAppearance(document.querySelector('#board svg'))"), sdkAppearance[kind], `Main/SDK appearance mismatch: ${kind}`);
       assert.ok(await evaluate("document.querySelector('#error').hidden"));
-      if (kind !== "heyawake") assert.ok(await evaluate("document.querySelector('#hw-steps').hidden"));
+      assert.equal(await evaluate("document.querySelector('#hw-steps').hidden"), !["heyawake", "hashi"].includes(kind));
     }
     console.log("PASS main page: all 9 boards match fixture element counts/viewBox/width and CSS-free SDK appearance");
     await evaluate(`window.releaseFinal=null;window.holdFinal=true;document.querySelector('#url').value=${JSON.stringify(samples.hashi)};document.querySelector('#form').requestSubmit()`);
@@ -733,9 +765,10 @@ try {
     assert.equal(await evaluate("document.querySelector('#verdict .label').textContent"), "唯一解");
     assert.equal(await evaluate("document.querySelector('#verdict .sub').textContent"), "難易度を測定中…");
     assert.deepEqual(await evaluate("boardSnapshot(document.querySelector('#board svg'))"), sdkBoards.hashi);
+    assert.ok(await evaluate("document.querySelector('#hw-steps').hidden"));
     await evaluate("releaseFinal()"); await mainBoardReady();
     assert.match(await evaluate("document.querySelector('#verdict .label').textContent"), /^★[1-5]\(\d\.\d\d\)$/);
-    assert.ok(await evaluate("!!document.querySelector('#verdict .rating-bar') && document.querySelector('#hw-steps').hidden"));
+    assert.ok(await evaluate("!!document.querySelector('#verdict .rating-bar') && !document.querySelector('#hw-steps').hidden && !document.querySelector('#hw-steps').open"));
     assert.match(await evaluate("document.querySelector('#detail').textContent"), /hashi-kit/);
     assert.ok((await evaluate("document.querySelector('#verdict .sub').textContent")).includes(hashi.raw.top_technique.label));
     await evaluate("document.querySelector('[name=language][value=en]').click()");
@@ -744,7 +777,48 @@ try {
     assert.ok(!englishTechnique.includes(hashi.raw.top_technique.label));
     assert.match(await evaluate("document.querySelector('#detail').textContent"), /Rating steps/);
     await evaluate("document.querySelector('[name=language][value=ja]').click()");
-    console.log("PASS main page Hashiwokakero: answer first, rating bar, detail engine and bilingual hardest technique");
+    await evaluate("document.querySelector('#hw-steps summary').click()");
+    await until("document.querySelector('.hw-step-board')");
+    const hashiState = () => evaluate(`({
+      at:document.querySelector('#hw-step-range').valueAsNumber,
+      heading:document.querySelector('#hw-step-heading').textContent,
+      lines:document.querySelectorAll('#board line').length,
+      current:document.querySelectorAll('#board line.hw-step-current').length,
+      recent:document.querySelectorAll('#board line.hw-step-recent').length
+    })`);
+    const checkHashiAt = async at => {
+      const state = await hashiState();
+      assert.equal(state.at, at);
+      assert.ok(state.heading.startsWith(`${at} / ${hashi.raw.steps.length} 手め`));
+      assert.equal(state.lines, hashi.raw.steps.slice(0, at).reduce((n,s)=>n+s.bridges.reduce((a,b)=>a+b[4],0),0));
+      assert.equal(state.current, at ? hashi.raw.steps[at-1].bridges.reduce((n,b)=>n+b[4],0) : 0);
+      return state;
+    };
+    await checkHashiAt(0);
+    await evaluate("document.querySelector('#hw-step-next').click()");
+    const groupedAt = hashi.raw.steps.findIndex(s => !s.basic) + 1 || hashi.raw.steps.length;
+    assert.equal((await checkHashiAt(groupedAt)).recent, hashi.raw.steps.slice(0, groupedAt - 1).reduce((n,s)=>n+s.bridges.reduce((a,b)=>a+b[4],0),0));
+    await evaluate("document.querySelector('#hw-step-first').click();document.querySelector('#hw-step-group').click();document.querySelector('#hw-step-next').click()");
+    await checkHashiAt(1);
+    await evaluate("document.querySelector('#hw-step-last').click()");
+    await checkHashiAt(hashi.raw.steps.length);
+    await evaluate("document.querySelector('#hw-step-first').click()");
+    await checkHashiAt(0);
+    await evaluate("document.querySelector('#hw-step-types button:first-child').click()");
+    const chipAt = (await hashiState()).at;
+    assert.ok(chipAt > 0);
+    const chipLabel = hashi.raw.steps[chipAt - 1].label;
+    const positions = hashi.raw.steps.flatMap((s,i) => s.label === chipLabel ? [i+1] : []);
+    await evaluate("document.querySelector('#hw-step-types button:first-child').click()");
+    await checkHashiAt(positions[1] ?? positions[0]);
+    await send("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await until("innerWidth===390");
+    assert.ok(await evaluate(`(()=>{
+      const selectors=['#board svg','#hw-step-range','.hw-step-buttons','#hw-step-types','#hw-steps'];
+      return selectors.every(s=>{const el=document.querySelector(s),r=el.getBoundingClientRect();return r.left>=0&&r.right<=390&&el.scrollWidth<=el.clientWidth+1;});
+    })()`));
+    await send("Emulation.clearDeviceMetricsOverride");
+    console.log("PASS main page Hashiwokakero: answer first, rating, bilingual technique, steps and 390px layout");
     // Heyawake: uniqueness and the answer board come first; the rating replaces "measuring" when it arrives.
     const submitHeld = `window.releaseFinal=null;window.holdFinal=true;document.querySelector('#url').value=${JSON.stringify(samples.heyawake)};document.querySelector('#form').requestSubmit()`;
     await evaluate(submitHeld);

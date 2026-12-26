@@ -38,9 +38,10 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
     if (text != null) el.textContent = text;
     return el;
   };
-  const progress = raw.kind === "heyawake" && Array.isArray(raw.steps) &&
+  const progressFor = { heyawake: heyawakeProgress, hashi: hashiProgress }[raw.kind];
+  const progress = progressFor && Array.isArray(raw.steps) &&
     Number.isInteger(step) && step >= 0 && step <= raw.steps.length
-    ? heyawakeProgress(raw.steps, step, recentFrom) : null;
+    ? progressFor(raw.steps, step, recentFrom) : null;
   const root = render(raw, svgEl, labels, doc, progress);
   const answer = raw.kind === "numlin" ? !!raw.answer : raw.solutions === "1" || raw.solutions === "?" ||
     raw.kind === "sudoku" && raw.solution.some((value, i) => value && !raw.problem[i]);
@@ -483,29 +484,101 @@ function masyuSVG(r, svgEl) {
   return svg;
 }
 
-function hashiSVG(r, svgEl) {
+function hashiProgress(steps, at, recentFrom) {
+  const edges = new Map();
+  const totals = new Map();
+  for (let i = 0; i < at; i++) {
+    for (const [x1, y1, x2, y2, count] of steps[i].bridges) {
+      const key = [x1, y1, x2, y2].join(",");
+      if (!edges.has(key)) edges.set(key, { edge: [x1, y1, x2, y2], marks: [] });
+      const mark = i === at - 1 ? "current" : i >= recentFrom && steps[i].basic ? "recent" : null;
+      for (let n = 0; n < count; n++) edges.get(key).marks.push(mark);
+      for (const point of [[x1, y1], [x2, y2]]) {
+        const id = point.join(",");
+        totals.set(id, (totals.get(id) ?? 0) + count);
+      }
+    }
+  }
+  return { edges, totals, current: steps[at - 1] };
+}
+
+function hashiSVG(r, svgEl, labels, doc, progress) {
   const w = r.cols * CELL, h = r.rows * CELL;
   const svg = svgEl("svg", { viewBox: `-2 -2 ${w + 4} ${h + 4}`, width: Math.min(w, 480) });
   svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "#fff" }));
   const center = coordinate => (coordinate + 0.5) * CELL;
-  if (r.solutions === "1") {
-    for (const [x1, y1, x2, y2, count] of r.bridges) {
-      const offsets = count === 2 ? [-CELL / 10, CELL / 10] : [0];
-      for (const offset of offsets) {
-        const dx = x1 === x2 ? offset : 0;
-        const dy = y1 === y2 ? offset : 0;
-        svg.append(svgEl("line", {
-          x1: center(x1) + dx, y1: center(y1) + dy,
-          x2: center(x2) + dx, y2: center(y2) + dy,
-          stroke: "#008000", "stroke-width": 2.5,
+  const colors = {
+    current: "var(--hw-step-current-stroke, #2456d6)",
+    recent: "var(--hw-step-recent-stroke, #8aa0bb)",
+    seed: "var(--hw-step-seed, #af6206)",
+    assume: "var(--hw-step-assume, #575079)",
+  };
+  const confirmed = progress ? [...progress.edges.values()] : r.solutions === "1"
+    ? r.bridges.map(([x1, y1, x2, y2, count]) => ({ edge: [x1, y1, x2, y2], marks: Array(count).fill(null) })) : [];
+  const endpoints = ([x1, y1, x2, y2], offset) => {
+    const dx = x1 === x2 ? offset : 0;
+    const dy = y1 === y2 ? offset : 0;
+    return { x1: center(x1) + dx, y1: center(y1) + dy, x2: center(x2) + dx, y2: center(y2) + dy };
+  };
+  const offsets = count => count === 2 ? [-CELL / 10, CELL / 10] : [0];
+  for (const { edge, marks } of confirmed) {
+    offsets(marks.length).forEach((offset, i) => {
+      const mark = marks[i];
+      svg.append(svgEl("line", {
+        ...endpoints(edge, offset),
+        stroke: colors[mark] ?? "#008000", "stroke-width": mark === "current" ? 3.5 : 2.5,
+        ...(mark && { class: `hw-step-${mark}` }),
+      }));
+    });
+  }
+
+  const current = progress?.current;
+  const hasBridge = edge => progress.edges.has(edge.slice(0, 4).join(","));
+  function cross(edge, mark, dashed = false) {
+    const { x1, y1, x2, y2 } = endpoints(edge, hasBridge(edge) ? 10 : 0);
+    const x = (x1 + x2) / 2, y = (y1 + y2) / 2, size = 4;
+    svg.append(svgEl("path", {
+      d: `M${x - size} ${y - size}l${2 * size} ${2 * size}m0 ${-2 * size}l${-2 * size} ${2 * size}`,
+      fill: "none", stroke: colors[mark], "stroke-width": 2,
+      ...(dashed && { "stroke-dasharray": "3 2" }),
+      class: `hw-step-${mark}`,
+    }));
+  }
+  function trialBridges(row, start) {
+    for (const edge of row.bridges) {
+      for (const offset of offsets(edge[4])) {
+        const { x1, y1, x2, y2 } = endpoints(edge, offset + (hasBridge(edge) ? 10 : 0));
+        svg.append(svgEl("path", {
+          d: `M${x1} ${y1}L${x2} ${y2}`, fill: "none",
+          stroke: colors.assume, "stroke-width": start ? 2.5 : 1.5,
+          "stroke-dasharray": "5 3", class: "hw-step-assumption",
         }));
       }
     }
   }
+  if (progress) svg.classList.add("hw-step-board");
+  if (current?.trial?.rows.length) {
+    const [start, ...rows] = current.trial.rows;
+    trialBridges(start, true);
+    for (const edge of start.blocked) cross(edge, "assume", true);
+    for (const row of rows) if (row.kind !== "excluded") trialBridges(row, false);
+  }
+  for (const edge of current?.blocked ?? []) cross(edge, "current");
+  const checked = new Set(current?.checked.map(point => point.join(",")));
+  const targets = new Set(current?.targets.map(point => point.join(",")));
   for (const [x, y, number] of r.islands) {
+    const key = [x, y].join(",");
+    const mark = targets.has(key) ? "current" : checked.has(key) ? "seed" : null;
+    if (mark) svg.append(svgEl("circle", {
+      cx: center(x), cy: center(y), r: CELL * 0.47,
+      fill: "none", stroke: colors[mark], "stroke-width": 2,
+      ...(mark === "seed" && { "stroke-dasharray": "4 3" }),
+      class: `hw-step-${mark}`,
+    }));
+    const complete = progress && number >= 0 && (progress.totals.get(key) ?? 0) === number;
     svg.append(svgEl("circle", {
       cx: center(x), cy: center(y), r: CELL * 0.4,
-      fill: "#fff", stroke: "#111", "stroke-width": 2,
+      fill: complete ? "#e9e9ef" : "#fff", stroke: "#111", "stroke-width": 2,
     }));
     if (number >= 0) svg.append(svgEl("text", {
       x: center(x), y: center(y), "text-anchor": "middle",

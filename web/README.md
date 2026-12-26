@@ -11,7 +11,7 @@ puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解く�
 - 美術館: `kits/akari-kit`
 - ましゅ: `kits/masyu-kit`
 - へやわけ: `kits/heyawake-kit`(難易度 v7)
-- 橋をかけろ: `kits/hashi-kit`(難易度 v1、[hashi-solver](https://github.com/mukki-kimukki/hashi-solver) by mukki の Rust 移植、MIT)
+- 橋をかけろ: `kits/hashi-kit`(難易度 v2、[hashi-solver](https://github.com/mukki-kimukki/hashi-solver) by mukki の Rust 移植、MIT)
 - ナンバーリンク: cspuz_core fork の SAT cube-and-conquer / rowscan_dfs の Row-scan DFS(ともに MIT、難易度判定なし)
 - 一般パズル: cspuz_core（MIT、プリビルド済み wasm を共有）
 - 生成機能は初期スコープ外(エンジン側には存在する)
@@ -56,7 +56,7 @@ scripts/parity.mjs  ネイティブ CLI と wasm の出力一致検証
   複数解の盤面や、探索上限内で解の個数が決まらなかった盤面には cspuz も使う。
   手筋と採点の詳細は [へやわけキットの README](../kits/heyawake-kit/README_JA.md#人間の順と難易度-v10) を参照。
 
-- **橋をかけろ**: hashi-kit の難易度モデル v1 は mukki さんの hashi-solver の基準に従う（パズルスクエアの人手評価による較正なし）。
+- **橋をかけろ**: hashi-kit の難易度モデル v2 は、hashi-solver の判定の記録（盤面の星・手数・手筋の種類の数と、仮定の手を除いた難しい手の量）を、パズルスクエアの申告難易度に合わせて読み替える（`hashi_kit::puzsq_rating`。当てはめの記録は `kits/hashi-kit/tools/README.md`）。1 手ごとの星は hashi-solver の値。
   解の数と唯一解の解答図を先に返し、手筋で解き直して難易度、最難手筋、判定の手数を返す。
   手筋で解き切れない盤面でも唯一解の解答図は表示できる。複数解・探索上限・URL の読み取り失敗では cspuz による再判定を行う。
 
@@ -189,7 +189,7 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.16.0"`）。1.16.0 で橋をかけろが難易度つきの `kit` になり、答えと解の数を先に渡すようになった。1.15.0 でへやわけの難易度が v10 になり、最高手筋と手順に「領域のペナルティ」（`region_penalty`）が加わった。1.14.0 でへやわけの難易度が v9 になり、最高手筋と手順に8つの手筋が加わった（結果の形は同じ）。1.13.0 でへやわけの難易度が v8 になった（結果の形は同じ）。1.12.0 でへやわけの難易度付き結果に `raw.steps` が加わった。1.11.0 でへやわけの難易度が v7 になり、最高手筋に「通れない窓」と「2 択の形」が加わった（結果の形は同じ）。1.10.0 でへやわけの難易度が v6 になり、最高手筋に「分断の予約」と「領域の勘定」が加わった（結果の形は同じ）。1.9.0 で `solve` に `onPartial` を足した（へやわけは答えと解の数を先に渡し、難易度はあとから。`onPartial` を渡さなければ結果は 1.8.0 と同じ）。1.8.0 でへやわけの難易度が v5 になった（結果の形は同じ）。1.7.0 で `supportedKind` が puzz.link の `heyawacky`(不定形へやわけ)にも `heyawake` を返すようになった（結果の形は同じ）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
+- `VERSION`: SDK のバージョン文字列（現在 `"1.17.0"`）。1.17.0 で橋をかけろの難易度が v2 になり、手順表示に対応した。1.16.0 で橋をかけろが難易度つきの `kit` になり、答えと解の数を先に渡すようになった。1.15.0 でへやわけの難易度が v10 になり、最高手筋と手順に「領域のペナルティ」（`region_penalty`）が加わった。1.14.0 でへやわけの難易度が v9 になり、最高手筋と手順に8つの手筋が加わった（結果の形は同じ）。1.13.0 でへやわけの難易度が v8 になった（結果の形は同じ）。1.12.0 でへやわけの難易度付き結果に `raw.steps` が加わった。1.11.0 でへやわけの難易度が v7 になり、最高手筋に「通れない窓」と「2 択の形」が加わった（結果の形は同じ）。1.10.0 でへやわけの難易度が v6 になり、最高手筋に「分断の予約」と「領域の勘定」が加わった（結果の形は同じ）。1.9.0 で `solve` に `onPartial` を足した（へやわけは答えと解の数を先に渡し、難易度はあとから。`onPartial` を渡さなければ結果は 1.8.0 と同じ）。1.8.0 でへやわけの難易度が v5 になった（結果の形は同じ）。1.7.0 で `supportedKind` が puzz.link の `heyawacky`(不定形へやわけ)にも `heyawake` を返すようになった（結果の形は同じ）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
   なった（それまでは `cspuz`。引数と結果の形は同じ）。1.4.0 でナンバーリンクの `engine: "auto"` が
   全サイズでハイブリッドになった（引数と結果の形は 1.3.0 と同じ。協調 SAT が解いたときは
   `raw.winner` が `"coop"` になる）。
@@ -216,8 +216,8 @@ if (sdk.supportedKind(url)) {
   `doc` には生成先の Document を指定できる。SVG は白背景と描画属性を持ち、solver の CSS や
   i18n の読み込みは不要。`viewBox` と既存の上限幅を持つため、呼び出し側の CSS で
   `svg { max-width: 100%; height: auto; }` を指定して縮小できる。
-  へやわけの `raw.steps` がある場合、`step` に 0 から `raw.steps.length` までの整数を指定すると、
-  その手までに確定した盤面を返す。0 は色を決める前の盤面で、最後の手では解答と同じ色がそろう。
+  へやわけ・橋をかけろの `raw.steps` がある場合、`step` に 0 から `raw.steps.length` までの整数を指定すると、
+  その手までに確定した盤面を返す。0 は問題盤面で、最後の手では解答と同じマスの色・橋の本数がそろう。
   手順図の `aria-label` は `labels.step` で指定できる（既定値は `"Solution steps"`）。
   `step` を省略した場合や有効な手順がない場合は通常の解答図を返す。
 
@@ -245,9 +245,15 @@ if (sdk.supportedKind(url)) {
 | `rating_pending` | `onPartial` の唯一解結果では `true`、最終結果は `false` |
 | `top_technique` | `{ code, label, rating_hundredths, depth }` または `null`。`code` は手筋コード、`label` は日本語名、`depth` は仮定の深さ（通常手筋は 0） |
 | `step_count` | 難易度を判定した手数（整数）、未評価なら `null` |
-| `difficulty_version` | `1` |
+| `hashi_solver_stars` | hashi-solver の表示の星（小数 1 桁）、未評価なら `null` |
+| `steps` | 手順の配列。各手は `{ code, label, stars_hundredths, basic, bridges, blocked, checked, targets, trial }`。未評価なら `null` |
+| `difficulty_version` | `2` |
 
-唯一解でも手筋で解き切れない場合は `rating_hundredths`、`top_technique`、`step_count` が `null` になる。
+各手の `bridges` は増えた橋、`blocked` は上限が下がった辺で、いずれも解答の橋と同じ座標形式。本数は変化分。
+`checked` と `targets` は島の座標の配列。手の星は hashi-solver の目盛り（盤面の難易度と同じ数値形式）で、星のない手は `null`。
+`trial` は仮定がある場合に `{ depth, rows, terminal }` を返す。行には `code, label, kind, depth, bridges, blocked` が入り、入れ子の仮定は深さを増やして並ぶ。それ以外は `null`。
+
+唯一解でも手筋で解き切れない場合は `rating_hundredths`、`top_technique`、`step_count`、`hashi_solver_stars`、`steps` が `null` になる。
 数字なしの島を含む盤面も、解の数・解答・難易度に対応する（数字なしの島の扱いは hashi-kit で足したもの）。
 
 ```ts

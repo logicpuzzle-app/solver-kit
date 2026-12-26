@@ -93,6 +93,11 @@ impl Board {
             .collect();
         Ok(board)
     }
+    /// Nearest island in direction 0=left, 1=up, 2=right, 3=down.
+    pub fn neighbor(&self, id: usize, direction: usize) -> Option<usize> {
+        let to = *self.neighbors.get(id)?.get(direction)?;
+        (to != NONE).then_some(to)
+    }
     pub(crate) fn step(&self, x: usize, y: usize, dir: usize) -> Option<(usize, usize)> {
         match dir {
             0 => x.checked_sub(1).map(|x| (x, y)),

@@ -1201,7 +1201,8 @@ const HASHI_SEARCH_NODES: u64 = 5_000_000;
 /// 難易度の判定で使う仮定の深さ(移植元の画面の既定と同じ)。
 const HASHI_TRIAL_DEPTH: u32 = 4;
 /// 版 1: 移植元(hashi-solver)の星をそのまま使う。
-const HASHI_DIFFICULTY_VERSION: u32 = 1;
+/// 版 2: 判定の記録(星・手数・手筋の種類・仮定を除いた難しい手)から、パズルスクエアの申告難易度に合わせる(hashi_kit::puzsq_rating)。
+const HASHI_DIFFICULTY_VERSION: u32 = 2;
 
 #[derive(Serialize, Clone)]
 struct HashiTechnique {
@@ -1213,6 +1214,145 @@ struct HashiTechnique {
     rating_hundredths: i32,
     /// 仮定の深さ。仮定を使わない手は 0
     depth: usize,
+}
+
+#[derive(Serialize, Clone)]
+struct HashiStep {
+    code: &'static str,
+    label: String,
+    stars_hundredths: Option<i32>,
+    basic: bool,
+    bridges: Vec<[i32; 5]>,
+    blocked: Vec<[i32; 5]>,
+    checked: Vec<[i32; 2]>,
+    targets: Vec<[i32; 2]>,
+    trial: Option<HashiTrial>,
+}
+
+#[derive(Serialize, Clone)]
+struct HashiTrial {
+    depth: usize,
+    rows: Vec<HashiTrialRow>,
+    terminal: Option<HashiTrialTerminal>,
+}
+
+#[derive(Serialize, Clone)]
+struct HashiTrialRow {
+    code: &'static str,
+    label: &'static str,
+    kind: &'static str,
+    depth: usize,
+    bridges: Vec<[i32; 5]>,
+    blocked: Vec<[i32; 5]>,
+}
+
+#[derive(Serialize, Clone)]
+struct HashiTrialTerminal {
+    code: &'static str,
+    label: &'static str,
+}
+
+fn hashi_label(code: &str, crossing: bool) -> String {
+    format!(
+        "{}{}",
+        hashi_kit::labels::technique_label(code),
+        if crossing { "（交差考慮）" } else { "" }
+    )
+}
+
+fn hashi_point(board: &hashi_kit::Board, id: usize) -> [i32; 2] {
+    let island = &board.islands[id];
+    [island.x as i32, island.y as i32]
+}
+
+type HashiEdges = Vec<[i32; 5]>;
+
+fn hashi_changes(
+    board: &hashi_kit::Board,
+    targets: &[usize],
+    draws: &[[i32; 4]],
+) -> (HashiEdges, HashiEdges) {
+    use std::collections::BTreeMap;
+    // Positive draws are logged at the drawing endpoint. If both endpoints
+    // describe the same edge, count the shared change only once.
+    let mut added = BTreeMap::<(usize, usize), [i32; 2]>::new();
+    let mut blocked = BTreeMap::<(usize, usize), i32>::new();
+    for (&id, draw) in targets.iter().zip(draws) {
+        for (dir, &delta) in draw.iter().enumerate() {
+            if delta == 0 {
+                continue;
+            }
+            let Some(to) = board.neighbor(id, dir) else { continue };
+            let edge = (id.min(to), id.max(to));
+            if delta > 0 {
+                added.entry(edge).or_default()[usize::from(id > to)] += delta;
+            } else {
+                let count = blocked.entry(edge).or_default();
+                *count = (*count).max(-delta);
+            }
+        }
+    }
+    let bridge = |((a, b), count)| {
+        let [x1, y1] = hashi_point(board, a);
+        let [x2, y2] = hashi_point(board, b);
+        [x1, y1, x2, y2, count]
+    };
+    (
+        added.into_iter().map(|(edge, counts)| (edge, counts[0].max(counts[1]))).map(bridge).collect(),
+        blocked.into_iter().map(bridge).collect(),
+    )
+}
+
+fn hashi_trial(board: &hashi_kit::Board, branch: &hashi_kit::TrialHistory) -> HashiTrial {
+    fn flatten(
+        board: &hashi_kit::Board,
+        branch: &hashi_kit::TrialHistory,
+        depth: usize,
+        rows: &mut Vec<HashiTrialRow>,
+    ) {
+        for row in &branch.rows {
+            let (bridges, blocked) = hashi_changes(board, &row.targets, &row.draws);
+            rows.push(HashiTrialRow {
+                code: row.code,
+                label: hashi_kit::labels::technique_label(row.code),
+                kind: row.kind,
+                depth,
+                bridges,
+                blocked,
+            });
+            if let Some(inner) = &row.branch {
+                flatten(board, inner, depth + 1, rows);
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    flatten(board, branch, 1, &mut rows);
+    HashiTrial {
+        depth: branch.depth,
+        rows,
+        terminal: branch.terminal.map(|code| HashiTrialTerminal {
+            code,
+            label: hashi_kit::labels::technique_label(code),
+        }),
+    }
+}
+
+fn hashi_steps(board: &hashi_kit::Board, history: &[hashi_kit::History]) -> Vec<HashiStep> {
+    history.iter().map(|step| {
+        let (bridges, blocked) = hashi_changes(board, &step.targets, &step.draws);
+        let stars_hundredths = step.stars.map(hashi_solver_hundredths);
+        HashiStep {
+            code: step.code,
+            label: hashi_label(step.code, step.crossing),
+            stars_hundredths,
+            basic: stars_hundredths.is_none_or(|stars| stars < 150),
+            bridges,
+            blocked,
+            checked: step.checked.iter().map(|&id| hashi_point(board, id)).collect(),
+            targets: step.targets.iter().map(|&id| hashi_point(board, id)).collect(),
+            trial: step.branch.as_ref().map(|branch| hashi_trial(board, branch)),
+        }
+    }).collect()
 }
 
 #[derive(Serialize, Clone)]
@@ -1229,6 +1369,8 @@ struct HashiResult {
     /// 答えが決まっていなければ 1、決まっていれば 0
     unknown: usize,
     rating_hundredths: Option<i32>,
+    hashi_solver_stars: Option<f64>,
+    steps: Option<Vec<HashiStep>>,
     /// 難易度をこれから測る(`solve_url_first` の結果だけで真になる)。
     rating_pending: bool,
     top_technique: Option<HashiTechnique>,
@@ -1245,7 +1387,7 @@ thread_local! {
 
 /// 移植元の内部評価(1.0〜5.0)を、solver の表示(★n が n.00〜n.99)から 0.5 を引いた値の 100 倍にする。
 /// 区切りは移植元の表示(★1.0〜★5.9)と同じで、小数を 2 桁まで残す。
-fn hashi_rating_hundredths(stars: f64) -> i32 {
+fn hashi_solver_hundredths(stars: f64) -> i32 {
     let value = stars.clamp(1.0, 5.0);
     let grade = (value + 0.5).floor();
     let fraction = if grade == 1.0 {
@@ -1292,6 +1434,8 @@ fn count_hashi(input: &str) -> Result<(HashiResult, Vec<hashi_kit::Bridge>), Str
         solutions,
         unknown: usize::from(solutions != "1"),
         rating_hundredths: None,
+        hashi_solver_stars: None,
+        steps: None,
         rating_pending: solutions == "1",
         top_technique: None,
         step_count: None,
@@ -1323,17 +1467,16 @@ fn rate_hashi(input: &str, mut out: HashiResult, answer: &[hashi_kit::Bridge]) -
     if key(&rated.bridges) != key(answer) {
         return out;
     }
-    out.rating_hundredths = Some(hashi_rating_hundredths(rating.stars));
+    let Ok(board) = hashi_kit::Board::parse(input) else { return out };
+    out.rating_hundredths = hashi_kit::puzsq_rating(&rated).map(|shown| (shown * 100.0).round() as i32 - 50);
+    out.hashi_solver_stars = Some(hashi_kit::display_stars(rating.stars));
+    out.steps = Some(hashi_steps(&board, &rated.history));
     out.step_count = Some(rated.history.len());
     out.top_technique = usize::try_from(rated.top).ok().and_then(|at| rated.history.get(at)).map(|step| {
         HashiTechnique {
             code: step.code,
-            label: format!(
-                "{}{}",
-                hashi_kit::labels::technique_label(step.code),
-                if step.crossing { "（交差考慮）" } else { "" }
-            ),
-            rating_hundredths: hashi_rating_hundredths(step.stars.unwrap_or(rating.stars)),
+            label: hashi_label(step.code, step.crossing),
+            rating_hundredths: hashi_solver_hundredths(step.stars.unwrap_or(rating.stars)),
             depth: step.branch.as_ref().map_or(0, |branch| branch.depth),
         }
     });
@@ -1576,7 +1719,11 @@ mod tests {
             assert_eq!(kept, whole);
             assert_eq!(fresh, whole);
             assert_eq!(whole["rating_pending"], false);
-            assert_eq!(whole["difficulty_version"], 1);
+            assert_eq!(whole["difficulty_version"], 2);
+            assert!(first["steps"].is_null() && first["hashi_solver_stars"].is_null());
+            if solutions != "1" {
+                assert!(whole["steps"].is_null() && whole["hashi_solver_stars"].is_null());
+            }
         }
         let easy: serde_json::Value =
             serde_json::from_str(&solve_hashi("hashi/5/5/3h42q12h2g22g").unwrap()).unwrap();
@@ -1589,10 +1736,48 @@ mod tests {
     }
 
     #[test]
+    fn hashi_v2_and_step_bridges_match_the_solution() {
+        use std::collections::BTreeMap;
+        let mut saw_trial = false;
+        for input in [
+            "hashi/5/5/3h42q12h2g22g",
+            "bridges/5/5/1i.l1h3j1k",
+            "hashi/10/10/g2h4h3h2h2g.q2r2h.g1i2p3h4g3g4g4p1h2h1h1j1h2h",
+            "hashi/9/9/g1g2i3q2h3h4p1k2g1m1h1h3g.g4o3i4i2",
+        ] {
+            let rated = hashi_kit::rate(input, HASHI_TRIAL_DEPTH).unwrap();
+            let rating = rated.rating.clone().unwrap();
+            let (first, answer) = count_hashi(input).unwrap();
+            assert!(first.steps.is_none());
+            let result = rate_hashi(input, first, &answer);
+            assert_eq!(result.solutions, "1", "{input}");
+            assert_eq!(result.difficulty_version, 2);
+            assert_eq!(result.rating_hundredths, hashi_kit::puzsq_rating(&rated).map(|shown| (shown * 100.0).round() as i32 - 50));
+            assert_eq!(result.hashi_solver_stars, Some(hashi_kit::display_stars(rating.stars)));
+            let steps = result.steps.unwrap();
+            assert_eq!(Some(steps.len()), result.step_count);
+            let mut sum = BTreeMap::new();
+            for step in steps {
+                for [x1, y1, x2, y2, count] in step.bridges {
+                    *sum.entry([x1, y1, x2, y2]).or_insert(0) += count;
+                }
+                if let Some(trial) = step.trial {
+                    saw_trial = true;
+                    assert_eq!(trial.rows[0].kind, "start");
+                    assert_eq!(trial.rows[0].depth, 1);
+                }
+            }
+            let expected: BTreeMap<_, _> = result.bridges.into_iter().map(|[x1,y1,x2,y2,n]| ([x1,y1,x2,y2],n)).collect();
+            assert_eq!(sum, expected, "{input}");
+        }
+        assert!(saw_trial);
+    }
+
+    #[test]
     fn hashi_rating_scale_matches_the_shown_stars() {
         // 移植元の内部評価 → 表示(★n は n.00〜n.99)から 0.5 を引いた値。
         for (stars, shown) in [(1.0, 100), (1.25, 150), (1.5, 200), (2.0, 250), (2.49, 299), (2.5, 300), (4.0, 450), (4.5, 500), (4.75, 550), (5.0, 599)] {
-            assert_eq!(hashi_rating_hundredths(stars), shown - 50, "{stars}");
+            assert_eq!(hashi_solver_hundredths(stars), shown - 50, "{stars}");
         }
     }
 }

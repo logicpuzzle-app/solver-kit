@@ -7,6 +7,7 @@ hashi-solver（https://github.com/mukki-kimukki/hashi-solver 、MIT License、Co
 ## 使い方
 
 - `hashi_kit::rate(url, max_trial_depth)`: 手筋で解き、1 手ごとの手筋・点数・星と、盤面全体の星を返す。仮定の深さの既定は 4（移植元の画面と同じ）。
+- `hashi_kit::puzsq_rating(&rating)`: `rate` の結果から、パズルスクエアの申告難易度（★1〜★5）に合わせた 1.00〜5.99 の値を返す（★n が n.00〜n.99）。使う量は、hashi-solver の盤面の星・手数・手筋の種類の数と、仮定の手を除いた難しい手の量。当てはめの手順と結果は [tools/README.md](tools/README.md)。
 - `Board::parse(url)` と `count_solutions(&board, limit, node_budget)`: 手筋とは独立に解を数える。
 - コマンド: `hashi rate <URL> [--depth N]`、`hashi trace <一覧.tsv> [--depth N]`、`hashi count <URL>`。
 - `cargo run --release --example check -- <一覧.tsv> [深さ]`: 唯一解の盤面について、判定の各手が解と両立するかを確かめる。

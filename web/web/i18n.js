@@ -126,8 +126,8 @@ export const I18N = {
     "en": "Difficulty ratings are estimates calibrated against human ratings on "
   },
   "calibration_outro": {
-    "ja": "の人手評価との較正に基づく推定です。スリザーリンクとヤジリンは盤面の大きさで補正しますが、数独は 9×9 の較正をそのまま使うため、それ以外の大きさでは★がずれることがあります。橋をかけろは hashi-solver の難易度基準を使い、パズルスクエアの人手評価による較正は行っていません。",
-    "en": ". Slitherlink and Yajilin ratings account for board size. Sudoku uses 9×9 calibration, so ratings for other sizes may be less accurate. Hashiwokakero uses the hashi-solver scale without calibration against Puzzle Square ratings."
+    "ja": "の人手評価との較正に基づく推定です。スリザーリンクとヤジリンは盤面の大きさで補正しますが、数独は 9×9 の較正をそのまま使うため、それ以外の大きさでは★がずれることがあります。橋をかけろの難易度は、hashi-solver の判定（星・手数・手筋の種類など）を、パズルスクエアの申告難易度に合わせて読み替えたものです。",
+    "en": ". Slitherlink and Yajilin ratings account for board size. Sudoku uses 9×9 calibration, so ratings for other sizes may be less accurate. Hashiwokakero difficulty maps hashi-solver results (stars, step count, variety of techniques) to the reported difficulty on Puzzle Square."
   },
   "puzzle": {
     "ja": "パズル",
@@ -716,12 +716,22 @@ export const I18N = {
   "hashi_tech_020": {"ja": "仮定成功", "en": "Successful assumption"},
   "hashi_tech_091": {"ja": "未解答（引き残り）", "en": "Unsolved (bridges remaining)"},
   "hashi_tech_092": {"ja": "未解答（孤立）", "en": "Unsolved (isolation)"},
-  "hashi_look_ahead": {"ja": "先読み", "en": "Look-ahead"},
-  "hashi_assumption": {"ja": "{n}段仮定", "en": "{n}-level assumption"},
   "hashi_crossings": {"ja": "（交差考慮）", "en": " (with crossings)"},
+  "hashi_solver_stars": {"ja": "hashi-solver の星", "en": "hashi-solver stars"},
+  "hashi_step_start": {"ja": "問題。橋はまだ引いていません。", "en": "Problem. No bridges have been placed yet."},
+  "hashi_step_draw": {"ja": "橋を {n} 本引く", "en": "Place {n} bridge(s)"},
+  "hashi_step_block": {"ja": "これ以上引けない辺が {n} つ決まる", "en": "Identify {n} edge(s) where no more bridges can be added"},
+  "hashi_step_mark": {"ja": "橋は引かず、行き止まりなどの印だけが進む", "en": "Update marks such as dead ends without placing bridges"},
+  "hashi_step_stars": {"ja": "この手の星（hashi-solver）: ★{stars}", "en": "Stars for this step (hashi-solver): ★{stars}"},
+  "hashi_step_assume_draw": {"ja": "この辺に橋を引くと仮定", "en": "Assume a bridge is placed on this edge"},
+  "hashi_step_assume_block": {"ja": "この辺には（これ以上）引かないと仮定", "en": "Assume no additional bridge on this edge"},
+  "hashi_step_trial": {"ja": "仮定: {flow}", "en": "Assumption: {flow}"},
+  "hashi_step_current": {"ja": "今回引いた橋", "en": "Bridges placed in this step"},
+  "hashi_step_seed": {"ja": "根拠の島", "en": "Islands used as evidence"},
+  "news_hashi_steps": {"ja": "橋をかけろの手順を 1 手ずつ見られるようになりました。", "en": "Hashiwokakero solutions can now be viewed one step at a time."},
   "hashi_step_count": {"ja": "判定の手数", "en": "Rating steps"},
   "hashi": {"ja": "橋をかけろ", "en": "Hashiwokakero"},
-  "hashi_calibration": {"ja": "hashi-solver の基準", "en": "hashi-solver's scale"},
+  "hashi_calibration": {"ja": "178 問", "en": "178 puzzles"},
   "hashi_port_license": {"ja": "（mukki さんの", "en": " (Rust port of "},
   "hashi_port_outro": {"ja": "を Rust に移植。MIT）", "en": " by mukki. MIT)"},
   "news_hashi_title": {"ja": "橋をかけろの難易度推定に対応しました。", "en": "Hashiwokakero now gets a difficulty estimate."},
