@@ -16,6 +16,8 @@
 - `web/web/cspuz-board.js` — port of `packages/puzzle-board` from
   [semiexp/puzzle-webapp](https://github.com/semiexp/puzzle-webapp) (formerly cspuz-solver2),
   Copyright (c) 2022, 2025 semiexp (license header in the file).
+- `kits/hashi-kit/` — Rust port of [hashi-solver](https://github.com/mukki-kimukki/hashi-solver)
+  (Copyright (c) 2021-2026 mukki), linked into `solver_wasm`: see `kits/hashi-kit/LICENSE-hashi-solver`.
 - Techniques and solver structure derived from [sdvx](https://github.com/3892myamya/sdvx)
   by myamya: `packages/solver-kit/` (core and solvers) and parts of `kits/` (e.g.
   `kits/slitherlink-kit`, `kits/nurikabe-kit/rust/src/techniques/reachable.rs`).

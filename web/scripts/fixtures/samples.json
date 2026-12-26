@@ -1,5 +1,5 @@
 {
-  "source": "画面の例題だったもの(2026-12-20 に画面から外した)。sudoku・yajilin・slither・akari・mashu は自動生成または小さな手作りの盤面。nurikabe は パズルスクエア #374 by K.N.Y.、numlin の 20×20 は パズルスクエア #2592 by willow。heyawake は cspuz_core のテスト盤面(MIT)。",
+  "source": "画面の例題だったもの(2026-12-20 に画面から外した)。sudoku・yajilin・slither・akari・mashu は自動生成または小さな手作りの盤面。nurikabe は パズルスクエア #374 by K.N.Y.、numlin の 20×20 は パズルスクエア #2592 by willow。heyawake は cspuz_core のテスト盤面(MIT)。hashi は手作りの盤面。",
   "kit": {
     "sudoku": "https://puzz.link/p?sudoku/9/9/g8g2347g5g5i94g2i8i16h4j6g96g4g8g37g3j2h69i1i3g16i5g2g8593g7g",
     "yajilin": "https://puzz.link/p?yajilin/10/10/d21d40b10c21g30b1020b40c21b40v31d31b20e11f20a20e13f20b",
@@ -7,7 +7,8 @@
     "nurikabe": "https://puzz.link/p?nurikabe/10/10/pepbx3j2s11p5k2g1n1g6k1i",
     "akari": "https://puzz.link/p?akari/6/6/md.jahbh.hek",
     "masyu": "https://puzz.link/p?mashu/10/10/0ii0000090iiii2j03o1ii000c00000j00",
-    "heyawake": "https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k"
+    "heyawake": "https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k",
+    "hashi": "https://puzz.link/p?hashi/5/5/3h42q12h2g22g"
   },
   "numlin": [
     "https://puzz.link/p?numlin/15/15/zg5do9-10n73h7l3h5jd4iaj-11q6hbz1k-10veap9ofm-11g6nfp8i1g2eh2ic4ici8gbw",

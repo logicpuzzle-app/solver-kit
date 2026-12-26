@@ -1,5 +1,5 @@
 {
-  "source": "main 9a175bd, before board.js extraction; heyawake added with its kit (2026-12-20)",
+  "source": "main 9a175bd, before board.js extraction; heyawake added with its kit (2026-12-20), hashi added with its kit (2026-12-26)",
   "boards": {
     "sudoku": {
       "viewBox": "-2 -2 364 364",
@@ -85,6 +85,17 @@
         "circle": 25,
         "text": 2,
         "line": 38
+      }
+    },
+    "hashi": {
+      "viewBox": "-2 -2 204 204",
+      "width": "200",
+      "elements": 26,
+      "tags": {
+        "rect": 1,
+        "line": 9,
+        "circle": 8,
+        "text": 8
       }
     }
   }

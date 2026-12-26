@@ -1,4 +1,4 @@
-import { t, currentLang, setLang, applyStatic } from "./i18n.js";
+import { I18N, t, currentLang, setLang, applyStatic } from "./i18n.js";
 import { isNumlinUrl, localizeNumlinResult } from "./numlin.js";
 import { solve as solveSDK, supportedKind } from "./sdk/v1/index.js";
 import { CSPUZ_KINDS } from "./sdk/cspuz-kinds.js";
@@ -12,7 +12,7 @@ let solveController = null;
 let solveSeq = 0;
 let lastResult = null;
 let lastProgress = null;
-// 答えを先に出して、難易度を測っているあいだ(へやわけ)
+// 答えを先に出して、難易度を測っているあいだ(へやわけ・橋をかけろ)
 let measuring = false;
 let lastError = null;
 const stepBox = $("hw-steps");
@@ -211,6 +211,7 @@ function render(r) {
   else if (r.kind === "akari") renderAkari(r);
   else if (r.kind === "masyu") renderMasyu(r);
   else if (r.kind === "heyawake") renderHeyawake(r);
+  else if (r.kind === "hashi") renderHashi(r);
   else if (r.kind === "numlin") renderNumlin(r);
   else renderYajilin(r);
   $("output").hidden = false;
@@ -622,6 +623,50 @@ function renderMasyu(r) {
     [t("solution_count"), r.solutions],
     [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
     [t("engine"), "masyu-kit"],
+  ]);
+}
+
+function hashiTopTechnique(technique) {
+  if (!technique) return null;
+  const { code, label, depth } = technique;
+  if (currentLang() === "ja") return label;
+  const key = `hashi_tech_${code.split("-")[0]}`;
+  if (!Object.hasOwn(I18N, key)) return label;
+  const name = depth === 1 ? t("hashi_look_ahead")
+    : depth > 1 ? t("hashi_assumption", { n: depth }) : t(key);
+  return name + (label.includes("（交差考慮）") ? t("hashi_crossings") : "");
+}
+
+function renderHashi(r) {
+  replaceBoard(r);
+  let tone = "";
+  let label;
+  let rating = null;
+  const notes = [];
+  const top = hashiTopTechnique(r.top_technique);
+  if (r.solutions === "0") {
+    tone = "bad"; label = t("none_short");
+  } else if (r.solutions === "2+") {
+    tone = "bad"; label = t("multiple_short");
+  } else if (r.solutions === "?") {
+    tone = "warn"; label = t("unrated");
+    notes.push(t("uniqueness_stopped"));
+  } else if (r.rating_pending || r.rating_stopped) {
+    label = t("unique_solution");
+    notes.push(t(r.rating_pending ? "rating_measuring" : "rating_stopped"));
+  } else {
+    rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
+    label = rating != null ? `★${starsOf(rating)}(${rating.toFixed(2)})` : t("unrated");
+    if (top) notes.push(hardestTechnique(top));
+  }
+  verdict({ starCount: rating != null ? starsOf(rating) : null, label, sub: notes.join(" / "), tone, rating });
+  details([
+    [t("board"), `${r.cols}×${r.rows}`],
+    [t("hardest_technique_label"), top ?? "—"],
+    [t("hashi_step_count"), r.step_count ?? "—"],
+    [t("solution_count"), r.solutions],
+    [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
+    [t("engine"), "hashi-kit"],
   ]);
 }
 

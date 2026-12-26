@@ -101,7 +101,7 @@ CI([`.github/workflows/ci.yml`](.github/workflows/ci.yml))が同じものを回�
 
 MIT（[`LICENSE`](LICENSE)）。ただし `vendor/npgenerator` は GPL-3.0-or-later（元の NPGenerator 2007 由来）で、
 それを含む `solver_wasm`（`web/wasm`）は GPL-3.0-or-later で配布する。
-移植元・同梱物のクレジット（cspuz_core、Glucose / MiniSat、rowscan_dfs、cspuz-solver2、myamya 氏の sdvx）は
+移植元・同梱物のクレジット（cspuz_core、Glucose / MiniSat、rowscan_dfs、cspuz-solver2、myamya 氏の sdvx、mukki 氏の hashi-solver）は
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) を参照。
 
 ## 公開リポジトリについて

@@ -138,9 +138,9 @@ export function fallbackReason(result) {
   return raw.unknown > 0 || raw.unsolved > 0 || raw.status === "STOPPED" ? "incomplete" : null;
 }
 
-// Heyawake showed one of the answers (cspuz enumeration) before it had a kit; keep that when the kit finds several.
+// Keep the cspuz example for Heyawake and the common bridges for Hashiwokakero when the kit finds several answers.
 export function multipleReason(result, kind) {
-  return kind === "heyawake" && result.status === "ok" && result.raw.solutions === "2+" ? "multiple" : null;
+  return (kind === "heyawake" || kind === "hashi") && result.status === "ok" && result.raw.solutions === "2+" ? "multiple" : null;
 }
 
 export function shouldFallback(result) {

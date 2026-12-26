@@ -107,7 +107,7 @@ function contract(r, kind) {
   assert.ok(["full", "example", "common", null].includes(r.answerKind));
   assert.ok(r.displayName === null || (typeof r.displayName.ja === "string" && typeof r.displayName.en === "string"));
   const cspuz = r.engine.startsWith("cspuz");
-  if (cspuz || kind === "numlin" || r.solutions !== "1") {
+  if (cspuz || kind === "numlin" || r.solutions !== "1" || r.raw.rating_hundredths === null) {
     assert.equal(r.rating, null); assert.equal(r.stars, null);
   } else {
     assert.equal(r.rating, (r.raw.rating_hundredths + 50) / 100);
@@ -188,10 +188,10 @@ try {
       window.Worker=class extends NativeWorker {
         constructor(url,options){
           super(url,options);this.testUrl=String(url);this.testTerminated=false;window.testWorkers.push(this);
-          // A test can keep back the final Heyawake result (window.holdFinal) to look at the page while the rating is pending.
+          // A test can keep back the final Heyawake or Hashiwokakero result (window.holdFinal) to look at the page while the rating is pending.
           this.addEventListener('message',e=>{
             const d=e.data;
-            if(!window.holdFinal||!d||!d.ok||d.partial||typeof d.json!=='string'||!d.json.includes('"kind":"heyawake"'))return;
+            if(!window.holdFinal||!d||!d.ok||d.partial||typeof d.json!=='string'||!['heyawake','hashi'].includes(JSON.parse(d.json).kind))return;
             e.stopImmediatePropagation();
             window.releaseFinal=()=>{window.holdFinal=false;this.dispatchEvent(new MessageEvent('message',{data:d}))};
           });
@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.15.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.16.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -219,13 +219,14 @@ try {
       const kind = await evaluate(`sdk.supportedKind(${JSON.stringify(url)})`);
       if (kind && !samples[kind]) samples[kind] = url;
     }
-    assert.equal(Object.keys(samples).length, 8);
+    assert.equal(Object.keys(samples).length, 9);
     const sdkBoards = {}, sdkAppearance = {};
     for (const [kind, url] of Object.entries(samples)) {
       const result = await evaluate(`(async()=>{
         const r=await sdk.solve(${JSON.stringify(url)});renderResults[${JSON.stringify(kind)}]=r;return r;
       })()`);
       contract(result, kind); assert.equal(result.solutions, "1");
+      if (kind !== "numlin") assert.ok(Number.isFinite(result.rating), kind);
       const rendered = await evaluate(`(()=>{
         const r=renderResults[${JSON.stringify(kind)}];
         const svg=sdk.renderAnswer(r,{labels:{answer:'解答',problem:'問題'}});
@@ -278,7 +279,7 @@ try {
         if(raw.kind==='sudoku')raw.solution=raw.problem.slice();
         const svg=sdk.renderAnswer({...r,raw},{labels:{problem:'問題'}});
         if(!(svg instanceof SVGSVGElement)||svg.getAttribute('aria-label')!=='問題')return false;
-        if(svg.querySelector('polyline,[stroke="#2456d6"]'))return false;
+        if(svg.querySelector('polyline,[stroke="#2456d6"],[stroke="#008000"]'))return false;
         if(sdk.renderAnswer({...r,raw}).getAttribute('aria-label')!=='Problem')return false;
       }
       return [undefined,null,{}, {status:'ok'}, {status:'ok',raw:{}},
@@ -286,7 +287,7 @@ try {
         .every(r=>sdk.renderAnswer(r)===null)&&['unsupported','invalid','aborted','error']
         .every(status=>sdk.renderAnswer({status,raw:renderResults.sudoku.raw})===null);
     })()`), true);
-    console.log("PASS renderAnswer: 8 SVG boards, white backgrounds, labels, custom Document, CSS-free SAT/DFS paths and problem fallback");
+    console.log("PASS renderAnswer: 9 SVG boards, white backgrounds, labels, custom Document, CSS-free SAT/DFS paths and problem fallback");
     assert.ok(!requests.some(url => url.includes("i18n.js")), "SDK imported i18n.js");
     assert.ok(await evaluate("testWorkers.length>0 && testWorkers.every(w=>w.testUrl.startsWith('blob:'))"));
     assert.equal(await evaluate("blobs.size"), 0);
@@ -304,6 +305,63 @@ try {
     const wacky = await evaluate("sdk.solve('https://puzz.link/p?heyawacky/6/6/aa66aapv0fu0g2i3k')");
     const plain = await evaluate("sdk.solve('https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k')");
     assert.equal(wacky.kind, "heyawake"); assert.equal(wacky.status, plain.status); assert.equal(wacky.rating, plain.rating);
+    // Hashiwokakero uses the kit for a unique solution, with the same result for all URL aliases.
+    const hashi = await evaluate("renderResults.hashi");
+    contract(hashi, "hashi");
+    assert.equal(hashi.engine, "kit"); assert.equal(hashi.solutions, "1");
+    assert.equal(hashi.answerKind, "full"); assert.equal(hashi.difficultyVersion, 1);
+    assert.deepEqual(hashi.displayName, {ja: "橋をかけろ", en: "Hashiwokakero"});
+    assert.equal(typeof hashi.raw.top_technique.code, "string");
+    assert.ok(hashi.raw.bridges.length > 0);
+    assert.ok(Number.isInteger(hashi.raw.step_count));
+    assert.equal(await evaluate(`(()=>{
+      const svg=sdk.renderAnswer(renderResults.hashi),raw=renderResults.hashi.raw;
+      const lines=[...svg.querySelectorAll('line')];
+      return svg instanceof SVGSVGElement&&svg.querySelectorAll('circle').length===raw.islands.length&&
+        lines.length===raw.bridges.reduce((n,b)=>n+b[4],0)&&
+        lines.every(l=>l.getAttribute('stroke')==='#008000'&&
+          !!(l.compareDocumentPosition(svg.querySelector('circle'))&Node.DOCUMENT_POSITION_FOLLOWING));
+    })()`), true);
+    for (const name of ["hashikake", "bridges"]) {
+      const url = `https://puzz.link/p?${name}/5/5/3h42q12h2g22g`;
+      assert.equal(await evaluate(`sdk.supportedKind(${JSON.stringify(url)})`), "hashi");
+      const other = await evaluate(`sdk.solve(${JSON.stringify(url)})`);
+      contract(other, "hashi");
+      assert.equal(other.engine, "kit"); assert.equal(other.solutions, "1");
+      assert.equal(other.rating, hashi.rating); assert.deepEqual(other.raw, hashi.raw);
+    }
+    const stagedHashi = await evaluate(`(async()=>{
+      const parts=[];const final=await sdk.solve(${JSON.stringify(samples.hashi)},{onPartial:r=>parts.push(r)});
+      return {parts,final};
+    })()`);
+    assert.equal(stagedHashi.parts.length, 1);
+    const hashiPart = stagedHashi.parts[0];
+    contract(hashiPart, "hashi");
+    assert.equal(hashiPart.ratingPending, true); assert.equal(hashiPart.rating, null);
+    assert.equal(hashiPart.solutions, "1"); assert.equal(hashiPart.answerKind, "full");
+    assert.deepEqual(hashiPart.raw.bridges, hashi.raw.bridges);
+    assert.equal(stagedHashi.final.ratingPending, false);
+    assert.deepEqual(stagedHashi.final.raw, hashi.raw);
+    const unnumberedHashi = await evaluate("sdk.solve('p?hashi/5/5/1i.l1h3j1k')");
+    contract(unnumberedHashi, "hashi");
+    assert.equal(unnumberedHashi.solutions, "1"); assert.equal(unnumberedHashi.answerKind, "full");
+    assert.equal(await evaluate(`(()=>{
+      const svg=sdk.renderAnswer(${JSON.stringify(unnumberedHashi)});
+      return svg instanceof SVGSVGElement&&svg.querySelectorAll('circle').length>svg.querySelectorAll('text').length;
+    })()`), true);
+    const noHashi = await evaluate("sdk.solve('p?hashi/3/1/1g2')");
+    contract(noHashi, "hashi"); assert.equal(noHashi.solutions, "0"); assert.equal(noHashi.rating, null);
+    assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(noHashi)}).querySelectorAll('line').length`), 0);
+    const multipleHashi = await evaluate("sdk.solve('p?hashi/3/3/3g3i3g3')");
+    contract(multipleHashi, "hashi");
+    assert.equal(multipleHashi.solutions, "2+"); assert.equal(multipleHashi.rating, null);
+    assert.equal(multipleHashi.engine, "cspuz-fallback"); assert.equal(multipleHashi.answerKind, "common");
+    assert.ok(multipleHashi.raw.board); assert.equal(multipleHashi.raw.example, undefined);
+    assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(multipleHashi)}) instanceof SVGSVGElement`), true);
+    assert.equal((await evaluate("sdk.solve('p?hashi/broken')")).status, "invalid");
+    const variantHashi = await evaluate("sdk.solve('p?hashi/v:/5/5/3h42q12h2g22g')");
+    assert.equal(variantHashi.status, "invalid"); assert.equal(variantHashi.rating, null);
+    console.log("PASS SDK Hashiwokakero: rated unique solution, aliases, two-stage result, unnumbered island, no solution, common bridges and invalid URL");
     assert.equal(plain.difficultyVersion, 10);
     assert.equal(plain.rating, 2.24);
     assert.deepEqual(plain.raw.top_technique, {level: 2, key: "standard", extent: 6});
@@ -606,29 +664,34 @@ try {
     contract(await evaluate(`sdk.solve(${JSON.stringify(cspuzUrl)})`),"hitori");
     assert.equal(await evaluate("blobs.size"),0);
     console.log("PASS cspuz abort, replacement, worker load failure/recovery and blob cleanup");
-    const fallbackResult=await evaluate(`(async()=>{
-      const c=new AbortController();const pending=sdk.solve(${JSON.stringify(samples.akari)},{signal:c.signal});c.abort();await pending;
-      const NativeWorker=window.Worker;
-      let mockCreated=false;
-      window.Worker=class extends EventTarget {
-        constructor(url,options){super();if(mockCreated)return new NativeWorker(url,options);mockCreated=true}
-        postMessage({id}){queueMicrotask(()=>{
-          const data={id,ok:true,json:JSON.stringify({kind:'akari',solutions:'?',rating_hundredths:250,difficulty_version:1})};
-          this.dispatchEvent(new MessageEvent('message',{data}));this.onmessage?.({data});
-        })}
-        terminate(){}
-      };
-      try{return await sdk.solve(${JSON.stringify(samples.akari)})}finally{window.Worker=NativeWorker}
-    })()`);
-    contract(fallbackResult,"akari");
-    assert.equal(fallbackResult.engine,"cspuz-fallback");assert.equal(fallbackResult.solutions,"1");
-    assert.equal(fallbackResult.rating,null);assert.equal(fallbackResult.raw.rating_hundredths,null);
-    assert.equal(fallbackResult.difficultyVersion,null);assert.equal(fallbackResult.answerKind,"full");
-    assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(fallbackResult)}) instanceof SVGSVGElement`),true);
-    assert.equal(await evaluate("blobs.size"),0);
-    // A mocked kit worker must not remain cached for subsequent real solves.
-    await evaluate(`(async()=>{const c=new AbortController();const p=sdk.solve(${JSON.stringify(samples.akari)},{signal:c.signal});c.abort();await p})()`);
-    console.log("PASS kit search-limit result rechecked by real cspuz worker, null rating and full fallback SVG");
+    for (const [kind, reason] of [["akari", "undetermined"], ["hashi", "undetermined"], ["hashi", "failed"]]) {
+      const url = samples[kind];
+      const fallbackResult=await evaluate(`(async()=>{
+        const c=new AbortController();const pending=sdk.solve(${JSON.stringify(url)},{signal:c.signal});c.abort();await pending;
+        const NativeWorker=window.Worker;
+        let mockCreated=false;
+        window.Worker=class extends EventTarget {
+          constructor(url,options){super();if(mockCreated)return new NativeWorker(url,options);mockCreated=true}
+          postMessage({id}){queueMicrotask(()=>{
+            const data=${JSON.stringify(reason)}==='failed' ? {id,ok:false,error:'Could not read URL'} :
+              {id,ok:true,json:JSON.stringify({kind:${JSON.stringify(kind)},solutions:'?',rating_hundredths:250,difficulty_version:1})};
+            this.dispatchEvent(new MessageEvent('message',{data}));this.onmessage?.({data});
+          })}
+          terminate(){}
+        };
+        try{return await sdk.solve(${JSON.stringify(url)})}finally{window.Worker=NativeWorker}
+      })()`);
+      contract(fallbackResult,kind);
+      assert.equal(fallbackResult.engine,"cspuz-fallback");assert.equal(fallbackResult.solutions,"1");
+      assert.equal(fallbackResult.rating,null);
+      if (reason === "undetermined") assert.equal(fallbackResult.raw.rating_hundredths,null);
+      assert.equal(fallbackResult.difficultyVersion,null);assert.equal(fallbackResult.answerKind,"full");
+      assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(fallbackResult)}) instanceof SVGSVGElement`),true);
+      assert.equal(await evaluate("blobs.size"),0);
+      // A mocked kit worker must not remain cached for subsequent real solves.
+      await evaluate(`(async()=>{const c=new AbortController();const p=sdk.solve(${JSON.stringify(url)},{signal:c.signal});c.abort();await p})()`);
+    }
+    console.log("PASS kit search-limit and Hashiwokakero parse failure rechecked by real cspuz worker, null rating and full fallback SVG");
     for (const [kind,url] of Object.entries(cspuzFixtures.kitIncomplete)) {
       const r=await evaluate(`sdk.solve(${JSON.stringify(url)})`);
       contract(r,kind);
@@ -664,7 +727,24 @@ try {
       assert.ok(await evaluate("document.querySelector('#error').hidden"));
       if (kind !== "heyawake") assert.ok(await evaluate("document.querySelector('#hw-steps').hidden"));
     }
-    console.log("PASS main page: all 8 boards match pre-extraction element counts/viewBox/width and CSS-free SDK appearance");
+    console.log("PASS main page: all 9 boards match fixture element counts/viewBox/width and CSS-free SDK appearance");
+    await evaluate(`window.releaseFinal=null;window.holdFinal=true;document.querySelector('#url').value=${JSON.stringify(samples.hashi)};document.querySelector('#form').requestSubmit()`);
+    await until("typeof window.releaseFinal==='function' && !document.querySelector('#output').hidden");
+    assert.equal(await evaluate("document.querySelector('#verdict .label').textContent"), "唯一解");
+    assert.equal(await evaluate("document.querySelector('#verdict .sub').textContent"), "難易度を測定中…");
+    assert.deepEqual(await evaluate("boardSnapshot(document.querySelector('#board svg'))"), sdkBoards.hashi);
+    await evaluate("releaseFinal()"); await mainBoardReady();
+    assert.match(await evaluate("document.querySelector('#verdict .label').textContent"), /^★[1-5]\(\d\.\d\d\)$/);
+    assert.ok(await evaluate("!!document.querySelector('#verdict .rating-bar') && document.querySelector('#hw-steps').hidden"));
+    assert.match(await evaluate("document.querySelector('#detail').textContent"), /hashi-kit/);
+    assert.ok((await evaluate("document.querySelector('#verdict .sub').textContent")).includes(hashi.raw.top_technique.label));
+    await evaluate("document.querySelector('[name=language][value=en]').click()");
+    const englishTechnique = await evaluate("document.querySelector('#verdict .sub').textContent");
+    assert.match(englishTechnique, /^Hardest technique: [A-Za-z0-9]/);
+    assert.ok(!englishTechnique.includes(hashi.raw.top_technique.label));
+    assert.match(await evaluate("document.querySelector('#detail').textContent"), /Rating steps/);
+    await evaluate("document.querySelector('[name=language][value=ja]').click()");
+    console.log("PASS main page Hashiwokakero: answer first, rating bar, detail engine and bilingual hardest technique");
     // Heyawake: uniqueness and the answer board come first; the rating replaces "measuring" when it arrives.
     const submitHeld = `window.releaseFinal=null;window.holdFinal=true;document.querySelector('#url').value=${JSON.stringify(samples.heyawake)};document.querySelector('#form').requestSubmit()`;
     await evaluate(submitHeld);

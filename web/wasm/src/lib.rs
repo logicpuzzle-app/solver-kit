@@ -1,5 +1,5 @@
 //! puzz.link URL を受け取り、数独 (npgenerator) / スリザーリンク (slitherlink-kit) /
-//! ヤジリン (yajilin-kit) / ぬりかべ / 美術館 / ましゅ / へやわけ(各 kit)を解いて、
+//! ヤジリン (yajilin-kit) / ぬりかべ / 美術館 / ましゅ / へやわけ / 橋をかけろ(各 kit)を解いて、
 //! 難易度判定つきの JSON を返す wasm バインディング。
 //!
 //! 難易度較正の出どころ: 数独は tmp/npgen-puzsq-sudoku-fit.md(puzsq 211 問)、
@@ -1196,6 +1196,178 @@ fn solve_heyawake_rating(input: &str) -> Result<String, String> {
     heyawake_json(&board, &judged, rating.as_ref(), false)
 }
 
+/// 解を数える探索の上限。超えたら解の数は `?`(SDK が cspuz に任せる)。
+const HASHI_SEARCH_NODES: u64 = 5_000_000;
+/// 難易度の判定で使う仮定の深さ(移植元の画面の既定と同じ)。
+const HASHI_TRIAL_DEPTH: u32 = 4;
+/// 版 1: 移植元(hashi-solver)の星をそのまま使う。
+const HASHI_DIFFICULTY_VERSION: u32 = 1;
+
+#[derive(Serialize, Clone)]
+struct HashiTechnique {
+    /// 手筋のコード(移植元の結果コード)
+    code: &'static str,
+    /// 日本語の手筋名
+    label: String,
+    /// この手の難しさ。`rating_hundredths` と同じ目盛り
+    rating_hundredths: i32,
+    /// 仮定の深さ。仮定を使わない手は 0
+    depth: usize,
+}
+
+#[derive(Serialize, Clone)]
+struct HashiResult {
+    kind: &'static str,
+    cols: i32,
+    rows: i32,
+    /// 島 `[x, y, 数字]`。数字なしの島は -1
+    islands: Vec<[i32; 3]>,
+    /// 橋 `[x1, y1, x2, y2, 本数]`。唯一解のときだけ入る
+    bridges: Vec<[i32; 5]>,
+    status: &'static str,
+    solutions: &'static str,
+    /// 答えが決まっていなければ 1、決まっていれば 0
+    unknown: usize,
+    rating_hundredths: Option<i32>,
+    /// 難易度をこれから測る(`solve_url_first` の結果だけで真になる)。
+    rating_pending: bool,
+    top_technique: Option<HashiTechnique>,
+    /// 難易度の判定の手数
+    step_count: Option<usize>,
+    difficulty_version: u32,
+}
+
+thread_local! {
+    /// `solve_url_first` が数えた結果。続きの `solve_url_rating` が数え直さずに難易度を測る。
+    static HASHI_COUNTED: std::cell::RefCell<Option<(String, HashiResult, Vec<hashi_kit::Bridge>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 移植元の内部評価(1.0〜5.0)を、solver の表示(★n が n.00〜n.99)から 0.5 を引いた値の 100 倍にする。
+/// 区切りは移植元の表示(★1.0〜★5.9)と同じで、小数を 2 桁まで残す。
+fn hashi_rating_hundredths(stars: f64) -> i32 {
+    let value = stars.clamp(1.0, 5.0);
+    let grade = (value + 0.5).floor();
+    let fraction = if grade == 1.0 {
+        (value - 1.0) * 2.0
+    } else if grade == 5.0 {
+        (value - 4.5) * 2.0
+    } else {
+        value - grade + 0.5
+    };
+    ((grade + fraction.clamp(0.0, 0.99)) * 100.0).round() as i32 - 50
+}
+
+/// 1 段め: 解を数え、唯一解なら答えを入れる。難易度はまだ測らない。
+fn count_hashi(input: &str) -> Result<(HashiResult, Vec<hashi_kit::Bridge>), String> {
+    let board = hashi_kit::Board::parse(input)?;
+    let found = hashi_kit::count_solutions(&board, 2, HASHI_SEARCH_NODES);
+    // 上限で打ち切っても、2 つ見つけたあとなら複数解と言える。
+    let solutions = match found.solutions {
+        0 | 1 if found.exhausted => "?",
+        0 => "0",
+        1 => "1",
+        _ => "2+",
+    };
+    let answer = if solutions == "1" { found.first.unwrap_or_default() } else { Vec::new() };
+    let at = |id: usize| (board.islands[id].x as i32, board.islands[id].y as i32);
+    let out = HashiResult {
+        kind: "hashi",
+        cols: board.width as i32,
+        rows: board.height as i32,
+        islands: board
+            .islands
+            .iter()
+            .map(|island| [island.x as i32, island.y as i32, island.number.map_or(-1, i32::from)])
+            .collect(),
+        bridges: answer
+            .iter()
+            .map(|bridge| {
+                let (x1, y1) = at(bridge.from);
+                let (x2, y2) = at(bridge.to);
+                [x1, y1, x2, y2, i32::from(bridge.count)]
+            })
+            .collect(),
+        status: if solutions == "?" { "STOPPED" } else { "COMPLETED" },
+        solutions,
+        unknown: usize::from(solutions != "1"),
+        rating_hundredths: None,
+        rating_pending: solutions == "1",
+        top_technique: None,
+        step_count: None,
+        difficulty_version: HASHI_DIFFICULTY_VERSION,
+    };
+    Ok((out, answer))
+}
+
+/// 2 段め: 唯一解の盤面を手筋で解き直して難易度を測る。手筋の答えが探索の答えと違えば、難易度は出さない。
+fn rate_hashi(input: &str, mut out: HashiResult, answer: &[hashi_kit::Bridge]) -> HashiResult {
+    out.rating_pending = false;
+    if out.solutions != "1" {
+        return out;
+    }
+    let Ok(rated) = hashi_kit::rate(input, HASHI_TRIAL_DEPTH) else {
+        return out;
+    };
+    let key = |bridges: &[hashi_kit::Bridge]| {
+        let mut keys: Vec<_> = bridges
+            .iter()
+            .map(|b| (b.from.min(b.to), b.from.max(b.to), b.count))
+            .collect();
+        keys.sort_unstable();
+        keys
+    };
+    let (Some(rating), true) = (&rated.rating, rated.state == hashi_kit::State::Solved) else {
+        return out;
+    };
+    if key(&rated.bridges) != key(answer) {
+        return out;
+    }
+    out.rating_hundredths = Some(hashi_rating_hundredths(rating.stars));
+    out.step_count = Some(rated.history.len());
+    out.top_technique = usize::try_from(rated.top).ok().and_then(|at| rated.history.get(at)).map(|step| {
+        HashiTechnique {
+            code: step.code,
+            label: format!(
+                "{}{}",
+                hashi_kit::labels::technique_label(step.code),
+                if step.crossing { "（交差考慮）" } else { "" }
+            ),
+            rating_hundredths: hashi_rating_hundredths(step.stars.unwrap_or(rating.stars)),
+            depth: step.branch.as_ref().map_or(0, |branch| branch.depth),
+        }
+    });
+    out
+}
+
+fn solve_hashi(input: &str) -> Result<String, String> {
+    let (out, answer) = count_hashi(input)?;
+    serde_json::to_string(&rate_hashi(input, out, &answer)).map_err(|e| e.to_string())
+}
+
+fn solve_hashi_first(input: &str) -> Result<String, String> {
+    let (out, answer) = count_hashi(input)?;
+    let json = serde_json::to_string(&out).map_err(|e| e.to_string())?;
+    HASHI_COUNTED.with(|slot| {
+        *slot.borrow_mut() = out.rating_pending.then(|| (input.to_string(), out, answer));
+    });
+    Ok(json)
+}
+
+fn solve_hashi_rating(input: &str) -> Result<String, String> {
+    let kept = HASHI_COUNTED.with(|slot| slot.borrow_mut().take());
+    let (out, answer) = match kept {
+        Some((kept_input, out, answer)) if kept_input == input => (out, answer),
+        _ => count_hashi(input)?,
+    };
+    serde_json::to_string(&rate_hashi(input, out, &answer)).map_err(|e| e.to_string())
+}
+
+fn is_hashi(query: &str) -> bool {
+    // hashikake が pzpr の本来の名前で、hashi と bridges はその別名
+    ["hashi/", "hashikake/", "bridges/"].iter().any(|p| query.starts_with(p))
+}
+
 fn is_heyawake(query: &str) -> bool {
     // heyawacky(不定形へやわけ)は pzpr で heyawake の別名。盤面の書き方も規則も同じ
     query.starts_with("heyawake/") || query.starts_with("heyawacky/")
@@ -1208,6 +1380,8 @@ fn is_heyawake(query: &str) -> bool {
 pub fn solve_url_first(input: &str) -> Result<String, JsError> {
     if is_heyawake(strip_query(input)) {
         solve_heyawake_first(input).map_err(|message| JsError::new(&message))
+    } else if is_hashi(strip_query(input)) {
+        solve_hashi_first(input).map_err(|message| JsError::new(&message))
     } else {
         solve_url(input)
     }
@@ -1218,6 +1392,8 @@ pub fn solve_url_first(input: &str) -> Result<String, JsError> {
 pub fn solve_url_rating(input: &str) -> Result<String, JsError> {
     if is_heyawake(strip_query(input)) {
         solve_heyawake_rating(input).map_err(|message| JsError::new(&message))
+    } else if is_hashi(strip_query(input)) {
+        solve_hashi_rating(input).map_err(|message| JsError::new(&message))
     } else {
         solve_url(input)
     }
@@ -1242,9 +1418,11 @@ pub fn solve_url(input: &str) -> Result<String, JsError> {
         solve_masyu(input)
     } else if is_heyawake(query) {
         solve_heyawake(input)
+    } else if is_hashi(query) {
+        solve_hashi(input)
     } else {
         Err(format!(
-            "対応していないパズルです(数独 / ヤジリン / スリザーリンク / ぬりかべ / 美術館 / ましゅ / へやわけ): {}",
+            "対応していないパズルです(数独 / ヤジリン / スリザーリンク / ぬりかべ / 美術館 / ましゅ / へやわけ / 橋をかけろ): {}",
             query.chars().take(40).collect::<String>()
         ))
     };
@@ -1370,5 +1548,51 @@ mod tests {
         solve_heyawake_first("heyawake/2/1/00").unwrap();
         let other = "https://puzz.link/p?heyawake/6/6/aa66aapv0fu0g2i3k";
         assert_eq!(solve_heyawake_rating(other).unwrap(), solve_heyawake(other).unwrap());
+    }
+
+    #[test]
+    fn hashi_two_stages_match_the_single_call() {
+        // 自作の盤面。唯一解(数字だけ・数字なしの島つき)、解なし、複数解。
+        for (input, solutions) in [
+            ("https://puzz.link/p?hashi/5/5/3h42q12h2g22g", "1"),
+            ("hashikake/5/5/3h42q12h2g22g/", "1"),
+            ("bridges/5/5/1i.l1h3j1k", "1"),
+            ("hashi/3/1/1g2", "0"),
+            ("hashi/3/3/3g3i3g3", "2+"),
+        ] {
+            let whole: serde_json::Value = serde_json::from_str(&solve_hashi(input).unwrap()).unwrap();
+            let first: serde_json::Value = serde_json::from_str(&solve_hashi_first(input).unwrap()).unwrap();
+            assert_eq!(whole["solutions"], solutions, "{input}");
+            assert_eq!(first["rating_pending"], solutions == "1");
+            assert!(first["rating_hundredths"].is_null() && first["top_technique"].is_null());
+            for key in ["kind", "cols", "rows", "islands", "bridges", "status", "solutions", "unknown"] {
+                assert_eq!(first[key], whole[key], "{input} {key}");
+            }
+            assert_eq!(whole["bridges"].as_array().unwrap().is_empty(), solutions != "1");
+            assert_eq!(HASHI_COUNTED.with(|slot| slot.borrow().is_some()), solutions == "1");
+            let kept: serde_json::Value = serde_json::from_str(&solve_hashi_rating(input).unwrap()).unwrap();
+            assert!(HASHI_COUNTED.with(|slot| slot.borrow().is_none()));
+            let fresh: serde_json::Value = serde_json::from_str(&solve_hashi_rating(input).unwrap()).unwrap();
+            assert_eq!(kept, whole);
+            assert_eq!(fresh, whole);
+            assert_eq!(whole["rating_pending"], false);
+            assert_eq!(whole["difficulty_version"], 1);
+        }
+        let easy: serde_json::Value =
+            serde_json::from_str(&solve_hashi("hashi/5/5/3h42q12h2g22g").unwrap()).unwrap();
+        assert_eq!(easy["islands"].as_array().unwrap().len(), 8);
+        assert!(easy["rating_hundredths"].as_i64().unwrap() >= 50);
+        assert!(easy["top_technique"]["code"].is_string());
+        // 旗つき(変種)と壊れた URL はエラー。
+        assert!(solve_hashi("hashi/v:/3/1/1g1").is_err());
+        assert!(solve_hashi("hashi/3/1/9").is_err());
+    }
+
+    #[test]
+    fn hashi_rating_scale_matches_the_shown_stars() {
+        // 移植元の内部評価 → 表示(★n は n.00〜n.99)から 0.5 を引いた値。
+        for (stars, shown) in [(1.0, 100), (1.25, 150), (1.5, 200), (2.0, 250), (2.49, 299), (2.5, 300), (4.0, 450), (4.5, 500), (4.75, 550), (5.0, 599)] {
+            assert_eq!(hashi_rating_hundredths(stars), shown - 50, "{stars}");
+        }
     }
 }

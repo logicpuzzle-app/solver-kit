@@ -15,7 +15,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
   const renderers = {
     sudoku: sudokuSVG, slitherlink: slitherSVG, yajilin: yajilinSVG,
     nurikabe: nurikabeSVG, akari: akariSVG, masyu: masyuSVG, numlin: numlinSVG,
-    heyawake: heyawakeSVG,
+    heyawake: heyawakeSVG, hashi: hashiSVG,
   };
   const render = renderers[raw.kind];
   if (typeof render !== "function" || !Object.hasOwn(renderers, raw.kind)) return null;
@@ -27,6 +27,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
     yajilin: ["clues", "blacks", "hlines", "vlines"], nurikabe: ["clues", "blacks", "whites"],
     akari: ["cells", "lit", "empties", "lamps"], masyu: ["whites", "blacks", "hlines", "vlines"],
     numlin: ["clues"], heyawake: ["vborders", "hborders", "clues", "blacks", "whites"],
+    hashi: ["islands", "bridges"],
   };
   if (!arrays[raw.kind].every(key => Array.isArray(raw[key]))) return null;
   if (raw.kind === "numlin" && raw.answer &&
@@ -478,6 +479,38 @@ function masyuSVG(r, svgEl) {
   }
   for (let i = 0; i <= r.rows; i++) {
     svg.append(svgEl("line", { x1: 0, y1: i * CELL, x2: w, y2: i * CELL, stroke: "#aaa", "stroke-width": i === 0 || i === r.rows ? 2.5 : 1 }));
+  }
+  return svg;
+}
+
+function hashiSVG(r, svgEl) {
+  const w = r.cols * CELL, h = r.rows * CELL;
+  const svg = svgEl("svg", { viewBox: `-2 -2 ${w + 4} ${h + 4}`, width: Math.min(w, 480) });
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "#fff" }));
+  const center = coordinate => (coordinate + 0.5) * CELL;
+  if (r.solutions === "1") {
+    for (const [x1, y1, x2, y2, count] of r.bridges) {
+      const offsets = count === 2 ? [-CELL / 10, CELL / 10] : [0];
+      for (const offset of offsets) {
+        const dx = x1 === x2 ? offset : 0;
+        const dy = y1 === y2 ? offset : 0;
+        svg.append(svgEl("line", {
+          x1: center(x1) + dx, y1: center(y1) + dy,
+          x2: center(x2) + dx, y2: center(y2) + dy,
+          stroke: "#008000", "stroke-width": 2.5,
+        }));
+      }
+    }
+  }
+  for (const [x, y, number] of r.islands) {
+    svg.append(svgEl("circle", {
+      cx: center(x), cy: center(y), r: CELL * 0.4,
+      fill: "#fff", stroke: "#111", "stroke-width": 2,
+    }));
+    if (number >= 0) svg.append(svgEl("text", {
+      x: center(x), y: center(y), "text-anchor": "middle",
+      "dominant-baseline": "central", "font-size": 20, fill: "#111",
+    }, number));
   }
   return svg;
 }

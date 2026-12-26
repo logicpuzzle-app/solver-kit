@@ -1,12 +1,14 @@
 import { CSPUZ_KINDS, createCspuzAliasMap } from "./cspuz-kinds.js";
 
-export const KIT_KINDS = new Set(["sudoku", "slitherlink", "yajilin", "nurikabe", "akari", "masyu", "heyawake"]);
+export const KIT_KINDS = new Set(["sudoku", "slitherlink", "yajilin", "nurikabe", "akari", "masyu", "heyawake", "hashi"]);
 const legacy = new Map([
   ["sudoku", "sudoku"], ["slither", "slitherlink"], ["yajilin", "yajilin"],
   ["nurikabe", "nurikabe"], ["akari", "akari"], ["mashu", "masyu"],
   ["masyu", "masyu"], ["pearl", "masyu"], ["numlin", "numlin"], ["heyawake", "heyawake"],
   // heyawacky (irregular Heyawake) is an alias of heyawake in pzpr: same encoding, same rules.
   ["heyawacky", "heyawake"],
+  // hashikake is pzpr's own name for Hashiwokakero (hashi and bridges are its aliases); cspuz knows only hashi.
+  ["hashi", "hashi"], ["hashikake", "hashi"], ["bridges", "hashi"],
 ]);
 const aliases = createCspuzAliasMap();
 export const cspuzKinds = new Map(CSPUZ_KINDS.map(kind => [kind.key, kind]));

@@ -1,6 +1,6 @@
 # solver-web — LogicPuzzle Solver
 
-puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解くツール。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけは難易度も推定する。cspuz の141種は唯一性判定と解答に対応（上記7種を含む）。ナンバーリンクも解の有無・唯一性判定と解答図に対応。
+puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解くツール。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろは難易度も推定する。cspuz の141種は唯一性判定と解答に対応（上記8種を含む）。ナンバーリンクも解の有無・唯一性判定と解答図に対応。
 
 - 本番: https://solver.logicpuzzle.app
   (App Hosting URL: https://solver--puzzle-square.asia-east1.hosted.app)
@@ -11,6 +11,7 @@ puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解く�
 - 美術館: `kits/akari-kit`
 - ましゅ: `kits/masyu-kit`
 - へやわけ: `kits/heyawake-kit`(難易度 v7)
+- 橋をかけろ: `kits/hashi-kit`(難易度 v1、[hashi-solver](https://github.com/mukki-kimukki/hashi-solver) by mukki の Rust 移植、MIT)
 - ナンバーリンク: cspuz_core fork の SAT cube-and-conquer / rowscan_dfs の Row-scan DFS(ともに MIT、難易度判定なし)
 - 一般パズル: cspuz_core（MIT、プリビルド済み wasm を共有）
 - 生成機能は初期スコープ外(エンジン側には存在する)
@@ -32,7 +33,7 @@ scripts/parity.mjs  ネイティブ CLI と wasm の出力一致検証
 
 ## 難易度判定
 
-- 3 種とも yajilin-kit と同じ流儀の小数レーティングを出す。キットの内部の値(`rating_hundredths`)は、
+- 難易度を推定する種類は共通の目盛りで小数レーティングを出す。キットの内部の値(`rating_hundredths`)は、
   ★の切り替わる境界(バンド閾値)を x.5 に置いた線形補間で、0.50〜5.49。四捨五入すると★に一致する。
 - **画面と SDK の表記は、内部の値に 0.5 を足したもの**(1.00〜5.99。例: 内部 3.78 → ★4(4.28))。
   ★n が n.00〜n.99 になり、整数部分が★の数になる(`web/sdk/rating.js`)。キットの CLI が出す
@@ -54,6 +55,10 @@ scripts/parity.mjs  ネイティブ CLI と wasm の出力一致検証
   手筋だけで解き切れなかった場合は探索で解の数を数える（100 マスまで 2,000,000 ノード、広い盤面ではマス数に反比例）。
   複数解の盤面や、探索上限内で解の個数が決まらなかった盤面には cspuz も使う。
   手筋と採点の詳細は [へやわけキットの README](../kits/heyawake-kit/README_JA.md#人間の順と難易度-v10) を参照。
+
+- **橋をかけろ**: hashi-kit の難易度モデル v1 は mukki さんの hashi-solver の基準に従う（パズルスクエアの人手評価による較正なし）。
+  解の数と唯一解の解答図を先に返し、手筋で解き直して難易度、最難手筋、判定の手数を返す。
+  手筋で解き切れない盤面でも唯一解の解答図は表示できる。複数解・探索上限・URL の読み取り失敗では cspuz による再判定を行う。
 
 ## ビルド
 
@@ -184,23 +189,23 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.15.0"`）。1.15.0 でへやわけの難易度が v10 になり、最高手筋と手順に「領域のペナルティ」（`region_penalty`）が加わった。1.14.0 でへやわけの難易度が v9 になり、最高手筋と手順に8つの手筋が加わった（結果の形は同じ）。1.13.0 でへやわけの難易度が v8 になった（結果の形は同じ）。1.12.0 でへやわけの難易度付き結果に `raw.steps` が加わった。1.11.0 でへやわけの難易度が v7 になり、最高手筋に「通れない窓」と「2 択の形」が加わった（結果の形は同じ）。1.10.0 でへやわけの難易度が v6 になり、最高手筋に「分断の予約」と「領域の勘定」が加わった（結果の形は同じ）。1.9.0 で `solve` に `onPartial` を足した（へやわけは答えと解の数を先に渡し、難易度はあとから。`onPartial` を渡さなければ結果は 1.8.0 と同じ）。1.8.0 でへやわけの難易度が v5 になった（結果の形は同じ）。1.7.0 で `supportedKind` が puzz.link の `heyawacky`(不定形へやわけ)にも `heyawake` を返すようになった（結果の形は同じ）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
+- `VERSION`: SDK のバージョン文字列（現在 `"1.16.0"`）。1.16.0 で橋をかけろが難易度つきの `kit` になり、答えと解の数を先に渡すようになった。1.15.0 でへやわけの難易度が v10 になり、最高手筋と手順に「領域のペナルティ」（`region_penalty`）が加わった。1.14.0 でへやわけの難易度が v9 になり、最高手筋と手順に8つの手筋が加わった（結果の形は同じ）。1.13.0 でへやわけの難易度が v8 になった（結果の形は同じ）。1.12.0 でへやわけの難易度付き結果に `raw.steps` が加わった。1.11.0 でへやわけの難易度が v7 になり、最高手筋に「通れない窓」と「2 択の形」が加わった（結果の形は同じ）。1.10.0 でへやわけの難易度が v6 になり、最高手筋に「分断の予約」と「領域の勘定」が加わった（結果の形は同じ）。1.9.0 で `solve` に `onPartial` を足した（へやわけは答えと解の数を先に渡し、難易度はあとから。`onPartial` を渡さなければ結果は 1.8.0 と同じ）。1.8.0 でへやわけの難易度が v5 になった（結果の形は同じ）。1.7.0 で `supportedKind` が puzz.link の `heyawacky`(不定形へやわけ)にも `heyawake` を返すようになった（結果の形は同じ）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
   なった（それまでは `cspuz`。引数と結果の形は同じ）。1.4.0 でナンバーリンクの `engine: "auto"` が
   全サイズでハイブリッドになった（引数と結果の形は 1.3.0 と同じ。協調 SAT が解いたときは
   `raw.winner` が `"coop"` になる）。
 - `supportedKind(url)`: `sudoku` / `slitherlink` / `yajilin` / `nurikabe` / `akari` /
-  `masyu` / `heyawake` / `numlin`、または生成一覧の `key`、未対応なら `null`。
+  `masyu` / `heyawake` / `hashi` / `numlin`、または生成一覧の `key`、未対応なら `null`。
   `key` は元ソースのモジュール名（例: `star_battle`、URL は `starbattle`）。
   種別の検出だけを行い、盤面のパース・解析は行わない。
   puzz.link URL と `p?kind/...`・クエリ部分を受け付ける。
-  スリザーリンクの URL は `slither`、ましゅは `mashu` / `masyu` / `pearl` に対応する。
+  スリザーリンクの URL は `slither`、ましゅは `mashu` / `masyu` / `pearl`、橋をかけろは `hashi` / `hashikake` / `bridges` に対応する。
 - `solve(url, { signal, onProgress, onPartial, engine = "auto", threads = "auto" } = {})`:
   `Promise<SolveResult>`。`engine` は `auto` / `sat` / `dfs`、`threads` は `auto` または
   1〜64 の整数（DFS は同時実行最大8）。両オプションはナンバーリンクだけに適用する。
   自動選択は上記「ナンバーリンク」節と同じ。`onProgress` もナンバーリンクのみで、
   `{status, engine, done, total, percent, threads, wall_ms}`、DFS はさらに `stage, direction` を受け取る。
   `percent` は推定不能な間 `null`。コールバックの例外は解析に影響しない。
-  `onPartial` は、難易度の測定に時間がかかる種類（いまはへやわけ）で、答えと解の数が決まった時点に
+  `onPartial` は、難易度の測定に時間がかかる種類（へやわけ・橋をかけろ）で、答えと解の数が決まった時点に
   1 回だけ呼ばれる。引数は `SolveResult` と同じ形で、`ratingPending` が `true`、`rating`・`stars` は `null`。
   唯一解で解答図が完成しているときだけ呼ばれる（複数解・解なし・cspuz での解き直しが要る盤面では呼ばれない）。
   このあと `solve` の Promise が難易度の入った結果で解決する。中止したときは `aborted` で解決する。
@@ -225,9 +230,29 @@ if (sdk.supportedKind(url)) {
 領域のペナルティでは、`region_penalty` に範囲の座標 `cells`、部屋数 `room_count`、格子点数 `P`、
 数字の合計 `N`、余り `rest`、決め手の種類 `reasons`（`lines`・`dead`・`floating`）を返す。
 
+橋をかけろのキットの `raw` は以下の形で返る。座標の原点は左上の `[0, 0]`。
+
+| 項目 | 内容 |
+|---|---|
+| `kind` | `"hashi"` |
+| `cols`, `rows` | 盤面の列数・行数 |
+| `islands` | `[[x, y, 数字], …]`。数字なしの島は `-1` |
+| `bridges` | `[[x1, y1, x2, y2, 本数], …]`。唯一解のときだけ入り、本数は 1 または 2 |
+| `status` | `"COMPLETED"` または `"STOPPED"`（解数探索を打ち切った場合） |
+| `solutions` | `"0"` / `"1"` / `"2+"` / `"?"` |
+| `unknown` | 解答が決まっていれば 0、それ以外は 1 |
+| `rating_hundredths` | 難易度の内部値（整数）、未評価なら `null` |
+| `rating_pending` | `onPartial` の唯一解結果では `true`、最終結果は `false` |
+| `top_technique` | `{ code, label, rating_hundredths, depth }` または `null`。`code` は手筋コード、`label` は日本語名、`depth` は仮定の深さ（通常手筋は 0） |
+| `step_count` | 難易度を判定した手数（整数）、未評価なら `null` |
+| `difficulty_version` | `1` |
+
+唯一解でも手筋で解き切れない場合は `rating_hundredths`、`top_technique`、`step_count` が `null` になる。
+数字なしの島を含む盤面も、解の数・解答・難易度に対応する（数字なしの島の扱いは hashi-kit で足したもの）。
+
 ```ts
 type SolveResult = {
-  kind: string | null; // 既存7種の名前、または CSPUZ_KINDS の key
+  kind: string | null; // キット・ナンバーリンクの名前、または CSPUZ_KINDS の key
   status: "ok" | "unsupported" | "invalid" | "aborted" | "error";
   solutions: "0" | "1" | "2+" | "?" | null;
   rating: number | null;
@@ -248,7 +273,7 @@ type SolveResult = {
 見る。`?` は解数探索の上限到達または判定不能、`null` は解析結果がない場合。`rating` は
 `(raw.rating_hundredths + 50) / 100`(1.00〜5.99)、`stars` はその整数部分(1〜5)。1.5.0 までは
 `rating` が `raw.rating_hundredths / 100`(0.50〜5.49)で、`stars` はその四捨五入だった(★の数は同じ)。
-唯一解が確認できない場合（0解・複数解・探索打ち切り）とナンバーリンクでは両方 `null`。
+唯一解が確認できない場合（0解・複数解・探索打ち切り）、難易度が得られない唯一解、およびナンバーリンクでは両方 `null`。
 `difficultyVersion` はパズルごとの難易度モデル版（ナンバーリンクや結果なしは `null`）。
 `elapsedMs` は呼び出しから終了までの経過時間（Worker の初期ロードを含む）。
 `raw` はエンジンの詳細結果で、種別ごとに形式が異なる。
@@ -268,7 +293,7 @@ type SolveResult = {
 - `engine`: 既存6種は `kit`、ナンバーリンクは `numlin`、一般パズルは `cspuz`。
   既存6種の独自探索が `solutions: "?"` になった場合だけ cspuz で再判定し、
   `solutions` を置き換えて `cspuz-fallback` を返す。この場合も難易度は `null`。
-SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独自ソルバーを持つのは7種になった。
+SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独自ソルバーを持つのは7種になった。SDK 1.16.0 で橋をかけろが加わり8種になった。
 
 ### SDK 1.3.0 の cspuz 再判定
 
@@ -280,8 +305,9 @@ SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独�
 | `solutions: "?"`（唯一性探索が上限） | cspuz で再判定 | 1.2.0 と同じ（`cspuz-fallback`、難易度 `null`） |
 | 唯一解だが手筋で盤面が埋まらない（`unknown` / `unsolved` / `STOPPED`。数独は仮置きで埋まるので対象外） | cspuz で解答盤面を得る | `engine: "kit"` と推定難易度はそのまま。`raw.fallback = { engine: "cspuz", board }`、`answerKind: "full"`、`renderAnswer` は cspuz の盤面を描く |
 
-へやわけだけは、独自ソルバーが `solutions: "2+"` を返したときも cspuz を呼び、解の一例を得る
-（`multipleReason`。`engine: "cspuz-fallback"`、`answerKind: "example"`）。
+へやわけと橋をかけろは、独自ソルバーが `solutions: "2+"` を返したときも cspuz を呼ぶ
+（`multipleReason`、`engine: "cspuz-fallback"`）。へやわけは解の一例（`answerKind: "example"`）、
+橋をかけろはすべての解で共通する部分（`answerKind: "common"`）を表示する。
 
 cspuz を呼ぶときは、cspuz が知らない種類名（`pearl` など）を cspuz の key に置き換える。
 
@@ -360,7 +386,7 @@ node web/scripts/sdk-host.mjs     # http://localhost:8965/
 ホストページで URL を入力して解答盤面・解析結果の JSON・中止を確認できる。
 `?sdk=http%3A%2F%2Flocalhost%3A8964%2Fsdk%2Fv1%2Findex.js` で読み込み先を変更できる。
 自動検証は `node web/scripts/sdk-check.mjs`（Node 22以降）。両サーバーと専用 headless Chrome を
-起動・終了し、独自ソルバー7種とナンバーリンクのサンプル（`scripts/fixtures/samples.json`）の SVG・CSS 非依存の描画・CORS・中止と再解析・本体画面の
+起動・終了し、独自ソルバー8種とナンバーリンクのサンプル（`scripts/fixtures/samples.json`）の SVG・CSS 非依存の描画・CORS・中止と再解析・本体画面の
 SVG 構造（変更前の要素数・viewBox・width）を確認する。
 SDK 1.2.0 では別オリジンでの cspuz 11種、複数解（例示/共通マス）、解なし、全 item と
 全 defaultStyle、Worker の中止・上書き・読込失敗と復帰、独自探索上限から実 cspuz への

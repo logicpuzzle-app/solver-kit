@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LogicPuzzle Solver — 142種のパズルに対応</title>
-<meta name="description" content="puzz.link の URL から142種のパズルを解き、唯一解かどうかと解答を示すソルバー。数独など7種は難易度も推定。ブラウザ内で動作。">
+<meta name="description" content="puzz.link の URL から142種のパズルを解き、唯一解かどうかと解答を示すソルバー。数独など8種は難易度も推定。ブラウザ内で動作。">
 <meta property="og:title" content="LogicPuzzle Solver — 142種のパズルに対応">
-<meta property="og:description" content="puzz.link の URL から142種のパズルを解き、唯一解かどうかと解答を示します。数独など7種は難易度も推定。">
+<meta property="og:description" content="puzz.link の URL から142種のパズルを解き、唯一解かどうかと解答を示します。数独など8種は難易度も推定。">
 <meta property="og:url" content="https://solver.logicpuzzle.app/">
 <meta property="og:image" content="https://solver.logicpuzzle.app/icon-192.png">
 <meta property="og:type" content="website">
@@ -27,7 +27,7 @@
     </fieldset>
   </header>
   <h1>LogicPuzzle Solver</h1>
-  <p class="lead" data-i18n="lead">puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は142種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。</p>
+  <p class="lead" data-i18n="lead">puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は142種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。</p>
 
   <form id="form">
     <input id="url" type="text" inputmode="url" spellcheck="false"
@@ -56,7 +56,7 @@
 
   <details id="supported-puzzles">
     <summary data-i18n="supported_puzzles">対応パズル（日英名）</summary>
-    <p data-i18n="cspuz_support">ナンバーリンクと、cspuz が対応する141種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけは難易度も推定します。</p>
+    <p data-i18n="cspuz_support">ナンバーリンクと、cspuz が対応する141種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろは難易度も推定します。</p>
     <ul><li>ナンバーリンク / Numberlink</li></ul>
     <ul id="supported-kinds"></ul>
   </details>
@@ -100,6 +100,10 @@
   <dialog id="changelog">
     <h2 data-i18n="changelog">更新履歴</h2>
     <ol class="changelog-list">
+      <li>
+        <p class="changelog-date">2026-12-26</p>
+        <p><strong data-i18n="news_hashi_title">橋をかけろの難易度推定に対応しました。</strong><span data-i18n="news_hashi">唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。判定には、mukki さんの hashi-solver を移植したものを使っています。</span></p>
+      </li>
       <li>
         <p class="changelog-date">2026-12-23</p>
         <p><strong data-i18n="news_heyawake_v8_title">へやわけの難易度を v8 に更新しました。</strong><span data-i18n="news_heyawake_v8">部屋いっぱいに黒が入る形を、決まった形か崩れた形か、置き方が 1 通りか複数通りかで分けて数えるようにしました。易しい問題と難しい問題を見分けやすくなり、★1 と ★5 が出やすくなります。最高手筋と解く手順は変わりません。</span></p>
@@ -219,7 +223,7 @@
     <a href="https://github.com/logicpuzzle-app/solver-kit" rel="noopener" data-i18n="source_code">ソースコード</a></p>
 
     <table class="footer-engines">
-      <caption><span data-i18n="calibration_intro">難易度は</span><a href="https://puzsq.logicpuzzle.app/" data-i18n="puzzle_square">パズルスクエア</a><span data-i18n="calibration_outro">の人手評価との較正に基づく推定です。スリザーリンクとヤジリンは盤面の大きさで補正しますが、数独は 9×9 の較正をそのまま使うため、それ以外の大きさでは★がずれることがあります。</span></caption>
+      <caption><span data-i18n="calibration_intro">難易度は</span><a href="https://puzsq.logicpuzzle.app/" data-i18n="puzzle_square">パズルスクエア</a><span data-i18n="calibration_outro">の人手評価との較正に基づく推定です。スリザーリンクとヤジリンは盤面の大きさで補正しますが、数独は 9×9 の較正をそのまま使うため、それ以外の大きさでは★がずれることがあります。橋をかけろは hashi-solver の難易度基準を使い、パズルスクエアの人手評価による較正は行っていません。</span></caption>
       <thead>
         <tr><th data-i18n="puzzle">パズル</th><th data-i18n="engine">エンジン</th><th data-i18n="calibration">較正</th><th data-i18n="model">モデル</th></tr>
       </thead>
@@ -265,6 +269,12 @@
           <td>heyawake-kit</td>
           <td data-i18n="heyawake_calibration">7,357 問</td>
           <td>v10</td>
+        </tr>
+        <tr>
+          <td data-i18n="hashi">橋をかけろ</td>
+          <td>hashi-kit<span data-i18n="hashi_port_license">（mukki さんの</span> <a href="https://github.com/mukki-kimukki/hashi-solver" rel="noopener">hashi-solver</a> <span data-i18n="hashi_port_outro">を Rust に移植。MIT）</span></td>
+          <td data-i18n="hashi_calibration">hashi-solver の基準</td>
+          <td>v1</td>
         </tr>
         <tr>
           <td data-i18n="numberlink">ナンバーリンク</td>
