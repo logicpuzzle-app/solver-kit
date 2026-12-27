@@ -650,7 +650,8 @@ function hashiTopTechnique(technique) {
   if (!technique) return null;
   const { code, label } = technique;
   if (currentLang() === "ja") return label;
-  const key = `hashi_tech_${code.split("-")[0]}`;
+  // 1M00 は、AB 原理を根拠にした連鎖のときだけ名前が変わる。
+  const key = `hashi_tech_${code.split("-")[0]}${label.startsWith("AB原理から最低本数の連鎖") ? "_ab" : ""}`;
   if (!Object.hasOwn(I18N, key)) return label;
   return t(key) + (label.includes("（交差考慮）") ? t("hashi_crossings") : "");
 }
@@ -683,6 +684,7 @@ function renderHashi(r) {
     [t("hardest_technique_label"), top ?? "—"],
     [t("hashi_step_count"), r.step_count ?? "—"],
     [t("hashi_solver_stars"), r.hashi_solver_stars == null ? "—" : `★${r.hashi_solver_stars.toFixed(1)}`],
+    [t("hashi_solver_lookahead_stars"), r.hashi_solver_lookahead_stars == null ? "—" : `★${r.hashi_solver_lookahead_stars.toFixed(1)}`],
     [t("solution_count"), r.solutions],
     [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
     [t("engine"), "hashi-kit"],

@@ -1,6 +1,9 @@
 // Num.ts, hashiConstants.ts
 use crate::Board;
 use crate::{one, where_draw, Draw, DIRS, NEXT, NONE, OPP, PREV};
+// A white hint has unbounded remaining degree in Num.ts. This sentinel is
+// larger than any possible local bridge sum. White degree is never consumed.
+const WHITE_REMAIN: i32 = 1_000_000;
 #[derive(Clone, Debug)]
 pub(crate) struct Num {
     pub id: usize,
@@ -23,7 +26,7 @@ fn none(code: &'static str) -> Logic {
 impl Num {
     pub fn new(board: &Board, id: usize) -> Self {
         let n = &board.islands[id];
-        let original = n.number.unwrap_or(0) as i32;
+        let original = n.number.map_or(36, i32::from);
         let unknown = n.number.is_none();
         let adj = board.neighbors[id];
         let limits = adj.map(|j| {
@@ -52,11 +55,7 @@ impl Num {
             parent: id,
             adj,
             hands: [0; 4],
-            remain: if unknown {
-                limits.iter().sum()
-            } else {
-                original
-            },
+            remain: if unknown { WHITE_REMAIN } else { original },
             limits,
             ends,
             checked: false,
@@ -68,9 +67,7 @@ impl Num {
         } else {
             self.remain.min(2 - self.hands[d])
         };
-        if self.unknown {
-            self.remain = self.limits.iter().sum();
-        }
+
         self.ends[d] = [false; 3];
     }
     pub fn set_limit(&mut self, d: usize, r: i32) -> bool {
@@ -78,9 +75,7 @@ impl Num {
             return false;
         }
         self.limits[d] = r;
-        if self.unknown {
-            self.remain = self.limits.iter().sum();
-        }
+
         self.checked = false;
         self.ends[d][2] = false;
         if r == 0 {
@@ -148,7 +143,9 @@ impl Num {
     pub fn draw_single(&mut self, d: usize, h: i32) {
         self.hands[d] += h;
         self.limits[d] -= h;
-        self.remain -= h;
+        if !self.unknown {
+            self.remain -= h;
+        }
         self.change_end(d, h);
     }
     pub fn draw_to(&mut self, d: usize, h: i32, r: i32) {
@@ -158,7 +155,9 @@ impl Num {
         }
     }
     pub fn draw_self(&mut self, draw: Draw) {
-        self.remain -= draw.iter().sum::<i32>();
+        if !self.unknown {
+            self.remain -= draw.iter().sum::<i32>();
+        }
         for d in DIRS {
             if draw[d] > 0 {
                 self.hands[d] += draw[d];
@@ -173,7 +172,7 @@ impl Num {
     fn any_bridge(&self) -> bool {
         DIRS.iter().any(|&d| self.bridge(d))
     }
-    fn exit(&self, d: usize, add: i32) -> bool {
+    pub(crate) fn exit(&self, d: usize, add: i32) -> bool {
         (self.bridge(d) || add > 0) && !self.ends[d][add as usize]
     }
     fn existing_exit(&self) -> bool {
@@ -207,15 +206,6 @@ impl Num {
     }
     pub fn preview(&self) -> Logic {
         if self.unknown {
-            if self.any_bridge() {
-                return none("000");
-            }
-            if self.remain == 0 {
-                return none("901");
-            }
-            if self.limits.iter().filter(|&&n| n > 0).count() == 1 {
-                return Self::single(self.find(|d| self.limits[d] > 0), "1U01");
-            }
             return none("000");
         }
         let sum: i32 = self.limits.iter().sum();
@@ -458,13 +448,16 @@ impl Num {
         if self.bridge(area) || self.bridge(next) {
             return 3;
         }
-        if self.remain <= 2 || self.limits[area] < 1 || self.limits[next] < 1 {
+        if self.unknown || self.limits[area] < 1 || self.limits[next] < 1 {
             return 0;
         }
         let (o, p) = (OPP[area], PREV[area]);
         let minimum = self.remain - self.limits[o] - self.limits[p];
         if minimum > 0 {
             return 2;
+        }
+        if self.remain <= 2 {
+            return 0;
         }
         let end = |d: usize| {
             self.ends[d]

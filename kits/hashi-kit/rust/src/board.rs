@@ -1,12 +1,14 @@
-// HashiBoard.ts, ResultLog.ts
+// HashiBoard.ts, ResultLog.ts, SolveHistory.ts, ChainReasons.ts
 use crate::{
     ab, blocked,
     color_balance::{self, Move},
     cut_edges, insert,
     island::Component,
     num::Num,
+    number_reasons::reason,
     one, parity_chain, spanning_tree, Board, Bridge, Draw, DIRS, NEXT, NONE, OPP, PREV,
 };
+use serde_json::json;
 use std::rc::Rc;
 #[derive(Clone, Debug)]
 pub(crate) struct Log {
@@ -16,6 +18,9 @@ pub(crate) struct Log {
     pub draws: Vec<Draw>,
     pub branch: Option<Box<Branch>>,
     pub crossing: bool,
+    pub reasons: Option<Vec<serde_json::Value>>,
+    pub end_reads: Vec<(usize, usize, i32)>,
+    pub check_pairs_after: bool,
 }
 impl Log {
     pub fn new(
@@ -31,6 +36,9 @@ impl Log {
             draws,
             branch: None,
             crossing: false,
+            reasons: None,
+            end_reads: vec![],
+            check_pairs_after: false,
         }
     }
     pub fn local(code: &'static str, id: usize, draw: Draw) -> Self {
@@ -56,6 +64,9 @@ pub(crate) struct Solver {
     pub current: usize,
     pub error: bool,
     pub has_unknown: bool,
+    previous_trial: Option<crate::trial_order::TrialEdge>,
+    in_trial: bool,
+    odd_chains: Vec<(Vec<usize>, usize, bool)>,
     /// 1G02 notices still in force: the notified number, the direction of the gate, and the
     /// numbers (the gate and those behind it) that would be closed off.
     gates: Vec<(usize, usize, Rc<[usize]>)>,
@@ -74,6 +85,9 @@ impl Solver {
             current: 0,
             error: false,
             has_unknown,
+            previous_trial: None,
+            in_trial: false,
+            odd_chains: vec![],
             gates: vec![],
         }
     }
@@ -86,13 +100,6 @@ impl Solver {
         let active = self.islands.iter().filter(|i| !i.active.is_empty()).count();
         if self.error {
             "ERR"
-        } else if self.has_unknown
-            && self.nums.iter().any(|n| {
-                (n.unknown && n.remain == 0 && n.hands == [0; 4])
-                    || (!n.unknown && n.remain > n.limits.iter().sum())
-            })
-        {
-            "901"
         } else if active > 0 {
             if active < total {
                 "902"
@@ -288,67 +295,7 @@ impl Solver {
             self.stack.push(to);
         }
     }
-    // Mixed boards keep both ends of each capacity in sync. A free island's
-    // remaining capacity can reach zero even when no bridge has been added.
-    fn reduce_mixed_limit(&mut self, id: usize, d: usize, max: i32) {
-        let was_open = self.nums[id].remain > 0;
-        if self.nums[id].set_limit(d, max) {
-            self.stack.push(id);
-            if was_open && self.nums[id].remain == 0 {
-                self.inactivate(id);
-            }
-        }
-    }
-    fn draw_mixed(&mut self, id: usize, draw: Draw) {
-        if DIRS
-            .iter()
-            .any(|&d| draw[d] < 0 || draw[d] > self.nums[id].limits[d])
-            || draw.iter().sum::<i32>() > self.nums[id].remain
-        {
-            self.error = true;
-            return;
-        }
-        let mut changed = vec![id];
-        for d in DIRS {
-            let h = draw[d];
-            if h == 0 {
-                continue;
-            }
-            let to = self.nums[id].adj[d];
-            self.nums[id].draw_single(d, h);
-            self.nums[to].draw_single(OPP[d], h);
-            self.merge(self.nums[id].parent, self.nums[to].parent);
-            changed.push(to);
-            for (target, dir) in self.crossing_limits(id, d) {
-                let other = self.nums[target].adj[dir];
-                if other != NONE {
-                    self.set_pair(target, other, dir, 0);
-                }
-            }
-        }
-        for &n in &changed {
-            if self.nums[n].remain == 0 && self.islands[self.nums[n].parent].active.contains(&n) {
-                self.inactivate(n);
-            }
-            for d in DIRS {
-                let to = self.nums[n].adj[d];
-                if to != NONE {
-                    let max = self.nums[n]
-                        .remain
-                        .min(self.nums[to].remain)
-                        .min(self.nums[n].limits[d])
-                        .min(self.nums[to].limits[OPP[d]]);
-                    self.set_pair(n, to, d, max);
-                }
-            }
-        }
-        self.stack.extend(changed);
-    }
     pub fn draw(&mut self, id: usize, draw: Draw) {
-        if self.has_unknown {
-            self.draw_mixed(id, draw);
-            return;
-        }
         self.nums[id].draw_self(draw);
         let r = self.nums[id].remain;
         for d in DIRS {
@@ -359,10 +306,6 @@ impl Solver {
         }
     }
     pub fn draw_one(&mut self, id: usize, hon: i32, dir: usize) {
-        if self.has_unknown {
-            self.draw_mixed(id, one(dir, hon));
-            return;
-        }
         self.nums[id].draw_single(dir, hon);
         let r = self.nums[id].remain;
         self.line(id, r, hon, dir);
@@ -374,27 +317,24 @@ impl Solver {
         }
     }
     pub fn set_pair(&mut self, a: usize, b: usize, d: usize, max: i32) {
-        if self.has_unknown {
-            self.reduce_mixed_limit(a, d, max);
-            self.reduce_mixed_limit(b, OPP[d], max);
-        } else {
-            self.nums[a].set_limit(d, max);
-            self.nums[b].set_limit(OPP[d], max);
-        }
+        self.nums[a].set_limit(d, max);
+        self.nums[b].set_limit(OPP[d], max);
     }
     pub fn limit_dead_ends(&mut self) {
-        for (from, to, dir) in cut_edges::dead_end_pairs(&self.nums) {
-            if self.nums[from].limits[dir] < 2 || self.nums[to].limits[OPP[dir]] < 2 {
+        if self.in_trial {
+            if let Some(log) = self.logs.last_mut() {
+                log.check_pairs_after = true;
+            }
+        }
+        for (from, to, dir, max) in cut_edges::dead_end_pairs(&self.nums) {
+            if self.nums[from].limits[dir] <= max || self.nums[to].limits[OPP[dir]] <= max {
                 continue;
             }
-            self.set_pair(from, to, dir, 1);
+            self.set_pair(from, to, dir, max);
             self.stack.extend([from, to]);
         }
     }
     pub fn update_pair(&mut self, a: usize, b: usize, dir: usize) -> bool {
-        if self.nums[a].unknown || self.nums[b].unknown {
-            return false;
-        }
         let back = OPP[dir];
         let limit = self.nums[a].limits[dir].min(self.nums[b].limits[back]);
         let ra = self.nums[a].remain;
@@ -410,13 +350,24 @@ impl Solver {
             if !isl.checked && (!self.has_unknown || isl.members.len() < self.nums.len()) {
                 let active = isl.active.clone();
                 let members = isl.members.clone();
-                if active.len() == 1 && members.len() > 1 {
+                let active_reason = reason(
+                    "activeHints",
+                    json!([active.len()]),
+                    json!({"blue":members.iter().filter(|m|!active.contains(m)).collect::<Vec<_>>(),"orange":active}),
+                );
+                if active.len() == 1 && members.len() > 1 && !self.nums[active[0]].unknown {
                     let id = active[0];
                     let r = self.nums[id].remain;
                     if self.nums[id].set_end() {
                         result = true;
-                        self.logs
-                            .push(Log::new("1I11", members, vec![id], vec![[0; 4]]));
+                        let mut log = Log::new("1I11", members, vec![id], vec![[0; 4]]);
+                        log.reasons = (!self.in_trial).then(|| {
+                            vec![
+                                active_reason.clone(),
+                                reason("onlyExit", json!([r]), json!({"orange":[id]})),
+                            ]
+                        });
+                        self.logs.push(log);
                     }
                     self.stack.push(id);
                     let mut targets = vec![];
@@ -434,16 +385,29 @@ impl Solver {
                         }
                     }
                     if !targets.is_empty() {
-                        self.logs
-                            .push(Log::new("1I12", vec![id], targets, vec![[0; 4]]));
+                        let mut log = Log::new("1I12", vec![id], targets, vec![[0; 4]]);
+                        log.reasons = (!self.in_trial).then(||vec![active_reason,reason("notifyEnd",json!([r]),json!({"orange":[id],"blue":log.targets,"candidates":log.targets.iter().map(|&x|[x,id]).collect::<Vec<_>>()}))]);
+                        self.logs.push(log);
                     }
                 } else if active.len() == 2 && members.len() > 2 {
                     let (a, b) = (active[0], active[1]);
                     if let Some(d) = self.nums[a].adj.iter().position(|&id| id == b) {
+                        let before = [self.nums[a].clone(), self.nums[b].clone()];
                         if self.update_pair(a, b, d) {
                             self.stack.extend([a, b]);
-                            self.logs
-                                .push(Log::new("1I21", members, active, vec![[0; 4]]));
+                            let mut reasons = vec![active_reason];
+                            for (n, m, side) in [(0, 1, d), (1, 0, OPP[d])] {
+                                let count = before[m].remain;
+                                if (0..=2).contains(&count)
+                                    && !before[n].ends[side][count as usize]
+                                    && self.nums[before[n].id].ends[side][count as usize]
+                                {
+                                    reasons.push(reason("pairEnd",json!([count]),json!({"blue":[before[n].id],"orange":[before[m].id],"candidates":[[a,b]]})));
+                                }
+                            }
+                            let mut log = Log::new("1I21", members, active, vec![[0; 4]]);
+                            log.reasons = (!self.in_trial).then_some(reasons);
+                            self.logs.push(log);
                             result = true;
                         }
                     }
@@ -453,22 +417,70 @@ impl Solver {
         }
         result
     }
+    pub fn chain_ends(&self, gate: bool) -> Vec<usize> {
+        let mut ends = vec![];
+        let mut budget = None;
+        for (path, size, whole) in &self.odd_chains {
+            let island = self.nums[path[0]].parent;
+            if self.islands[island].members.len() != *size
+                || !path.iter().all(|&id| self.nums[id].remain == 1)
+            {
+                continue;
+            }
+            if !whole {
+                if gate {
+                    continue;
+                }
+                let upper =
+                    budget.get_or_insert_with(|| cut_edges::island_budgets(&self.nums, false));
+                let through = self.nums.iter().any(|n| {
+                    n.parent == island
+                        && !path.contains(&n.id)
+                        && DIRS.into_iter().any(|d| {
+                            if n.limits[d] == 0 {
+                                return false;
+                            }
+                            let e = color_balance::edge(&self.nums, n.id, d);
+                            e.limit > 0
+                                && self.nums[e.to].parent != island
+                                && upper[self.nums[e.to].parent] >= 2
+                        })
+                });
+                if through {
+                    continue;
+                }
+            }
+            insert(&mut ends, island);
+        }
+        ends
+    }
     pub fn cut(&mut self, mode: i32) -> bool {
-        let Some(e) = cut_edges::cuts(&self.nums, mode).first().copied() else {
+        let ends = if mode == 1 {
+            self.chain_ends(false)
+        } else {
+            vec![]
+        };
+        let Some(e) = cut_edges::cuts_with_ends(&self.nums, mode, &ends)
+            .first()
+            .copied()
+        else {
             return false;
         };
+        let reasons = cut_edges::cut_reasons(&self.nums, mode, e, &ends);
         let draw = one(e.dir, 1);
         self.draw(e.from, draw);
         for id in [e.from, e.to] {
             self.nums[id].checked = false;
             self.stack.push(id);
         }
-        self.logs.push(Log::new(
+        let mut log = Log::new(
             if mode == 0 { "1G00" } else { "1G01" },
             vec![e.from, e.to],
             vec![e.from],
             vec![draw],
-        ));
+        );
+        log.reasons = Some(reasons);
+        self.logs.push(log);
         true
     }
     pub fn cut_end(&mut self) -> bool {
@@ -476,7 +488,7 @@ impl Solver {
             count,
             targets: ts,
             checked,
-        }) = cut_edges::cut_ends(&self.nums)
+        }) = cut_edges::cut_ends(&self.nums, &self.chain_ends(true))
         else {
             return false;
         };
@@ -493,26 +505,70 @@ impl Solver {
         }
         self.stack.extend(&targets);
         let draws = vec![[0; 4]; targets.len()];
-        self.logs.push(Log::new("1G02", checked, targets, draws));
+        let gate = checked[0];
+        let candidates = targets.iter().map(|&id| [id, gate]).collect::<Vec<_>>();
+        let reasons = vec![
+            reason(
+                "rear",
+                json!([]),
+                json!({"blue":&checked[1..],"orange":[gate]}),
+            ),
+            reason(
+                "gate",
+                json!([count]),
+                json!({"orange":[gate],"candidates":candidates}),
+            ),
+            reason(
+                "notifyEnd",
+                json!([count]),
+                json!({"blue":targets,"candidates":candidates}),
+            ),
+        ];
+        let mut log = Log::new("1G02", checked, targets, draws);
+        log.reasons = Some(reasons);
+        self.logs.push(log);
         true
     }
     pub fn one_edge(&mut self) -> bool {
         if self.has_unknown {
             return false;
         }
-        let Some((e, checked, total, add)) = cut_edges::one_edge(&self.nums) else {
+        let Some(cut_edges::OneCut {
+            edge: e,
+            checked,
+            region,
+            total,
+            add,
+        }) = cut_edges::one_edge(&self.nums)
+        else {
             return false;
         };
         let code = if total == 1 { "1G05" } else { "1G06" };
-        if add != 0 {
+        let reasons = vec![
+            reason(
+                "cutSum",
+                json!([region.iter().map(|&id| self.nums[id].original).sum::<i32>()]),
+                json!({"blue":region,"candidates":[[e.from,e.to]]}),
+            ),
+            reason(
+                "parityOne",
+                json!([total, total - add]),
+                if add > 0 {
+                    json!({"forced":[[e.from,e.to]]})
+                } else {
+                    json!({"blocked":[[e.from,e.to]]})
+                },
+            ),
+        ];
+        let mut log = if add != 0 {
             let draw = one(e.dir, add);
             self.draw(e.from, draw);
-            self.logs
-                .push(Log::new(code, checked, vec![e.from], vec![draw]));
+            Log::new(code, checked, vec![e.from], vec![draw])
         } else {
-            self.logs
-                .push(Log::new(code, checked, vec![e.from, e.to], blocked(e.dir)));
-        }
+            Log::new(code, checked, vec![e.from, e.to], blocked(e.dir))
+        };
+        log.reasons = Some(reasons);
+        self.logs.push(log);
         self.set_pair(e.from, e.to, e.dir, 0);
         self.stack.extend([e.from, e.to]);
         true
@@ -521,27 +577,163 @@ impl Solver {
         if self.has_unknown {
             return false;
         }
-        let Some((e, checked)) = cut_edges::two_edge(&self.nums) else {
+        let Some(cut_edges::TwoCut {
+            edge: e,
+            other,
+            checked,
+            region,
+            extra,
+        }) = cut_edges::two_edge(&self.nums)
+        else {
             return false;
         };
+        if let Some(extra) = extra {
+            let pairs = extra.bounds.map(|(e, _, _, _)| [e.from, e.to]);
+            let sum = region.iter().map(|&id| self.nums[id].remain).sum::<i32>();
+            let mut reasons = vec![reason(
+                "cutOptions",
+                json!([sum, extra.bounds[0].3, extra.bounds[1].3]),
+                json!({"blue":region,"candidates":pairs}),
+            )];
+            reasons.extend(extra.rejected);
+            let mut targets = vec![];
+            let mut draws = vec![];
+            for (e, min, max, limit) in extra.bounds {
+                if min == 0 && max == limit {
+                    continue;
+                }
+                if min > 0 {
+                    let draw = one(e.dir, min);
+                    self.draw(e.from, draw);
+                    targets.push(e.from);
+                    draws.push(draw);
+                } else {
+                    targets.extend([e.from, e.to]);
+                    draws.extend(if max == 0 {
+                        blocked(e.dir)
+                    } else {
+                        vec![[0; 4]; 2]
+                    });
+                }
+                self.set_pair(e.from, e.to, e.dir, max - min);
+                for id in [e.from, e.to] {
+                    self.nums[id].checked = false;
+                    self.stack.push(id);
+                }
+                reasons.push(reason(
+                    "cutBound",
+                    json!([min, max]),
+                    if min > 0 {
+                        json!({"forced":[[e.from,e.to]]})
+                    } else if max > 0 {
+                        json!({"candidates":[[e.from,e.to]]})
+                    } else {
+                        json!({"blocked":[[e.from,e.to]]})
+                    },
+                ));
+            }
+            let mut log = Log::new("1G15", checked, targets, draws);
+            log.reasons = Some(reasons);
+            self.logs.push(log);
+            return true;
+        }
+        let reasons = vec![
+            reason(
+                "parityTwo",
+                json!([region.iter().map(|&id| self.nums[id].remain).sum::<i32>()]),
+                json!({"blue":region,"candidates":[[e.from,e.to],[other.from,other.to]]}),
+            ),
+            reason(
+                "smaller",
+                json!([]),
+                json!({"candidates":[[other.from,other.to]]}),
+            ),
+            reason("add", json!([1]), json!({"forced":[[e.from,e.to]]})),
+        ];
         let draw = one(e.dir, 1);
         self.draw(e.from, draw);
         self.stack.extend([e.from, e.to]);
-        self.logs
-            .push(Log::new("1G03", checked, vec![e.from], vec![draw]));
+        let mut log = Log::new("1G03", checked, vec![e.from], vec![draw]);
+        log.reasons = Some(reasons);
+        self.logs.push(log);
+        true
+    }
+    pub fn gate_move(&mut self, single: bool) -> bool {
+        let m = if single {
+            cut_edges::single_gate(&self.nums)
+        } else {
+            cut_edges::exit_pair(&self.nums)
+        };
+        let Some(m) = m else {
+            return false;
+        };
+        let (targets, draws, code) = if m.draw {
+            let draw = one(m.dir, 1);
+            self.draw(m.from, draw);
+            (vec![m.from], vec![draw], "1G12")
+        } else {
+            let pair = self.nums[m.from].hands[m.dir] > 0 || m.max > 0;
+            self.set_pair(m.from, m.to, m.dir, m.max);
+            let draws = if pair {
+                vec![[0; 4]; if single { 2 } else { 1 }]
+            } else {
+                blocked(m.dir)
+            };
+            (
+                vec![m.from, m.to],
+                draws,
+                if single { "1G13" } else { "1G07" },
+            )
+        };
+        self.stack.extend([m.from, m.to]);
+        let mut log = Log::new(code, m.checked, targets, draws);
+        log.reasons = Some(m.reasons);
+        self.logs.push(log);
+        true
+    }
+    pub fn route_capacity(&mut self) -> bool {
+        let Some(m) =
+            crate::route_capacity::route_capacity(&self.nums, &self.chain_ends(false), None)
+        else {
+            return false;
+        };
+        let e = m.edge;
+        let (code, targets, draws) = if m.draw {
+            let draw = one(e.dir, 1);
+            self.draw(e.a, draw);
+            (
+                if m.extended { "1G14" } else { "1G10" },
+                vec![e.a],
+                vec![draw],
+            )
+        } else {
+            let draws = if self.nums[e.a].hands[e.dir] > 0 {
+                vec![[0; 4]]
+            } else {
+                blocked(e.dir)
+            };
+            self.set_pair(e.a, e.b, e.dir, 0);
+            ("1G11", vec![e.a, e.b], draws)
+        };
+        for id in [e.a, e.b] {
+            self.nums[id].checked = false;
+            self.stack.push(id);
+        }
+        let mut log = Log::new(code, m.checked, targets, draws);
+        log.reasons = Some(m.reasons);
+        self.logs.push(log);
         true
     }
     pub fn tree(&mut self) -> bool {
         if self.has_unknown {
             return false;
         }
-        let changes = spanning_tree::limits(&self.nums);
-        if changes.is_empty() {
+        let Some(plan) = spanning_tree::plan(&self.nums) else {
             return false;
-        }
+        };
         let mut targets = vec![];
         let mut draws = vec![];
-        for (a, b, d, max) in changes {
+        for (a, b, d, max) in plan.changes {
             self.set_pair(a, b, d, max);
             targets.extend([a, b]);
             draws.extend(if max == 0 {
@@ -561,23 +753,124 @@ impl Solver {
             .filter(|n| n.remain > 0)
             .map(|n| n.id)
             .collect();
-        self.logs.push(Log::new("1G04", checked, targets, draws));
+        let mut log = Log::new(
+            if plan.reserve { "1G17" } else { "1G04" },
+            checked,
+            targets,
+            draws,
+        );
+        log.reasons = Some(plan.reasons);
+        self.logs.push(log);
+        true
+    }
+    pub fn three_edge(&mut self) -> bool {
+        let Some(m) = crate::three_edge_cut::three_edge(&self.nums) else {
+            return false;
+        };
+        self.set_pair(m.from, m.to, m.dir, m.max);
+        for id in [m.from, m.to] {
+            self.nums[id].checked = false;
+            self.stack.push(id);
+        }
+        let mut log = Log::new(
+            "1G18",
+            m.checked,
+            vec![m.from, m.to],
+            if m.max == 0 {
+                blocked(m.dir)
+            } else {
+                vec![[0; 4]; 2]
+            },
+        );
+        log.reasons = Some(m.reasons);
+        self.logs.push(log);
+        true
+    }
+    pub fn loop_capacity(&mut self) -> bool {
+        let Some(m) = crate::route_capacity::loop_capacity(&self.nums) else {
+            return false;
+        };
+        let e = m.edge;
+        let draw = one(e.dir, 1);
+        self.draw(e.a, draw);
+        for id in [e.a, e.b] {
+            self.nums[id].checked = false;
+            self.stack.push(id);
+        }
+        let mut log = Log::new("1G16", m.checked, vec![e.a], vec![draw]);
+        log.reasons = Some(m.reasons);
+        self.logs.push(log);
+        true
+    }
+    pub fn crossing_tree(&mut self) -> bool {
+        let Some(plan) = spanning_tree::crossing_tree(&self.nums) else {
+            return false;
+        };
+        let mut targets = vec![];
+        let mut draws = vec![];
+        for e in plan.edges {
+            let draw = one(e.dir, 1);
+            self.draw(e.a, draw);
+            targets.push(e.a);
+            draws.push(draw);
+            for id in [e.a, e.b] {
+                self.nums[id].checked = false;
+                self.stack.push(id);
+            }
+        }
+        let mut log = Log::new(
+            if plan.cycles > 0 { "1G09" } else { "1G08" },
+            (0..self.nums.len()).collect(),
+            targets,
+            draws,
+        );
+        log.reasons = Some(plan.reasons);
+        self.logs.push(log);
         true
     }
     pub fn parity(&mut self) -> bool {
-        if self.has_unknown {
-            return false;
-        }
         for isl in &self.islands {
             if isl.members.len() == self.nums.len() {
                 continue;
             }
-            let Some(path) = parity_chain::path(&self.nums, &isl.active) else {
+            if isl.active.len() < 3 {
+                continue;
+            }
+            let whole = if isl.members.iter().any(|&id| self.nums[id].unknown) {
+                None
+            } else {
+                parity_chain::path(&self.nums, &isl.active)
+            };
+            let Some(path) = whole
+                .clone()
+                .or_else(|| parity_chain::partial(&self.nums, &isl.members))
+            else {
                 continue;
             };
+            let outside = whole.is_none().then(|| {
+                isl.active
+                    .iter()
+                    .copied()
+                    .filter(|id| !path.contains(id))
+                    .collect::<Vec<_>>()
+            });
+            let ends = [path[0], *path.last().unwrap()];
+            let mut reasons = vec![reason(
+                "path",
+                json!([path.len()]),
+                json!({"blue":path,"orange":ends,"candidates":path.windows(2).collect::<Vec<_>>()}),
+            )];
+            if let Some(outside) = &outside {
+                reasons.push(reason(
+                    "partial",
+                    json!([]),
+                    json!({"blue":path,"orange":outside}),
+                ));
+            }
             if path.len() % 2 == 1 {
                 let mut targets = vec![];
-                for id in [path[0], *path.last().unwrap()] {
+                let mut candidates = vec![];
+                for id in ends {
                     for dir in DIRS {
                         if self.nums[id].limits[dir] == 0 {
                             continue;
@@ -589,6 +882,7 @@ impl Solver {
                         }
                         if self.nums[to].set_end_dir(OPP[dir], 1) {
                             insert(&mut targets, to);
+                            candidates.push([id, to]);
                         }
                     }
                 }
@@ -597,7 +891,32 @@ impl Solver {
                 }
                 self.stack.extend(&targets);
                 let draws = vec![[0; 4]; targets.len()];
-                self.logs.push(Log::new("1I31", path, targets, draws));
+                reasons.push(reason("odd", json!([]), json!({"orange":ends})));
+                reasons.push(reason(
+                    "notifyEnd",
+                    json!([1]),
+                    json!({"blue":targets,"candidates":candidates}),
+                ));
+                self.odd_chains
+                    .push((path.clone(), isl.members.len(), whole.is_some()));
+                let mut log = Log::new("1I31", path, targets, draws);
+                if let Some(outside) = outside {
+                    for id in outside {
+                        let n = &self.nums[id];
+                        for d in DIRS {
+                            let to = n.adj[d];
+                            if to == NONE || self.nums[to].parent == n.parent {
+                                continue;
+                            }
+                            let max = color_balance::edge(&self.nums, id, d).limit;
+                            for add in 1..=max {
+                                log.end_reads.push((id, d, add));
+                            }
+                        }
+                    }
+                }
+                log.reasons = Some(reasons);
+                self.logs.push(log);
             } else {
                 let from = path[1];
                 let to = path[2];
@@ -608,8 +927,11 @@ impl Solver {
                 let draw = one(dir, 1);
                 self.draw(from, draw);
                 self.stack.extend([from, to]);
-                self.logs
-                    .push(Log::new("1I32", path, vec![from], vec![draw]));
+                reasons.push(reason("even",json!([]),json!({"orange":ends,"blocked":[[path[0],path[1]],[path[path.len()-1],path[path.len()-2]]]})));
+                reasons.push(reason("add", json!([1]), json!({"forced":[[from,to]]})));
+                let mut log = Log::new("1I32", path, vec![from], vec![draw]);
+                log.reasons = Some(reasons);
+                self.logs.push(log);
             }
             return true;
         }
@@ -645,6 +967,7 @@ impl Solver {
             );
         }
         log.crossing = m.crossing;
+        log.reasons = Some(m.reasons);
         for id in [e.from, e.to] {
             self.nums[id].checked = false;
             self.stack.push(id);
@@ -665,13 +988,23 @@ impl Solver {
         color_balance::island_balance(&self.nums).is_some_and(|m| self.apply_balance(m, 1))
     }
     pub fn ab(&mut self) -> bool {
-        if self.has_unknown {
-            return false;
-        }
         ab::balance(&self.nums).is_some_and(|(m, k)| self.apply_balance(m, k))
     }
-    fn find_chain(&self, id: usize, area: usize) -> Option<Vec<usize>> {
+    fn find_chain(
+        &self,
+        id: usize,
+        area: usize,
+        graph: Option<&crate::diagonal_ab::Diagonal<'_>>,
+    ) -> Option<(Vec<usize>, Option<Vec<serde_json::Value>>)> {
         let next = NEXT[area];
+        if let Some(graph) = graph {
+            let adj = self.nums[id].adj;
+            if let Some(support) = graph.conflict([id, adj[area]], [id, adj[next]]) {
+                if support.iter().any(|row| row["kind"] == "diagonalAB") {
+                    return Some((vec![id], Some(support)));
+                }
+            }
+        }
         let candidates = self.board.crossings(id, area, next);
         if candidates.is_empty() {
             return None;
@@ -681,11 +1014,15 @@ impl Solver {
                 continue;
             }
             match self.nums[other].min1(OPP[area]) {
-                2 | 3 => return Some(vec![other, id]),
+                2 | 3 => {
+                    if graph.is_none() {
+                        return Some((vec![other, id], None));
+                    }
+                }
                 1 => {
-                    if let Some(mut chain) = self.find_chain(other, area) {
+                    if let Some((mut chain, support)) = self.find_chain(other, area, graph) {
                         chain.push(id);
-                        return Some(chain);
+                        return Some((chain, support));
                     }
                 }
                 _ => {}
@@ -694,12 +1031,28 @@ impl Solver {
         None
     }
     pub fn chain(&mut self) -> bool {
-        if self.has_unknown {
-            return false;
-        }
+        self.minimum_chain(false)
+    }
+    pub fn ab_chain(&mut self) -> bool {
+        self.minimum_chain(true)
+    }
+    fn minimum_chain(&mut self, ab: bool) -> bool {
+        let source = if ab { self.nums.clone() } else { vec![] };
+        let graph = if ab {
+            let Some(g) = crate::diagonal_ab::Diagonal::new(&source, &ab::adjacency(&source))
+            else {
+                return false;
+            };
+            Some(g)
+        } else {
+            None
+        };
         for _ in 0..self.nums.len() {
             let id = self.current;
             self.current = (id + 1) % self.nums.len();
+            if self.nums[id].unknown || self.nums[id].remain <= 2 {
+                continue;
+            }
             for area in DIRS {
                 let n = &self.nums[id];
                 if n.limits[OPP[area]] == 0 && n.limits[PREV[area]] == 0 {
@@ -712,13 +1065,88 @@ impl Solver {
                 if !draw.iter().any(|&d| d > 0) {
                     continue;
                 }
-                let Some(mut chain) = self.find_chain(id, area) else {
+                let Some((chain, support)) = self.find_chain(id, area, graph.as_ref()) else {
                     continue;
                 };
+                let mut log = Log::new(
+                    "1M00",
+                    chain.iter().rev().copied().collect(),
+                    vec![id],
+                    vec![draw],
+                );
+                let mut reasons = support.clone().unwrap_or_default();
+                for row in &reasons {
+                    for key in ["blue", "orange", "candidates", "blocked"] {
+                        if let Some(values) = row[key].as_array() {
+                            for v in values {
+                                if let Some(ids) = v.as_array() {
+                                    for id in ids {
+                                        insert(&mut log.checked, id.as_u64().unwrap() as usize);
+                                    }
+                                } else {
+                                    insert(&mut log.checked, v.as_u64().unwrap() as usize);
+                                }
+                            }
+                        }
+                    }
+                }
+                log.crossing = reasons.iter().any(|r| r["kind"] == "exclusive");
+                let forward = [area, NEXT[area]];
+                let back = [OPP[area], PREV[area]];
+                for (i, &node) in chain.iter().enumerate() {
+                    let n = &self.nums[node];
+                    let lines = |dirs: [usize; 2]| {
+                        dirs.into_iter()
+                            .filter(|&d| n.limits[d] > 0 || n.hands[d] > 0)
+                            .map(|d| [node, n.adj[d]])
+                            .collect::<Vec<_>>()
+                    };
+                    let maximum = n.limits[forward[0]].max(n.limits[forward[1]]);
+                    if i == 0 && support.is_none() {
+                        let drawn = back.iter().any(|&d| n.hands[d] > 0);
+                        let minimum = n.remain - n.limits[forward[0]] - n.limits[forward[1]];
+                        if !drawn && minimum <= 0 {
+                            for dir in DIRS {
+                                if n.adj[dir] == NONE || (back.contains(&dir) && n.limits[dir] > 0)
+                                {
+                                    continue;
+                                }
+                                if let Some(add) = n.ends[dir].iter().position(|&v| v) {
+                                    log.end_reads.push((node, dir, add as i32));
+                                }
+                            }
+                        }
+                        reasons.push(reason(
+                            "diagonal",
+                            json!([drawn, minimum]),
+                            json!({"blue":[node],"candidates":lines(back)}),
+                        ));
+                    } else if i < chain.len() - 1 {
+                        reasons.push(reason("relay",json!([n.remain,maximum]),json!({"orange":[node],"blocked":lines(forward),"candidates":lines(back)})));
+                    } else {
+                        reasons.push(reason(
+                            "diagonalLimit",
+                            json!([n.remain, maximum]),
+                            json!({"blue":[node],"candidates":lines(forward)}),
+                        ));
+                        for d in back {
+                            if draw[d] > 0 {
+                                reasons.push(reason(
+                                    "add",
+                                    json!([draw[d]]),
+                                    json!({"forced":[[node,n.adj[d]]]}),
+                                ));
+                            }
+                        }
+                    }
+                }
                 self.draw(id, draw);
-                chain.reverse();
-                self.logs
-                    .push(Log::new("1M00", chain, vec![id], vec![draw]));
+                if ab && self.stack.is_empty() {
+                    self.nums[id].checked = false;
+                    self.stack.push(id);
+                }
+                log.reasons = Some(reasons);
+                self.logs.push(log);
                 return true;
             }
         }
@@ -790,9 +1218,38 @@ impl Solver {
                         if !first.contains(&id) {
                             continue;
                         }
-                        let Some(reason) = self.pinch_conflict(id, along, side) else {
+                        let Some(ids) = self.pinch_conflict(id, along, side) else {
                             continue;
                         };
+                        let middle = &self.nums[id];
+                        let blocked_edges = [[id, middle.adj[along]], [id, middle.adj[back]]];
+                        let reasons = vec![
+                            reason(
+                                "pinch",
+                                json!([
+                                    a.remain - a.limits[back] - a.limits[across],
+                                    b.remain - b.limits[along] - b.limits[across]
+                                ]),
+                                json!({"blocked":[[from,to]],"candidates":[[from,a.adj[side]],[to,b.adj[side]]]}),
+                            ),
+                            if ids.len() == 1 {
+                                reason(
+                                    "pinched",
+                                    json!([
+                                        middle.remain,
+                                        middle.limits[side] + middle.limits[across]
+                                    ]),
+                                    json!({"orange":ids,"blocked":blocked_edges}),
+                                )
+                            } else {
+                                reason(
+                                    "isolated",
+                                    json!([]),
+                                    json!({"orange":ids,"blocked":blocked_edges,"candidates":[[id,ids[1]]]}),
+                                )
+                            },
+                            reason("add", json!([1]), json!({"forced":[[from,to]]})),
+                        ];
                         let draw = one(along, 1);
                         self.draw(from, draw);
                         for end in [from, to] {
@@ -800,9 +1257,10 @@ impl Solver {
                             self.stack.push(end);
                         }
                         let mut checked = vec![from, to];
-                        checked.extend(reason);
-                        self.logs
-                            .push(Log::new("1W00", checked, vec![from], vec![draw]));
+                        checked.extend(ids);
+                        let mut log = Log::new("1W00", checked, vec![from], vec![draw]);
+                        log.reasons = Some(reasons);
+                        self.logs.push(log);
                         return true;
                     }
                 }
@@ -810,77 +1268,55 @@ impl Solver {
         }
         false
     }
-    // End markers can survive a component merge. On a mixed board, an
-    // apparent dead end may now connect the last two components. Check local
-    // assignments that would refute such a deduction against the current
-    // bridge capacities and connectivity before using it.
     pub fn preview(&self, id: usize) -> crate::num::Logic {
-        let n = &self.nums[id];
-        let mut proposed = n.preview();
-        // "Isolated" is wrong when the number can join every island at once.
+        let proposed = self.nums[id].preview();
         if proposed.1.starts_with('9') && proposed.1 != "901" && self.can_join_all(id) {
-            proposed = ([0; 4], "000");
+            ([0; 4], "000")
+        } else {
+            proposed
         }
-        if !self.has_unknown || n.unknown || n.remain == 0 {
-            return proposed;
-        }
-        let (draw, code) = proposed;
-        if !code.starts_with('1') && !code.starts_with('9') {
-            return proposed;
-        }
-        let slack = n.limits.iter().sum::<i32>() - n.remain;
-        if slack < 0 {
-            return ([0; 4], "901");
-        }
-        let minimum = n.limits.map(|limit| (limit - slack).max(0));
-        if code.starts_with('1') && DIRS.iter().all(|&d| draw[d] <= minimum[d]) {
-            return proposed;
-        }
-        for a in 0..=n.limits[0] {
-            for b in 0..=n.limits[1] {
-                for c in 0..=n.limits[2] {
-                    let d = n.remain - a - b - c;
-                    if !(0..=n.limits[3]).contains(&d) {
-                        continue;
-                    }
-                    let assignment = [a, b, c, d];
-                    if code.starts_with('1') && DIRS.iter().all(|&i| assignment[i] >= draw[i]) {
-                        continue;
-                    }
-                    let mut copy = self.snapshot();
-                    copy.draw_mixed(id, assignment);
-                    if !copy.error && !copy.result().starts_with('9') && copy.possibly_connected() {
-                        return if minimum.contains(&1) || minimum.contains(&2) {
-                            (minimum, "1B00")
-                        } else {
-                            ([0; 4], "000")
-                        };
-                    }
-                }
-            }
-        }
-        proposed
     }
-    fn possibly_connected(&self) -> bool {
-        if self.nums.is_empty() {
-            return true;
-        }
-        let mut seen = vec![false; self.nums.len()];
-        seen[0] = true;
-        let mut reached = vec![0];
-        let mut i = 0;
-        while i < reached.len() {
-            let n = &self.nums[reached[i]];
-            i += 1;
-            for d in DIRS {
-                let to = n.adj[d];
-                if to != NONE && !seen[to] && (n.hands[d] > 0 || n.limits[d] > 0) {
-                    seen[to] = true;
-                    reached.push(to);
-                }
+    pub fn inactivate_white_exits(&mut self) {
+        for n in &self.nums {
+            if !n.unknown {
+                continue;
+            }
+            let external = DIRS.into_iter().any(|d| {
+                n.adj[d] != NONE
+                    && self.nums[n.adj[d]].parent != n.parent
+                    && color_balance::edge(&self.nums, n.id, d).limit > 0
+            });
+            if !external && self.islands[n.parent].active.contains(&n.id) {
+                self.islands[n.parent].inactivate(n.id);
             }
         }
-        reached.len() == self.nums.len()
+    }
+    pub fn apply_white(&mut self, m: crate::white_hints::Change) {
+        let e = m.edge;
+        let (code, targets, draws) = if m.add > 0 {
+            let draw = one(e.dir, m.add);
+            self.draw(e.a, draw);
+            (m.code, vec![e.a], vec![draw])
+        } else {
+            (
+                if m.max > 0 && m.code == "1H00" {
+                    "1H05"
+                } else {
+                    m.code
+                },
+                vec![e.a, e.b],
+                if m.max > 0 {
+                    vec![[0; 4]]
+                } else {
+                    blocked(e.dir)
+                },
+            )
+        };
+        let limit = m.max - self.nums[e.a].hands[e.dir];
+        self.set_pair(e.a, e.b, e.dir, limit);
+        let mut log = Log::new(code, m.checked, targets, draws);
+        log.reasons = m.reasons;
+        self.logs.push(log);
     }
     fn logic_solve(&mut self) -> &'static str {
         self.limit_dead_ends();
@@ -902,14 +1338,11 @@ impl Solver {
                     self.nums[id].checked = true;
                     continue;
                 }
-                self.logs.push(Log::local(code, id, draw));
-                if self.has_unknown {
-                    self.draw_mixed(id, draw);
-                    if self.error {
-                        return "ERR";
-                    }
-                    continue;
-                }
+                self.logs.push(crate::number_reasons::number_log(
+                    &self.nums[id],
+                    draw,
+                    code,
+                ));
                 // The origin is marked checked before notifying the other ends.
                 self.nums[id].draw_self(draw);
                 self.nums[id].checked = true;
@@ -942,12 +1375,17 @@ impl Solver {
             current: self.current,
             error: self.error,
             has_unknown: self.has_unknown,
+            previous_trial: self.previous_trial,
+            in_trial: self.in_trial,
+            odd_chains: self.odd_chains.clone(),
             gates: self.gates.clone(),
         }
     }
     fn trial_copy(&mut self) -> Self {
         let mut trial = self.snapshot();
         trial.stack = std::mem::take(&mut self.stack);
+        trial.previous_trial = None;
+        trial.in_trial = true;
         trial
     }
     fn return_trial(&mut self, trial: &mut Self) {
@@ -978,23 +1416,45 @@ impl Solver {
             .collect()
     }
     pub fn trial_solve(&mut self, depth: u32, max_depth: u32) -> bool {
-        let mut id = self.current;
-        for _ in 0..self.nums.len() {
-            if self.nums[id].remain > 0 {
-                for d in [0, 1] {
-                    if self.nums[id].limits[d] > 0 && self.try_dir(depth, max_depth, id, d) {
-                        return true;
-                    }
-                    if self.error {
-                        return false;
-                    }
+        use crate::trial_order::{self, TrialEdge};
+        let mut candidates = vec![];
+        for i in 0..self.nums.len() {
+            let a = (self.current + i) % self.nums.len();
+            if self.nums[a].remain <= 0 {
+                continue;
+            }
+            for dir in [0, 1] {
+                if self.nums[a].limits[dir] > 0 {
+                    candidates.push(TrialEdge {
+                        a,
+                        b: self.nums[a].adj[dir],
+                        dir,
+                    });
                 }
             }
-            id = (id + 1) % self.nums.len();
+        }
+        for ranked in trial_order::order(&self.nums, candidates, self.previous_trial) {
+            let e = ranked.candidate;
+            let before = self.nums[e.a].hands[e.dir];
+            if self.try_dir(depth, max_depth, e.a, e.dir, &ranked.reasons) {
+                self.previous_trial =
+                    (before == 0 && self.nums[e.a].hands[e.dir] == 1).then_some(e);
+                return true;
+            }
+            if self.error {
+                return false;
+            }
         }
         false
     }
-    fn try_dir(&mut self, depth: u32, max_depth: u32, id: usize, d: usize) -> bool {
+    fn try_dir(
+        &mut self,
+        depth: u32,
+        max_depth: u32,
+        id: usize,
+        d: usize,
+        reasons: &[serde_json::Value],
+    ) -> bool {
         let to = self.nums[id].adj[d];
         let back = OPP[d];
         let mut check = |i: usize, dir: usize| {
@@ -1015,22 +1475,9 @@ impl Solver {
             self.error = true;
             return false;
         }
-        // A free endpoint can also change connectivity when removal closes it,
-        // even if its own preview has no bridge to add. Other exclusions keep
-        // the upstream rule of starting from a local consequence.
-        if a.starts_with('1')
-            || b.starts_with('1')
-            || (self.has_unknown
-                && (a.starts_with('9')
-                    || b.starts_with('9')
-                    || (self.nums[id].unknown && self.nums[id].remain == self.nums[id].limits[d])
-                    || (self.nums[to].unknown
-                        && self.nums[to].remain == self.nums[to].limits[back])))
-        {
+        if a.starts_with('1') || b.starts_with('1') {
             let mut trial = self.trial_copy();
-            if trial.has_unknown {
-                trial.set_pair(id, to, d, 0);
-            } else {
+            {
                 if trial.nums[id].set_limit(d, 0) {
                     trial.stack.push(id);
                 }
@@ -1060,7 +1507,9 @@ impl Solver {
             self.return_trial(&mut trial);
             if result.starts_with('9') {
                 let mut log = Log::new(code, checked, vec![id], vec![one(d, 1)]);
-                log.branch = Some(Box::new(trial.branch(Some(result), false)));
+                let mut branch = trial.branch(Some(result), false);
+                branch.logs[0].reasons = Some(reasons.to_vec());
+                log.branch = Some(Box::new(branch));
                 self.logs.push(log);
                 self.draw_one(id, 1, d);
                 return true;
@@ -1079,7 +1528,9 @@ impl Solver {
             self.return_trial(&mut trial);
             if result.starts_with('9') {
                 let mut log = Log::new("1T29", vec![id], vec![id, to], blocked(d));
-                log.branch = Some(Box::new(trial.branch(Some(result), false)));
+                let mut branch = trial.branch(Some(result), false);
+                branch.logs[0].reasons = Some(reasons.to_vec());
+                log.branch = Some(Box::new(branch));
                 self.logs.push(log);
                 self.set_pair(id, to, d, 0);
                 self.stack.extend([id, to]);
@@ -1144,7 +1595,12 @@ impl Solver {
                         {
                             self.stack.push(to);
                             changed = true;
-                            let mut log = Log::new("1T41", vec![id], vec![to], vec![one(d, -1)]);
+                            let mut log = Log::new("1T41", vec![id], vec![to], vec![[0; 4]]);
+                            log.reasons = Some(vec![reason(
+                                "notifyEnd",
+                                json!([remain]),
+                                json!({"blue":[to],"orange":[id],"candidates":[[to,id]]}),
+                            )]);
                             let mut branch = trial.branch(None, true);
                             branch.closed = vec![isl.members.clone()];
                             log.branch = Some(Box::new(branch));
@@ -1156,46 +1612,5 @@ impl Solver {
             }
         }
         false
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unknown_closes_when_last_capacity_is_blocked() {
-        let mut b = Solver::new(Board::parse("hashi/3/1/1.1").unwrap());
-        b.draw_one(0, 1, 2);
-        assert_eq!(b.nums[1].remain, 1);
-        b.set_pair(1, 2, 2, 0);
-        assert_eq!(b.nums[1].remain, 0);
-        assert!(b.islands[b.nums[1].parent].active.is_empty());
-        assert_eq!(b.result(), "901");
-    }
-
-    #[test]
-    fn crossing_closes_unconnected_unknowns() {
-        let mut b = Solver::new(Board::parse("hashi/3/3/g.g1g1g.g").unwrap());
-        b.draw_one(1, 1, 2);
-        for id in [0, 3] {
-            assert_eq!(b.nums[id].limits, [0; 4]);
-            assert_eq!(b.nums[id].remain, 0);
-            assert!(b.islands[b.nums[id].parent].active.is_empty());
-        }
-        assert_eq!(b.result(), "901");
-    }
-
-    #[test]
-    fn mixed_end_markers_do_not_prevent_connecting_all_islands() {
-        let mut b = Solver::new(Board::parse("hashi/3/3/g1g.2.2g2").unwrap());
-        b.draw_one(2, 1, 1);
-        // The remaining islands can form a path connecting both sides.
-        // A previously recorded dead-end marker on either side is insufficient
-        // to declare a contradiction after the upper island has been joined.
-        b.nums[2].set_end_dir(0, 1);
-        b.nums[2].set_end_dir(2, 1);
-        assert_eq!(b.nums[2].preview().1, "9121");
-        assert_eq!(b.preview(2).1, "000");
     }
 }

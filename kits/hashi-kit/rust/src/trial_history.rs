@@ -7,6 +7,8 @@ pub struct TrialRow {
     pub checked: Vec<usize>,
     pub targets: Vec<usize>,
     pub draws: Vec<Draw>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasons: Option<Vec<serde_json::Value>>,
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base: Option<i32>,
@@ -36,6 +38,7 @@ fn row(code: &'static str, checked: Vec<usize>, targets: Vec<usize>, draws: Vec<
         checked,
         targets,
         draws,
+        reasons: None,
         kind: "unknown",
         base: None,
         factor: None,
@@ -49,12 +52,14 @@ pub(crate) fn history(branch: &Branch, proof: Option<&Proof>, excluded: bool) ->
         .logs
         .iter()
         .map(|l| {
-            row(
+            let mut row = row(
                 l.code,
                 l.checked.clone(),
                 l.targets.clone(),
                 l.draws.clone(),
-            )
+            );
+            row.reasons = l.reasons.clone();
+            row
         })
         .collect();
     let numeric = rows.last().is_some_and(|r| r.code.starts_with('9'));

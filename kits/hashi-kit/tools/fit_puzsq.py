@@ -2,14 +2,16 @@
 """puzsq_rating（rust/src/puzsq.rs）の定数を、申告難易度つきの盤面から当てはめ直す。
 
 使い方:
-    hashi trace <一覧.tsv> --depth 4 > trace.jsonl
-    python3 fit_puzsq.py <一覧.tsv> trace.jsonl [--vectors]
+    hashi trace <一覧.tsv> --depth 4 --mode technique > technique.jsonl
+    hashi trace <一覧.tsv> --depth 4 --mode lookahead > lookahead.jsonl
+    python3 fit_puzsq.py <一覧.tsv> technique.jsonl lookahead.jsonl [--vectors]
 
-一覧は「番号 TAB 申告難易度(1〜5) TAB URL」。完解して星の出た盤面だけを使う。
+一覧は「番号 TAB 申告難易度(1〜5) TAB URL」。両方の判定で完解して星の出た盤面だけを使う。
 
 式: ★n と ★n+1 の区切りごとに、通るかどうかの点数（ロジスティック回帰）を持つ。
-  ★1|2・★2|3・★3|4: hashi-solver の星、ln(手数)、ln(手筋の種類の数)
+  ★1|2・★2|3・★3|4: 盤面の星（手筋優先と先読み優先の低いほう）、ln(手数)、ln(手筋の種類の数)
   ★4|5:              仮定の手を除いた星、ln(1 + 仮定を除いた手の「星 − 3」の合計)
+手数・手筋の種類・仮定を除いた量は、手筋優先の記録から取る。
 下の区切りから順に見て、最初に通らなかった区切りの手前の星になる。
 端の区切り（★1|2 と ★4|5）は、数の少ない側を重く見て当てはめる（END_BALANCE）。
 numpy と scipy が要る。
@@ -41,11 +43,12 @@ def puzzle_stars(stars):
     return max(first - 0.4, first * 0.6 + second * 0.25 + third * 0.15)
 
 
-def features(data):
-    history = data["history"]
+def features(technique, lookahead):
+    history = technique["history"]
     plain = [step["stars"] for step in history if step.get("stars") is not None and not step.get("branch")]
     return {
-        "stars": data["rating"]["stars"],
+        "stars": min(technique["rating"]["stars"], lookahead["rating"]["stars"]),
+        "technique_stars": technique["rating"]["stars"],
         "ln_steps": math.log(len(history)),
         "ln_codes": math.log(len({step["code"] for step in history})),
         "stars_without_trials": puzzle_stars(plain),
@@ -53,21 +56,27 @@ def features(data):
     }
 
 
-def load(listing, trace):
-    declared = {}
-    for line in open(listing, encoding="utf-8"):
-        cells = line.rstrip("\n").split("\t")
-        if len(cells) >= 3:
-            declared[cells[0]] = int(cells[1])
-    rows, grades, unnumbered = [], [], []
-    for line in open(trace, encoding="utf-8"):
+def rated(path):
+    """完解して星の出た盤面の data を、番号ごとに返す。"""
+    out = {}
+    for line in open(path, encoding="utf-8"):
         record = json.loads(line)
         data = record.get("data")
-        if not data or data.get("state") != "solved" or not data.get("rating"):
+        if data and data.get("rating") and not data.get("warning") and "完解" in data.get("summary", ""):
+            out[record["id"]] = data
+    return out
+
+
+def load(listing, technique_path, lookahead_path):
+    technique, lookahead = rated(technique_path), rated(lookahead_path)
+    rows, grades, unnumbered = [], [], []
+    for line in open(listing, encoding="utf-8"):
+        cells = line.rstrip("\n").split("\t")
+        if len(cells) < 3 or cells[0] not in technique or cells[0] not in lookahead:
             continue
-        rows.append(features(data))
-        grades.append(declared[record["id"]])
-        unnumbered.append(any(island["number"] is None for island in data["islands"]))
+        rows.append(features(technique[cells[0]], lookahead[cells[0]]))
+        grades.append(int(cells[1]))
+        unnumbered.append("." in cells[2].rstrip("/").split("/")[-1])
     return rows, np.array(grades), np.array(unnumbered)
 
 
@@ -129,7 +138,7 @@ def report(name, value, grades, mask):
 
 
 def main():
-    rows, grades, unnumbered = load(sys.argv[1], sys.argv[2])
+    rows, grades, unnumbered = load(sys.argv[1], sys.argv[2], sys.argv[3])
     everything = np.ones(len(grades), bool)
     model = fit(rows, grades)
     for index, ((coefficients, intercept), names) in enumerate(zip(model, CUTS)):
@@ -141,14 +150,14 @@ def main():
             print("  ", ", ".join(f"{row[name]:.6f}" for name in LOW + TOP), "=>", f"{shown(model, row):.4f}")
 
     # hashi-solver の星そのまま（★n は n-0.5〜n+0.5）を、同じ目盛りに直して比べる。
-    upstream = np.array([min(max(math.floor(row["stars"] + 0.5), 1), 5) + 0.5 for row in rows])
+    upstream = np.array([min(max(math.floor(row["technique_stars"] + 0.5), 1), 5) + 0.5 for row in rows])
     fitted = np.array([shown(model, row) for row in rows])
     held_out = np.zeros(len(grades))
     for i in range(len(grades)):
         rest = [row for j, row in enumerate(rows) if j != i]
         held_out[i] = shown(fit(rest, np.delete(grades, i)), rows[i])
     for name, mask in (("全部", everything), ("数字だけ", ~unnumbered), ("数字なしの島つき", unnumbered)):
-        report(f"hashi-solver の星そのまま / {name}", upstream, grades, mask)
+        report(f"hashi-solver の星そのまま（手筋優先） / {name}", upstream, grades, mask)
         report(f"当てはめ（全問） / {name}", fitted, grades, mask)
         table = report(f"当てはめ（1 問ずつ抜いて確かめる） / {name}", held_out, grades, mask)
         if mask is everything:

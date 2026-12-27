@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Compare Hashi traces with the upstream rating summary."""
+"""Compare complete Hashi traces with the upstream rating summary."""
+
 import argparse
 import gzip
 import json
 import math
 from pathlib import Path
 
-STEP_FIELDS = ("code", "checked", "targets", "draws", "score", "sharedWith", "stars", "branch")
-SUMMARY_FIELDS = ("top", "rating", "warning", "preview")
 MISSING = object()
 
 
@@ -25,79 +24,75 @@ def read_rows(path):
     return rows
 
 
-def difference(a, b, path):
-    if a is MISSING or b is MISSING:
-        return None if a is b else path
-    if isinstance(a, bool) or isinstance(b, bool):
-        return None if type(a) is type(b) and a == b else path
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-        return None if math.isclose(a, b, rel_tol=0, abs_tol=1e-9) else path
-    if isinstance(a, dict) and isinstance(b, dict):
-        for key in dict.fromkeys([*a, *b]):
-            diff = difference(a.get(key, MISSING), b.get(key, MISSING), f"{path}.{key}")
+def difference(expected, actual, path, skip):
+    if expected is MISSING or actual is MISSING:
+        return None if expected is actual else (path, expected, actual)
+    if isinstance(expected, bool) or isinstance(actual, bool):
+        equal = type(expected) is type(actual) and expected == actual
+    elif isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
+        equal = math.isclose(expected, actual, rel_tol=0, abs_tol=1e-9)
+    elif isinstance(expected, dict) and isinstance(actual, dict):
+        for key in dict.fromkeys([*expected, *actual]):
+            if key in skip:
+                continue
+            diff = difference(expected.get(key, MISSING), actual.get(key, MISSING),
+                              f"{path}.{key}", skip)
             if diff:
                 return diff
         return None
-    if isinstance(a, list) and isinstance(b, list):
-        for i, (left, right) in enumerate(zip(a, b)):
-            diff = difference(left, right, f"{path}[{i}]")
+    elif isinstance(expected, list) and isinstance(actual, list):
+        if len(expected) != len(actual):
+            return (f"{path}.length", len(expected), len(actual))
+        for i, (left, right) in enumerate(zip(expected, actual)):
+            diff = difference(left, right, f"{path}[{i}]", skip)
             if diff:
                 return diff
-        return None if len(a) == len(b) else f"{path}.length"
-    return None if type(a) is type(b) and a == b else path
+        return None
+    else:
+        equal = type(expected) is type(actual) and expected == actual
+    return None if equal else (path, expected, actual)
 
 
-def compare(expected, actual):
+def compare(expected, actual, skip):
     if "error" in expected or "error" in actual:
-        return None if "error" in expected and "error" in actual else "error"
-    a, b = expected["data"], actual["data"]
-    for i, (left, right) in enumerate(zip(a["history"], b["history"]), 1):
-        for key in STEP_FIELDS:
-            diff = difference(left.get(key, MISSING), right.get(key, MISSING), f"手 {i}.{key}")
-            if diff:
-                return diff
-        # The upstream exposes crossing consideration through the Japanese label.
-        if "crossing" in right and right["crossing"] != left.get("name", "").endswith("（交差考慮）"):
-            return f"手 {i}.crossing"
-    if len(a["history"]) != len(b["history"]):
-        return f"history.length ({len(a['history'])} != {len(b['history'])})"
-    for key in SUMMARY_FIELDS:
-        diff = difference(a.get(key, MISSING), b.get(key, MISSING), key)
-        if diff:
-            return diff
-    return None
+        if "error" in expected and "error" in actual:
+            return None
+        return ("error", expected.get("error", MISSING), actual.get("error", MISSING))
+    return difference(expected.get("data", MISSING), actual.get("data", MISSING),
+                      "data", skip)
+
+
+def display(value):
+    return "<missing>" if value is MISSING else json.dumps(value, ensure_ascii=False)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
     parser.add_argument("upstream", type=Path)
-    parser.add_argument(
-        "--numbered-from", type=Path,
-        help="restrict comparison to numbered puzzles in this input TSV",
-    )
+    parser.add_argument("--skip", default="", help="comma-separated field names to ignore recursively")
+    parser.add_argument("--allow-timeout", action="store_true", help="exclude upstream timeout rows")
     args = parser.parse_args()
+    skip = set(filter(None, args.skip.split(",")))
     actual, expected = read_rows(args.trace), read_rows(args.upstream)
-    keys = dict.fromkeys([*expected, *actual])
-    if args.numbered_from is not None:
-        keys = {}
-        with args.numbered_from.open(encoding="utf-8") as source:
-            for line in source:
-                if line.strip():
-                    key, _, url = line.rstrip("\n").split("\t", 2)
-                    body = url.split()[0].rstrip("/").rsplit("/", 1)[-1]
-                    if "." not in body:
-                        keys[key] = None
-    matched = mismatched = 0
-    for key in keys:
-        diff = "missing row" if key not in expected or key not in actual else compare(expected[key], actual[key])
+    matched = mismatched = excluded = 0
+    for key in dict.fromkeys([*expected, *actual]):
+        if args.allow_timeout and expected.get(key, {}).get("error") == "timeout":
+            print(f"{key}\t対象外\ttimeout")
+            excluded += 1
+            continue
+        if key not in expected or key not in actual:
+            diff = ("row", expected.get(key, MISSING), actual.get(key, MISSING))
+        else:
+            diff = compare(expected[key], actual[key], skip)
         if diff:
-            print(f"{key}\t不一致\t{diff}")
+            path, left, right = diff
+            print(f"{key}\t不一致\t{path}\t移植元 {display(left)}\tRust {display(right)}")
             mismatched += 1
         else:
             print(f"{key}\t一致")
             matched += 1
-    print(f"合計 {matched + mismatched}　一致 {matched}　不一致 {mismatched}")
+    print(f"合計 {matched + mismatched}　一致 {matched}　不一致 {mismatched}　対象外 {excluded}")
     return int(mismatched != 0)
 
 

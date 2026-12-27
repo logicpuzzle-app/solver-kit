@@ -1,4 +1,4 @@
-// ThinkingCost.ts, HashiBoard.ts (explainTrial)
+// ThinkingCost.ts, TrialReplay.ts, ProofReduction.ts
 use crate::{
     board::{Log, Solver},
     insert,
@@ -20,11 +20,7 @@ pub(crate) fn hint(nums: &[Num], ids: impl IntoIterator<Item = usize>) -> Cost {
         .iter()
         .filter(|&&i| {
             let n = &nums[i];
-            if n.unknown {
-                n.hands.iter().any(|&h| h > 0)
-            } else {
-                n.original != n.remain
-            }
+            !n.unknown && n.original != n.remain
         })
         .copied()
         .collect();
@@ -39,11 +35,6 @@ pub(crate) fn island(nums: &[Num], ids: &[usize]) -> Cost {
     hint(nums, ids.iter().filter(|&&i| nums[i].remain > 0).copied())
 }
 pub(crate) fn local(nums: &[Num], id: usize, draw: Draw, code: &str) -> Cost {
-    if code == "1U01" {
-        let mut cost = hint(nums, [id]);
-        cost.cost = 1;
-        return cost;
-    }
     let num = &nums[id];
     let candidates: Vec<_> = DIRS.into_iter().filter(|&d| num.adj[d] != NONE).collect();
     let mut best = hint(
@@ -88,10 +79,24 @@ pub(crate) fn local(nums: &[Num], id: usize, draw: Draw, code: &str) -> Cost {
     }
     best
 }
+pub(crate) fn local_basic(nums: &[Num], id: usize, draw: Draw, code: &str) -> Cost {
+    let mut best = local(nums, id, draw, code);
+    if code != "1X01" {
+        best.cost = (best.hints.len()
+            + 2 * best
+                .adjusted
+                .iter()
+                .filter(|&&i| i != id && nums[i].remain > 0)
+                .count()) as i32;
+    }
+    best
+}
 #[derive(Clone)]
 pub(crate) struct ProofStep {
     pub index: usize,
     pub cost: i32,
+    pub hints: Vec<usize>,
+    pub adjusted: Vec<usize>,
     pub inner: Option<Box<Proof>>,
 }
 #[derive(Clone)]
@@ -122,6 +127,7 @@ fn replay(
     nested: bool,
     single: bool,
     plans: &mut [Option<Proof>],
+    assumption_check: bool,
 ) -> Option<Vec<ProofStep>> {
     let mut copy = before.snapshot();
     if direction == [0; 4] {
@@ -145,14 +151,28 @@ fn replay(
         }
     }
     let mut proof = vec![];
+    let mut cursor = 0;
+    let apply_limits = |copy: &mut Solver, cursor: &mut usize, end: usize| {
+        while *cursor <= end {
+            let check = if *cursor == 0 {
+                assumption_check
+            } else {
+                logs[*cursor - 1].check_pairs_after
+            };
+            if check {
+                copy.limit_dead_ends();
+            }
+            *cursor += 1;
+        }
+    };
     for &index in indices {
-        copy.limit_dead_ends();
+        apply_limits(&mut copy, &mut cursor, index);
         let log = logs.get(index)?;
         let code = log.code;
         let targets = &log.targets;
         let id = *targets.first()?;
         let draw = *log.draws.first()?;
-        let cost;
+        let effort;
         let mut inner = None;
         if nested && matches!(code, "1T19" | "1T29" | "1T39") {
             let side = draw.iter().position(|&d| d != 0)?;
@@ -183,7 +203,11 @@ fn replay(
             if plans[index].is_none() {
                 plans[index] = Some(p.clone());
             }
-            cost = p.score as i32;
+            effort = Cost {
+                hints: vec![],
+                adjusted: vec![],
+                cost: p.score as i32,
+            };
             inner = Some(Box::new(p));
             if draws_bridge {
                 copy.draw_one(id, 1, side);
@@ -227,20 +251,26 @@ fn replay(
                     }
                 }
             }
-            cost = island(&copy.nums, &ids).cost;
+            effort = island(&copy.nums, &ids);
         } else {
-            if copy.preview(id) != (draw, code) {
+            if copy.nums[id].preview() != (draw, code) {
                 return None;
             }
-            cost = local(&copy.nums, id, draw, code).cost;
+            effort = local(&copy.nums, id, draw, code);
             copy.draw(id, draw);
         }
         if copy.error {
             return None;
         }
-        proof.push(ProofStep { index, cost, inner });
+        proof.push(ProofStep {
+            index,
+            cost: effort.cost,
+            hints: effort.hints,
+            adjusted: effort.adjusted,
+            inner,
+        });
     }
-    copy.limit_dead_ends();
+    apply_limits(&mut copy, &mut cursor, logs.len());
     if single {
         let exit = &copy.nums[origin];
         let isl = &copy.islands[exit.parent];
@@ -257,7 +287,7 @@ fn replay(
             let side = exit.adj.iter().position(|&n| n == neighbor)?;
             if log.code != "1T41"
                 || log.checked.first() != Some(&origin)
-                || log.draws[0][side] != -1
+                || before.nums[neighbor].adj[OPP[side]] != origin
                 || before.nums[origin].hands[side] != 0
                 || before.nums[origin].limits[side] != remain
                 || !before.nums[neighbor].clone().set_end_dir(OPP[side], remain)
@@ -265,9 +295,12 @@ fn replay(
                 return None;
             }
         }
+        let effort = island(&copy.nums, &isl.members);
         proof.push(ProofStep {
             index: logs.len(),
-            cost: island(&copy.nums, &isl.members).cost,
+            cost: effort.cost,
+            hints: effort.hints,
+            adjusted: effort.adjusted,
             inner: None,
         });
     } else if let Some(t) = target {
@@ -355,7 +388,11 @@ pub(crate) fn explain(
     let mut best: Option<Proof> = None;
     for witness in witnesses {
         let mut kept: Vec<_> = if let Some(f) = fixed {
-            f.steps.iter().map(|s| s.index).collect()
+            f.steps
+                .iter()
+                .filter(|s| s.index < logs.len())
+                .map(|s| s.index)
+                .collect()
         } else {
             (0..logs.len()).collect()
         };
@@ -374,6 +411,7 @@ pub(crate) fn explain(
                 nested,
                 single,
                 &mut plans,
+                assumption.check_pairs_after,
             )
         };
         let Some(mut steps) = run(&kept) else {

@@ -1208,7 +1208,8 @@ const HASHI_SEARCH_NODES: u64 = 5_000_000;
 const HASHI_TRIAL_DEPTH: u32 = 4;
 /// 版 1: 移植元(hashi-solver)の星をそのまま使う。
 /// 版 2: 判定の記録(星・手数・手筋の種類・仮定を除いた難しい手)から、パズルスクエアの申告難易度に合わせる(hashi_kit::puzsq_rating)。
-const HASHI_DIFFICULTY_VERSION: u32 = 2;
+/// 版 3: 移植元の新しい版(手筋の追加、難易度の作り直し)に合わせて当てはめ直した。盤面の星は手筋優先・先読み優先の低いほうを使う。
+const HASHI_DIFFICULTY_VERSION: u32 = 3;
 
 #[derive(Serialize, Clone)]
 struct HashiTechnique {
@@ -1256,14 +1257,6 @@ struct HashiTrialRow {
 struct HashiTrialTerminal {
     code: &'static str,
     label: &'static str,
-}
-
-fn hashi_label(code: &str, crossing: bool) -> String {
-    format!(
-        "{}{}",
-        hashi_kit::labels::technique_label(code),
-        if crossing { "（交差考慮）" } else { "" }
-    )
 }
 
 fn hashi_point(board: &hashi_kit::Board, id: usize) -> [i32; 2] {
@@ -1349,7 +1342,7 @@ fn hashi_steps(board: &hashi_kit::Board, history: &[hashi_kit::History]) -> Vec<
         let stars_hundredths = step.stars.map(hashi_solver_hundredths);
         HashiStep {
             code: step.code,
-            label: hashi_label(step.code, step.crossing),
+            label: step.name.clone(),
             stars_hundredths,
             basic: stars_hundredths.is_none_or(|stars| stars < 150),
             bridges,
@@ -1375,7 +1368,10 @@ struct HashiResult {
     /// 答えが決まっていなければ 1、決まっていれば 0
     unknown: usize,
     rating_hundredths: Option<i32>,
+    /// 移植元の星(手筋優先の判定)。表示の目盛り(★1.0〜★5.9)
     hashi_solver_stars: Option<f64>,
+    /// 移植元の星(先読み優先の判定)。同じ目盛り
+    hashi_solver_lookahead_stars: Option<f64>,
     steps: Option<Vec<HashiStep>>,
     /// 難易度をこれから測る(`solve_url_first` の結果だけで真になる)。
     rating_pending: bool,
@@ -1441,6 +1437,7 @@ fn count_hashi(input: &str) -> Result<(HashiResult, Vec<hashi_kit::Bridge>), Str
         unknown: usize::from(solutions != "1"),
         rating_hundredths: None,
         hashi_solver_stars: None,
+        hashi_solver_lookahead_stars: None,
         steps: None,
         rating_pending: solutions == "1",
         top_technique: None,
@@ -1474,14 +1471,25 @@ fn rate_hashi(input: &str, mut out: HashiResult, answer: &[hashi_kit::Bridge]) -
         return out;
     }
     let Ok(board) = hashi_kit::Board::parse(input) else { return out };
-    out.rating_hundredths = hashi_kit::puzsq_rating(&rated).map(|shown| (shown * 100.0).round() as i32 - 50);
+    // 先読み優先でも解き直す。完解して同じ答えになったときだけ使い、だめなら手筋優先の記録だけで測る。
+    let lookahead = hashi_kit::rate_mode(input, HASHI_TRIAL_DEPTH, hashi_kit::Mode::Lookahead)
+        .ok()
+        .filter(|other| {
+            other.rating.is_some() && other.state == hashi_kit::State::Solved && key(&other.bridges) == key(answer)
+        });
+    out.rating_hundredths = hashi_kit::puzsq_rating(&rated, lookahead.as_ref().unwrap_or(&rated))
+        .map(|shown| (shown * 100.0).round() as i32 - 50);
     out.hashi_solver_stars = Some(hashi_kit::display_stars(rating.stars));
+    out.hashi_solver_lookahead_stars = lookahead
+        .as_ref()
+        .and_then(|other| other.rating.as_ref())
+        .map(|other| hashi_kit::display_stars(other.stars));
     out.steps = Some(hashi_steps(&board, &rated.history));
     out.step_count = Some(rated.history.len());
     out.top_technique = usize::try_from(rated.top).ok().and_then(|at| rated.history.get(at)).map(|step| {
         HashiTechnique {
             code: step.code,
-            label: hashi_label(step.code, step.crossing),
+            label: step.name.clone(),
             rating_hundredths: hashi_solver_hundredths(step.stars.unwrap_or(rating.stars)),
             depth: step.branch.as_ref().map_or(0, |branch| branch.depth),
         }
@@ -1748,7 +1756,7 @@ mod tests {
             assert_eq!(kept, whole);
             assert_eq!(fresh, whole);
             assert_eq!(whole["rating_pending"], false);
-            assert_eq!(whole["difficulty_version"], 2);
+            assert_eq!(whole["difficulty_version"], 3);
             assert!(first["steps"].is_null() && first["hashi_solver_stars"].is_null());
             if solutions != "1" {
                 assert!(whole["steps"].is_null() && whole["hashi_solver_stars"].is_null());
@@ -1765,7 +1773,7 @@ mod tests {
     }
 
     #[test]
-    fn hashi_v2_and_step_bridges_match_the_solution() {
+    fn hashi_rating_and_step_bridges_match_the_solution() {
         use std::collections::BTreeMap;
         let mut saw_trial = false;
         for input in [
@@ -1773,6 +1781,8 @@ mod tests {
             "bridges/5/5/1i.l1h3j1k",
             "hashi/10/10/g2h4h3h2h2g.q2r2h.g1i2p3h4g3g4g4p1h2h1h1j1h2h",
             "hashi/9/9/g1g2i3q2h3h4p1k2g1m1h1h3g.g4o3i4i2",
+            // 手筋優先でも仮定(先読み)の手が出る盤面。
+            "hashi/6/6/l2g1g2m4i5m2g.g2g",
         ] {
             let rated = hashi_kit::rate(input, HASHI_TRIAL_DEPTH).unwrap();
             let rating = rated.rating.clone().unwrap();
@@ -1780,9 +1790,17 @@ mod tests {
             assert!(first.steps.is_none());
             let result = rate_hashi(input, first, &answer);
             assert_eq!(result.solutions, "1", "{input}");
-            assert_eq!(result.difficulty_version, 2);
-            assert_eq!(result.rating_hundredths, hashi_kit::puzsq_rating(&rated).map(|shown| (shown * 100.0).round() as i32 - 50));
+            assert_eq!(result.difficulty_version, 3);
+            let lookahead = hashi_kit::rate_mode(input, HASHI_TRIAL_DEPTH, hashi_kit::Mode::Lookahead).unwrap();
+            assert_eq!(
+                result.rating_hundredths,
+                hashi_kit::puzsq_rating(&rated, &lookahead).map(|shown| (shown * 100.0).round() as i32 - 50)
+            );
             assert_eq!(result.hashi_solver_stars, Some(hashi_kit::display_stars(rating.stars)));
+            assert_eq!(
+                result.hashi_solver_lookahead_stars,
+                Some(hashi_kit::display_stars(lookahead.rating.unwrap().stars))
+            );
             let steps = result.steps.unwrap();
             assert_eq!(Some(steps.len()), result.step_count);
             let mut sum = BTreeMap::new();

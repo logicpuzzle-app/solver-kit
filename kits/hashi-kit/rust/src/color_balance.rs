@@ -1,5 +1,6 @@
 // ColorBalance.ts
-use crate::{num::Num, DIRS, NONE, OPP};
+use crate::{num::Num, number_reasons::reason, DIRS, NONE, OPP};
+use serde_json::{json, Value};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Edge {
     pub from: usize,
@@ -14,6 +15,7 @@ pub(crate) struct Move {
     pub max: i32,
     pub checked: Vec<usize>,
     pub crossing: bool,
+    pub reasons: Vec<Value>,
 }
 #[derive(Clone, Copy, Default)]
 struct Range {
@@ -34,6 +36,22 @@ pub(crate) fn edge(nums: &[Num], from: usize, dir: usize) -> Edge {
             .min(b.remain),
     }
 }
+fn endpoints(e: &Edge) -> [usize; 2] {
+    [e.from, e.to]
+}
+fn result_reason(e: Edge, min: i32, max: i32) -> Value {
+    reason(
+        "result",
+        json!([min, max]),
+        if min > 0 {
+            json!({"forced":[endpoints(&e)]})
+        } else if max > 0 {
+            json!({"candidates":[endpoints(&e)]})
+        } else {
+            json!({"blocked":[endpoints(&e)]})
+        },
+    )
+}
 fn movement(edge: Edge, min: i32, max: i32, checked: &[usize]) -> Move {
     Move {
         edge,
@@ -41,6 +59,7 @@ fn movement(edge: Edge, min: i32, max: i32, checked: &[usize]) -> Move {
         max,
         checked: checked.to_vec(),
         crossing: false,
+        reasons: vec![],
     }
 }
 fn balance(b: Range, w: Range, diff: i32) -> Option<[Range; 2]> {
@@ -151,7 +170,50 @@ fn grid(nums: &[Num], sx: i32, sy: i32) -> Option<Move> {
                     e.limit.min(bounds[c].max)
                 };
                 if min > 0 || max < e.limit {
-                    return Some(movement(e, min, max, &checked));
+                    let blue: Vec<_> = checked
+                        .iter()
+                        .copied()
+                        .filter(|&id| color(&nums[id]) == 0)
+                        .collect();
+                    let orange: Vec<_> = checked
+                        .iter()
+                        .copied()
+                        .filter(|&id| color(&nums[id]) == 1)
+                        .collect();
+                    let mut reasons = vec![reason(
+                        "grid",
+                        json!([sx, sy, diff]),
+                        json!({"blue":blue,"orange":orange}),
+                    )];
+                    for k in 0..2 {
+                        if groups[k].is_empty() {
+                            continue;
+                        }
+                        let candidates: Vec<_> = groups[k]
+                            .iter()
+                            .flat_map(|(_, es)| es.iter().map(endpoints))
+                            .collect();
+                        reasons.push(reason(
+                            "holes",
+                            json!([k, totals[k].max, bounds[k].min]),
+                            if k == 0 {
+                                json!({"blue":blue,"candidates":candidates})
+                            } else {
+                                json!({"orange":orange,"candidates":candidates})
+                            },
+                        ));
+                    }
+                    if required > 0 {
+                        reasons.push(reason(
+                            "hole",
+                            json!([required]),
+                            json!({"candidates":es.iter().map(endpoints).collect::<Vec<_>>()}),
+                        ));
+                    }
+                    reasons.push(result_reason(e, min, max));
+                    let mut m = movement(e, min, max, &checked);
+                    m.reasons = reasons;
+                    return Some(m);
                 }
             }
         }
@@ -213,18 +275,119 @@ fn deductions(vertices: &[Vertex], checked: &[usize], needs_exit: bool) -> Optio
             .exits
             .max
             .min(bounds[c].max - (totals[c].min - v.exits.min));
-        restrict(&v.outside, Range { min, max }, checked, &mut moves);
-        restrict(
-            &v.inside,
-            Range {
-                min: v.remaining - max,
-                max: v.remaining - min,
-            },
-            checked,
-            &mut moves,
-        );
+        for (edges, range, outside) in [
+            (&v.outside, Range { min, max }, true),
+            (
+                &v.inside,
+                Range {
+                    min: v.remaining - max,
+                    max: v.remaining - min,
+                },
+                false,
+            ),
+        ] {
+            let start = moves.len();
+            restrict(edges, range, checked, &mut moves);
+            let candidates: Vec<_> = vertices
+                .iter()
+                .flat_map(|v| v.outside.iter().map(endpoints))
+                .collect();
+            let blue: Vec<_> = if candidates.is_empty() {
+                checked.to_vec()
+            } else {
+                vertices
+                    .iter()
+                    .filter(|v| v.color == 0)
+                    .flat_map(|v| v.outside.iter().map(|e| e.from))
+                    .collect()
+            };
+            let orange: Vec<_> = vertices
+                .iter()
+                .filter(|v| v.color == 1)
+                .flat_map(|v| v.outside.iter().map(|e| e.from))
+                .collect();
+            for m in &mut moves[start..] {
+                m.reasons = vec![
+                    reason(
+                        "balance",
+                        json!([
+                            diff,
+                            needs_exit,
+                            bounds[0].min,
+                            bounds[0].max,
+                            bounds[1].min,
+                            bounds[1].max
+                        ]),
+                        json!({"blue":blue,"orange":orange,"candidates":candidates}),
+                    ),
+                    reason(
+                        "vertex",
+                        json!([v.remaining, min, max]),
+                        json!({"blue":[m.edge.from],"candidates":v.outside.iter().map(endpoints).collect::<Vec<_>>()}),
+                    ),
+                    reason(
+                        "group",
+                        json!([
+                            outside,
+                            range.min,
+                            range.max,
+                            capacity(edges) - m.edge.limit
+                        ]),
+                        json!({"blue":[m.edge.from],"candidates":edges.iter().map(endpoints).collect::<Vec<_>>()}),
+                    ),
+                ];
+            }
+        }
     }
     Some(moves)
+}
+fn explain_region(nums: &[Num], vertices: &[Vertex], checked: &[usize], mut m: Move) -> Move {
+    let ids = |c| {
+        checked
+            .iter()
+            .zip(vertices)
+            .filter_map(|(&id, v)| (v.color == c).then_some(id))
+            .collect::<Vec<_>>()
+    };
+    let blue = ids(0);
+    let orange = ids(1);
+    let sum = |ids: &[usize]| ids.iter().map(|&id| nums[id].remain).sum::<i32>();
+    let mut reasons = vec![reason(
+        "colors",
+        json!([sum(&blue), sum(&orange)]),
+        json!({"blue":blue,"orange":orange}),
+    )];
+    let white: Vec<_> = vertices
+        .iter()
+        .flat_map(|v| v.outside.iter())
+        .filter(|e| nums[e.to].unknown)
+        .collect();
+    if !white.is_empty() {
+        let positive = white.iter().filter(|e| blue.contains(&e.from)).count();
+        reasons.push(reason("whiteExits",json!([positive,white.len()-positive]),json!({"blue":blue,"orange":orange,"candidates":white.iter().map(|e|endpoints(e)).collect::<Vec<_>>()})));
+    }
+    for color in [0, 1] {
+        let side: Vec<_> = vertices.iter().filter(|v| v.color == color).collect();
+        let min = side.iter().map(|v| v.exits.min).sum::<i32>();
+        let max = side.iter().map(|v| v.exits.max).sum::<i32>();
+        let candidates: Vec<_> = side
+            .iter()
+            .flat_map(|v| v.outside.iter().map(endpoints))
+            .collect();
+        reasons.push(reason(
+            "exits",
+            json!([color, min, max]),
+            if color == 0 {
+                json!({"blue":blue,"candidates":candidates})
+            } else {
+                json!({"orange":orange,"candidates":candidates})
+            },
+        ));
+    }
+    reasons.append(&mut m.reasons);
+    reasons.push(result_reason(m.edge, m.min, m.max));
+    m.reasons = reasons;
+    m
 }
 pub(crate) fn island_balance(nums: &[Num]) -> Option<Move> {
     let mut colors = vec![NONE; nums.len()];
@@ -281,12 +444,20 @@ pub(crate) fn island_balance(nums: &[Num]) -> Option<Move> {
         if let Some(m) =
             deductions(&vertices, &checked, needs_exit).and_then(|m| m.into_iter().next())
         {
-            return Some(m);
+            return Some(explain_region(nums, &vertices, &checked, m));
         }
     }
     None
 }
 pub(crate) fn region_balance(nums: &[Num], colors: &[(usize, usize)]) -> Option<Move> {
+    region_balance_conflict(nums, colors, None)
+}
+pub(crate) type ExitConflict<'a> = dyn Fn([usize; 2], [usize; 2]) -> Option<Vec<Value>> + 'a;
+pub(crate) fn region_balance_conflict(
+    nums: &[Num],
+    colors: &[(usize, usize)],
+    conflict: Option<&ExitConflict<'_>>,
+) -> Option<Move> {
     let mut checked: Vec<_> = colors.iter().map(|&(id, _)| id).collect();
     checked.sort_unstable();
     let mut needs_exit = checked.len() < nums.len();
@@ -319,9 +490,13 @@ pub(crate) fn region_balance(nums: &[Num], colors: &[(usize, usize)]) -> Option<
             n.remain,
         ));
     }
-    if let Some(m) = deductions(&vertices, &checked, needs_exit).and_then(|m| m.into_iter().next())
+    if let Some(m) = conflict
+        .is_none()
+        .then(|| deductions(&vertices, &checked, needs_exit))
+        .flatten()
+        .and_then(|m| m.into_iter().next())
     {
-        return Some(m);
+        return Some(explain_region(nums, &vertices, &checked, m));
     }
     let exits: Vec<_> = vertices
         .iter()
@@ -357,29 +532,76 @@ pub(crate) fn region_balance(nums: &[Num], colors: &[(usize, usize)]) -> Option<
         for &v in exits.iter().filter(|e| e.dir % 2 == 1) {
             let c = &nums[v.from];
             let d = &nums[v.to];
-            if (a.x - c.x) as i64 * (b.x - c.x) as i64 >= 0
-                || (c.y - a.y) as i64 * (d.y - a.y) as i64 >= 0
+            let support = if let Some(conflict) = conflict {
+                let Some(rows) = conflict(endpoints(&h), endpoints(&v)) else {
+                    continue;
+                };
+                Some(rows)
+            } else {
+                None
+            };
+            if conflict.is_none()
+                && ((a.x - c.x) as i64 * (b.x - c.x) as i64 >= 0
+                    || (c.y - a.y) as i64 * (d.y - a.y) as i64 >= 0)
             {
                 continue;
             }
             let no_h = without(h);
             let no_v = without(v);
-            let result = match (no_h, no_v) {
+            let cases = |left: Option<&Move>, right: Option<&Move>| {
+                let mut reasons = support.clone().unwrap_or_else(|| {
+                    vec![reason(
+                        "exclusive",
+                        json!([]),
+                        json!({"candidates":[endpoints(&h),endpoints(&v)]}),
+                    )]
+                });
+                for (e, m) in [(h, left), (v, right)] {
+                    reasons.push(reason(
+                        "without",
+                        json!([m.is_some()]),
+                        json!({"blocked":[endpoints(&e)]}),
+                    ));
+                    if let Some(m) = m {
+                        for mut row in m.reasons.clone() {
+                            row["blocked"] = json!([endpoints(&e)]);
+                            reasons.push(row);
+                        }
+                        reasons.push(result_reason(m.edge, m.min, m.max));
+                    }
+                }
+                reasons
+            };
+            let result = match (&no_h, &no_v) {
                 (None, None) => None,
-                (None, Some(_)) => Some(movement(v, 0, 0, &checked)),
-                (Some(_), None) => Some(movement(h, 0, 0, &checked)),
-                (Some(l), Some(r)) => l.into_iter().find_map(|mut left| {
+                (None, Some(r)) => {
+                    let mut m = movement(v, 0, 0, &checked);
+                    m.reasons = cases(None, r.last());
+                    Some(m)
+                }
+                (Some(l), None) => {
+                    let mut m = movement(h, 0, 0, &checked);
+                    m.reasons = cases(l.last(), None);
+                    Some(m)
+                }
+                (Some(l), Some(r)) => l.iter().find_map(|left| {
                     let right = r
                         .iter()
                         .find(|m| m.edge.from == left.edge.from && m.edge.dir == left.edge.dir)?;
-                    left.min = left.min.min(right.min);
-                    left.max = left.max.max(right.max);
-                    (left.min > 0 || left.max < left.edge.limit).then_some(left)
+                    let min = left.min.min(right.min);
+                    let max = left.max.max(right.max);
+                    if min > 0 || max < left.edge.limit {
+                        let mut m = movement(left.edge, min, max, &checked);
+                        m.reasons = cases(Some(left), Some(right));
+                        Some(m)
+                    } else {
+                        None
+                    }
                 }),
             };
             if let Some(mut m) = result {
-                m.crossing = true;
-                return Some(m);
+                m.crossing = conflict.is_none();
+                return Some(explain_region(nums, &vertices, &checked, m));
             }
         }
     }

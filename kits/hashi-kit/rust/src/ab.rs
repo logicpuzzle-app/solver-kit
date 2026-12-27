@@ -30,15 +30,30 @@ fn expand(
     }
     (next.len() > colors.len()).then_some(next)
 }
-pub(crate) fn balance(nums: &[Num]) -> Option<(Move, usize)> {
-    let adj: Vec<_> = nums
-        .iter()
+pub(crate) fn adjacency(nums: &[Num]) -> Vec<[usize; 4]> {
+    nums.iter()
         .map(|n| {
             DIRS.map(|d| {
                 if n.limits[d] != 0 && edge(nums, n.id, d).limit != 0 {
                     n.adj[d]
                 } else {
                     NONE
+                }
+            })
+        })
+        .collect()
+}
+pub(crate) fn balance(nums: &[Num]) -> Option<(Move, usize)> {
+    let all = adjacency(nums);
+    let adj: Vec<_> = all
+        .iter()
+        .enumerate()
+        .map(|(id, row)| {
+            row.map(|to| {
+                if nums[id].unknown || (to != NONE && nums[to].unknown) {
+                    NONE
+                } else {
+                    to
                 }
             })
         })
@@ -79,9 +94,9 @@ pub(crate) fn balance(nums: &[Num]) -> Option<(Move, usize)> {
             regions.push(colors);
         }
     };
-    for rect in rectangles {
-        for &(id, _) in &rect {
-            if let Some(c) = expand(&adj, &rect, &[id], &DIRS) {
+    for rect in &rectangles {
+        for &(id, _) in rect {
+            if let Some(c) = expand(&adj, rect, &[id], &DIRS) {
                 add(c);
             }
         }
@@ -99,10 +114,19 @@ pub(crate) fn balance(nums: &[Num]) -> Option<(Move, usize)> {
         }
     }
     regions.sort_by_key(Vec::len);
-    for region in regions {
-        if let Some(m) = region_balance(nums, &region) {
+    for region in &regions {
+        if let Some(m) = region_balance(nums, region) {
             return Some((m, 4));
         }
     }
-    wide_balance::balance(nums, &adj)
+    rectangles.extend(regions);
+    if let Some(graph) = crate::diagonal_ab::Diagonal::new(nums, &all) {
+        if let Some(m) = graph.movement(&rectangles) {
+            return Some((m, 4));
+        }
+        if let Some(m) = crate::distributions::allocations(nums, &graph) {
+            return Some((m, 4));
+        }
+    }
+    wide_balance::balance(nums, &all)
 }

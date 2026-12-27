@@ -3,8 +3,10 @@ use crate::{
     color_balance::{edge, Edge, Move},
     insert,
     num::Num,
+    number_reasons::reason,
     NONE,
 };
+use serde_json::{json, Value};
 struct Network {
     arcs: Vec<Vec<usize>>,
     to: Vec<usize>,
@@ -15,6 +17,7 @@ struct Network {
     total: i32,
     failed: Vec<i32>,
     end: usize,
+    receive: Vec<usize>,
 }
 impl Network {
     fn new(nums: &[Num], links: &[Edge]) -> Self {
@@ -29,13 +32,17 @@ impl Network {
             total: 0,
             failed: vec![],
             end: 0,
+            receive: nums
+                .iter()
+                .map(|num| if num.unknown { num.id } else { n + num.id })
+                .collect(),
         };
         for e in links {
-            net.add(e.from, n + e.to, e.limit);
-            net.add(e.to, n + e.from, e.limit);
+            net.add(e.from, net.receive[e.to], e.limit);
+            net.add(e.to, net.receive[e.from], e.limit);
         }
         for num in nums {
-            if num.remain != 0 {
+            if !num.unknown && num.remain != 0 {
                 net.total += num.remain;
                 net.add(net.source, num.id, num.remain);
                 net.add(n + num.id, net.sink, num.remain);
@@ -80,10 +87,10 @@ impl Network {
         self.end = end;
         false
     }
-    fn boundary(&self) -> Vec<usize> {
+    fn boundary_sides(&self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
         let n = self.source / 2;
         let hints: Vec<_> = (0..n)
-            .filter(|&i| (self.prev[i] != NONE) != (self.prev[i + n] != NONE))
+            .filter(|&i| (self.prev[i] != NONE) != (self.prev[self.receive[i]] != NONE))
             .collect();
         let mut seen = vec![false; self.arcs.len()];
         let mut q = vec![self.end];
@@ -100,12 +107,28 @@ impl Network {
                 }
             }
         }
-        let other: Vec<_> = (0..n).filter(|&i| seen[i] != seen[i + n]).collect();
-        if other.len() < hints.len() {
-            other
-        } else {
-            hints
+        let other: Vec<_> = (0..n)
+            .filter(|&i| seen[i] != seen[self.receive[i]])
+            .collect();
+        let reverse = other.len() < hints.len();
+        let ids = if reverse { other } else { hints };
+        let mut blue = vec![];
+        let mut orange = vec![];
+        for &id in &ids {
+            if if reverse {
+                !seen[id]
+            } else {
+                self.prev[id] != NONE
+            } {
+                blue.push(id);
+            } else {
+                orange.push(id);
+            }
         }
+        (ids, blue, orange)
+    }
+    fn boundary(&self) -> Vec<usize> {
+        self.boundary_sides().0
     }
     fn distribute(&mut self, blocked: &[usize]) -> Option<Vec<i32>> {
         let mut res = self.cap.clone();
@@ -140,12 +163,13 @@ impl Network {
 struct Bounds {
     min: i32,
     max: i32,
-    hints: Vec<usize>,
+    hints: Option<Vec<usize>>,
 }
-type Ranges = (Vec<usize>, Option<Vec<Bounds>>);
+type Ranges = (Vec<usize>, Option<Vec<Bounds>>, Vec<Value>);
 fn ranges(net: &mut Network, links: &[Edge], cross: &[Vec<usize>], excluded: &[usize]) -> Ranges {
     let mut blocked = excluded.to_vec();
     let mut support = vec![];
+    let mut transitions = vec![];
     fn include(s: &mut Vec<usize>, e: Edge) {
         insert(s, e.from);
         insert(s, e.to);
@@ -158,7 +182,7 @@ fn ranges(net: &mut Network, links: &[Edge], cross: &[Vec<usize>], excluded: &[u
             for id in net.boundary() {
                 insert(&mut support, id);
             }
-            return (support, None);
+            return (support, None, transitions);
         };
         let mut bounds = vec![];
         let mut changed = false;
@@ -167,12 +191,12 @@ fn ranges(net: &mut Network, links: &[Edge], cross: &[Vec<usize>], excluded: &[u
                 bounds.push(Bounds {
                     min: 0,
                     max: 0,
-                    hints: vec![],
+                    hints: None,
                 });
                 continue;
             }
             let min = i32::from(!net.allows(&base, i, 0));
-            let hints = if min != 0 { net.boundary() } else { vec![] };
+            let hints = (min != 0).then(|| net.boundary());
             let max = if net.allows(&base, i, e.limit) {
                 e.limit
             } else {
@@ -180,14 +204,14 @@ fn ranges(net: &mut Network, links: &[Edge], cross: &[Vec<usize>], excluded: &[u
             };
             let mut evidence = hints.clone();
             if max < e.limit {
-                evidence.extend(net.boundary());
+                evidence.get_or_insert_with(Vec::new).extend(net.boundary());
             }
             if min > max {
                 include(&mut support, e);
-                for id in evidence {
+                for id in evidence.into_iter().flatten() {
                     insert(&mut support, id);
                 }
-                return (support, None);
+                return (support, None, transitions);
             }
             bounds.push(Bounds {
                 min,
@@ -202,7 +226,8 @@ fn ranges(net: &mut Network, links: &[Edge], cross: &[Vec<usize>], excluded: &[u
                     blocked.push(j);
                     include(&mut support, e);
                     include(&mut support, links[j]);
-                    for &id in &hints {
+                    transitions.push(reason("propagation",json!([]),json!({"forced":[[e.from,e.to]],"blocked":[[links[j].from,links[j].to]],"blue":hints.clone().unwrap_or_default()})));
+                    for &id in hints.iter().flatten() {
                         insert(&mut support, id);
                     }
                     changed = true;
@@ -213,7 +238,7 @@ fn ranges(net: &mut Network, links: &[Edge], cross: &[Vec<usize>], excluded: &[u
             }
         }
         if !changed {
-            return (support, Some(bounds));
+            return (support, Some(bounds), transitions);
         }
     }
 }
@@ -221,7 +246,7 @@ pub(crate) fn balance(nums: &[Num], adj: &[[usize; 4]]) -> Option<(Move, usize)>
     let mut links = vec![];
     for n in nums {
         for d in [2, 3] {
-            if adj[n.id][d] != NONE {
+            if adj[n.id][d] != NONE && !(n.unknown && nums[adj[n.id][d]].unknown) {
                 links.push(edge(nums, n.id, d));
             }
         }
@@ -231,12 +256,77 @@ pub(crate) fn balance(nums: &[Num], adj: &[[usize; 4]]) -> Option<(Move, usize)>
     }
     let mut net = Network::new(nums, &links);
     let base = net.distribute(&[])?;
-    let movement = |i: usize, min, max, kind, hints: Vec<usize>| {
+    let movement = |i: usize,
+                    min: i32,
+                    max: i32,
+                    kind,
+                    hints: Vec<usize>,
+                    mut reasons: Vec<Value>,
+                    net: &Network| {
         let e = links[i];
         let mut checked = vec![e.from, e.to];
-        checked.extend(hints);
+        checked.extend(&hints);
         checked.sort_unstable();
         checked.dedup();
+        let pair = |i: usize| [links[i].from, links[i].to];
+        if kind == 5 {
+            let rejected = if min > 0 { 0 } else { links[i].limit };
+            reasons.push(reason(
+                "allocation",
+                json!([rejected]),
+                json!({"candidates":[pair(i)],"blue":hints}),
+            ));
+            let (_, blue, orange) = net.boundary_sides();
+            let mut sign = vec![0; nums.len()];
+            for &id in &blue {
+                sign[id] = 1;
+            }
+            for &id in &orange {
+                sign[id] = -1;
+            }
+            let sum = |ids: &[usize]| ids.iter().map(|&id| nums[id].remain).sum::<i32>();
+            let mut maximum = 0;
+            let mut candidates = vec![];
+            for (k, link) in links.iter().enumerate() {
+                let weight = sign[link.from] + sign[link.to];
+                maximum += if k == i {
+                    weight * rejected
+                } else {
+                    weight.max(0) * link.limit
+                };
+                if weight > 0 && k != i {
+                    candidates.push(pair(k));
+                }
+            }
+            let white: Vec<_> = links
+                .iter()
+                .filter(|e| {
+                    (nums[e.from].unknown || nums[e.to].unknown)
+                        && (sign[e.from] != 0 || sign[e.to] != 0)
+                })
+                .collect();
+            if !white.is_empty() {
+                let positive = white
+                    .iter()
+                    .filter(|e| sign[e.from] + sign[e.to] > 0)
+                    .count();
+                reasons.push(reason("whiteExits",json!([positive,white.len()-positive]),json!({"blue":blue,"orange":orange,"candidates":white.iter().map(|e|[e.from,e.to]).collect::<Vec<_>>()})));
+            }
+            if sum(&blue) - sum(&orange) > maximum {
+                reasons.push(reason("shortage",json!([sum(&blue),sum(&orange),maximum]),if rejected>0{json!({"blue":blue,"orange":orange,"candidates":candidates,"forced":[pair(i)]})}else{json!({"blue":blue,"orange":orange,"candidates":candidates,"blocked":[pair(i)]})}));
+            }
+        }
+        reasons.push(reason(
+            "result",
+            json!([min, max]),
+            if min > 0 {
+                json!({"forced":[pair(i)]})
+            } else if max > 0 {
+                json!({"candidates":[pair(i)]})
+            } else {
+                json!({"blocked":[pair(i)]})
+            },
+        ));
         (
             Move {
                 edge: e,
@@ -244,31 +334,20 @@ pub(crate) fn balance(nums: &[Num], adj: &[[usize; 4]]) -> Option<(Move, usize)>
                 max,
                 checked,
                 crossing: false,
+                reasons,
             },
             kind,
         )
     };
     for (i, e) in links.iter().enumerate() {
         if !net.allows(&base, i, 0) {
-            return Some(movement(i, 1, e.limit, 5, net.boundary()));
+            return Some(movement(i, 1, e.limit, 5, net.boundary(), vec![], &net));
         }
         if !net.allows(&base, i, e.limit) {
-            return Some(movement(i, 0, e.limit - 1, 5, net.boundary()));
+            return Some(movement(i, 0, e.limit - 1, 5, net.boundary(), vec![], &net));
         }
     }
-    let mut cross = vec![vec![]; links.len()];
-    for (i, h) in links.iter().enumerate().filter(|(_, e)| e.dir == 2) {
-        let a = &nums[h.from];
-        let b = &nums[h.to];
-        for (j, v) in links.iter().enumerate().filter(|(_, e)| e.dir == 3) {
-            let c = &nums[v.from];
-            let d = &nums[v.to];
-            if a.x < c.x && c.x < b.x && c.y < a.y && a.y < d.y {
-                cross[i].push(j);
-                cross[j].push(i);
-            }
-        }
-    }
+    let cross = intersections(nums, &links);
     let mut cache: Vec<(Vec<usize>, Ranges)> = vec![];
     let mut excluding = |indices: &[usize]| {
         if let Some((_, r)) = cache.iter().find(|(k, _)| k == indices) {
@@ -283,8 +362,8 @@ pub(crate) fn balance(nums: &[Num], adj: &[[usize; 4]]) -> Option<(Move, usize)>
         {
             continue;
         }
-        let (sa, a) = excluding(&[i]);
-        let (sb, b) = excluding(others);
+        let (sa, a, ta) = excluding(&[i]);
+        let (sb, b, tb) = excluding(others);
         if a.is_none() && b.is_none() {
             return None;
         }
@@ -299,14 +378,54 @@ pub(crate) fn balance(nums: &[Num], adj: &[[usize; 4]]) -> Option<(Move, usize)>
                 let mut hints = sa.clone();
                 hints.extend(&sb);
                 if let Some(l) = l {
-                    hints.extend(&l.hints);
+                    hints.extend(l.hints.iter().flatten());
                 }
                 if let Some(r) = r {
-                    hints.extend(&r.hints);
+                    hints.extend(r.hints.iter().flatten());
                 }
-                return Some(movement(j, min, max, 6, hints));
+                let pair = |i: usize| [links[i].from, links[i].to];
+                let mut reasons = vec![reason(
+                    "alternatives",
+                    json!([]),
+                    json!({"candidates":[pair(i)],"blocked":others.iter().map(|&j|pair(j)).collect::<Vec<_>>()}),
+                )];
+                for (excluded, support, transitions, bound) in
+                    [(vec![i], sa, ta, l), (others.clone(), sb, tb, r)]
+                {
+                    reasons.push(reason("omit",json!([bound.is_some()]),json!({"blocked":excluded.iter().map(|&i|pair(i)).collect::<Vec<_>>(),"blue":support})));
+                    reasons.extend(transitions);
+                    if let Some(b) = bound {
+                        reasons.push(reason(
+                            "interval",
+                            json!([b.min, b.max]),
+                            if let Some(h) = &b.hints {
+                                json!({"candidates":[pair(j)],"blue":h})
+                            } else {
+                                json!({"candidates":[pair(j)]})
+                            },
+                        ));
+                    }
+                }
+                return Some(movement(j, min, max, 6, hints, reasons, &net));
             }
         }
     }
     None
+}
+
+pub(crate) fn intersections(nums: &[Num], links: &[Edge]) -> Vec<Vec<usize>> {
+    let mut cross = vec![vec![]; links.len()];
+    for (i, h) in links.iter().enumerate().filter(|(_, e)| e.dir == 2) {
+        let a = &nums[h.from];
+        let b = &nums[h.to];
+        for (j, v) in links.iter().enumerate().filter(|(_, e)| e.dir == 3) {
+            let c = &nums[v.from];
+            let d = &nums[v.to];
+            if a.x < c.x && c.x < b.x && c.y < a.y && a.y < d.y {
+                cross[i].push(j);
+                cross[j].push(i);
+            }
+        }
+    }
+    cross
 }

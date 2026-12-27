@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.22.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.23.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -490,7 +490,7 @@ try {
     const hashi = await evaluate("renderResults.hashi");
     contract(hashi, "hashi");
     assert.equal(hashi.engine, "kit"); assert.equal(hashi.solutions, "1");
-    assert.equal(hashi.answerKind, "full"); assert.equal(hashi.difficultyVersion, 2);
+    assert.equal(hashi.answerKind, "full"); assert.equal(hashi.difficultyVersion, 3);
     assert.deepEqual(hashi.displayName, {ja: "橋をかけろ", en: "Hashiwokakero"});
     assert.equal(typeof hashi.raw.top_technique.code, "string");
     assert.ok(hashi.raw.bridges.length > 0);
@@ -499,6 +499,7 @@ try {
       const raw = result.raw;
       assert.equal(raw.steps.length, raw.step_count);
       assert.equal(typeof raw.hashi_solver_stars, "number");
+      assert.equal(typeof raw.hashi_solver_lookahead_stars, "number");
       const sum = new Map();
       for (const step of raw.steps) {
         for (const bridge of step.bridges) {
@@ -552,7 +553,8 @@ try {
     contract(unnumberedHashi, "hashi");
     assert.equal(unnumberedHashi.solutions, "1"); assert.equal(unnumberedHashi.answerKind, "full");
     checkHashiSteps(unnumberedHashi);
-    const trialHashi = await evaluate("sdk.solve('p?hashi/10/10/g2h4h3h2h2g.q2r2h.g1i2p3h4g3g4g4p1h2h1h1j1h2h')");
+    // 手筋優先の判定でも仮定(先読み)の手が出る自作の盤面。
+    const trialHashi = await evaluate("sdk.solve('p?hashi/6/6/l2g1g2m4i5m2g.g2g')");
     checkHashiSteps(trialHashi);
     const trialAt = trialHashi.raw.steps.findIndex(s => s.trial) + 1;
     assert.ok(trialAt > 0);
