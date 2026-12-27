@@ -4,12 +4,15 @@ use super::*;
 // counts touching it. Unassigned cells outside the rectangle remain free.
 pub(super) fn apply(g: &Geometry<'_>, ctx: &mut Context<'_>) -> Scan {
     let (w, h) = (g.p.w(), g.p.h());
+    let mut rectangle = 0;
     for (width, height) in [(3, 2), (2, 3), (3, 3), (4, 3), (3, 4), (4, 4)] {
         if w < width || h < height {
             continue;
         }
         for y in 0..=h - height {
             for x in 0..=w - width {
+                let slot = rectangle;
+                rectangle += 1;
                 let focus: Vec<_> = (y..y + height)
                     .flat_map(|b| (x..x + width).map(move |a| b * w + a))
                     .collect();
@@ -41,6 +44,30 @@ pub(super) fn apply(g: &Geometry<'_>, ctx: &mut Context<'_>) -> Scan {
                     .collect();
                 affected.sort_unstable();
                 affected.dedup();
+                let stamp = if let Some(cache) = ctx.cache.as_deref_mut() {
+                    let mut stamp = 0;
+                    // Exit checks read up to two orthogonal steps outside the rectangle.
+                    for &i in &touched {
+                        for j in std::iter::once(i).chain(g.neighbours[i].into_iter().flatten()) {
+                            stamp = stamp.max(cache.changed_at[j]);
+                        }
+                    }
+                    // Compatibility of a ray also depends on its distant cells.
+                    for &a in &affected {
+                        for &(i, _) in g.rays[a].iter().flatten() {
+                            stamp = stamp.max(cache.changed_at[i]);
+                        }
+                    }
+                    if cache.rectangle_miss.len() <= slot {
+                        cache.rectangle_miss.resize(slot + 1, 0);
+                    }
+                    if cache.rectangle_miss[slot] == stamp {
+                        continue;
+                    }
+                    stamp
+                } else {
+                    0
+                };
                 let rays: Vec<_> = affected
                     .into_iter()
                     .map(|a| g.rays[a].iter().filter(|r| ctx.compatible(r)).collect())
@@ -53,6 +80,9 @@ pub(super) fn apply(g: &Geometry<'_>, ctx: &mut Context<'_>) -> Scan {
                     .collect();
                 if ctx.emit(&marks, &focus)? {
                     return Ok(());
+                }
+                if let Some(cache) = ctx.cache.as_deref_mut() {
+                    cache.rectangle_miss[slot] = stamp;
                 }
             }
         }

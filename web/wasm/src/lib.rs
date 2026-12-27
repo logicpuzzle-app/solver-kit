@@ -7,7 +7,10 @@
 //! モデル版はパズル種ごとに独立で、結果 JSON の difficulty_version が示す。
 
 mod nurimisaki;
-use nurimisaki::{is_nurimisaki, solve_nurimisaki, solve_nurimisaki_first, solve_nurimisaki_rating};
+use nurimisaki::{
+    is_nurimisaki, solve_nurimisaki, solve_nurimisaki_first, solve_nurimisaki_rating,
+    solve_nurimisaki_steps,
+};
 mod starbattle;
 use starbattle::{is_starbattle, solve_starbattle, solve_starbattle_first, solve_starbattle_rating};
 
@@ -1550,6 +1553,17 @@ pub fn solve_url_rating(input: &str) -> Result<String, JsError> {
         solve_nurimisaki_rating(input).map_err(|message| JsError::new(&message))
     } else {
         solve_url(input)
+    }
+}
+
+/// 既定の上限で解ききれなかった盤面の手順を、長い上限で求める(ぬりみさき)。
+/// 難易度は変えない。ほかの種類には `{"solved":false}` を返す。
+#[wasm_bindgen]
+pub fn solve_url_steps(input: &str) -> Result<String, JsError> {
+    if is_nurimisaki(strip_query(input)) {
+        solve_nurimisaki_steps(input).map_err(|message| JsError::new(&message))
+    } else {
+        Ok(r#"{"solved":false}"#.to_string())
     }
 }
 

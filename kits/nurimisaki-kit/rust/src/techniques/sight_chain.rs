@@ -1,4 +1,7 @@
-use super::{sight_overlap::locally_possible, *};
+use super::{
+    sight_overlap::{locally_possible, pair_supports},
+    *,
+};
 
 struct Pair {
     a: usize,
@@ -22,32 +25,15 @@ pub(super) fn apply(g: &Geometry<'_>, ctx: &mut Context<'_>) -> Scan {
         }
     }
     let mut pairs = Vec::new();
-    for (a, left) in g.rays.iter().enumerate() {
+    for a in 0..g.rays.len() {
         if active[a].count_ones() < 2 {
             continue;
         }
-        for &b in &g.ray_pairs[a] {
-            let right = &g.rays[b];
+        for (index, &b) in g.ray_pairs[a].iter().enumerate() {
             if active[b].count_ones() < 2 {
                 continue;
             }
-            let mut supports = [0; 4];
-            for (k, l) in left.iter().enumerate() {
-                if active[a] & (1 << k) == 0 {
-                    continue;
-                }
-                for (m, r) in right.iter().enumerate() {
-                    if active[b] & (1 << m) == 0 || l.iter().any(|&(i, c)| r.contains(&(i, 3 - c)))
-                    {
-                        continue;
-                    }
-                    let mut merged = l.clone();
-                    merged.extend(r.iter().copied().filter(|v| !l.contains(v)));
-                    if locally_possible(g, ctx.cells, &merged) {
-                        supports[k] |= 1 << m;
-                    }
-                }
-            }
+            let supports = pair_supports(g, ctx, a, index);
             pairs.push(Pair { a, b, supports });
         }
     }

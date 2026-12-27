@@ -3,8 +3,8 @@ use crate::{
     check_solution,
     techniques::{
         self,
-        trial::{try_cells, Budget},
-        Context, BLACK, LOCAL, OPEN, WHITE,
+        trial::{try_cells, Budget, Hints},
+        Context, LocalCache, BLACK, LOCAL, OPEN, WHITE,
     },
     Clue, Puzzle,
 };
@@ -25,6 +25,8 @@ pub enum End {
     WhiteSquare,
     DeadEnd,
     Cape,
+    Split,
+    NoBlack,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -38,6 +40,8 @@ pub struct Step {
     pub end: Option<End>,
     pub pivot: Option<usize>,
     pub rounds: Option<u8>,
+    pub depth: Option<u32>,
+    pub cases: Option<u32>,
     pub chain: Vec<(usize, bool)>,
     pub work: u64,
 }
@@ -55,34 +59,77 @@ pub struct Solved {
 pub struct Limits {
     pub max_tier: u8,
     pub trial_work: u64,
+    /// Optional tighter per-step trial cap for boards of at most 400 cells.
+    pub small_trial_work: Option<u64>,
     pub total_work: u64,
+    pub case_work: u64,
+    /// Optional additional total-work cap for boards larger than 400 cells.
+    pub large_total_work: Option<u64>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_tier: 7,
-            trial_work: 2_000_000,
-            total_work: 10_000_000,
+            max_tier: 8,
+            trial_work: 80_000_000,
+            small_trial_work: None,
+            case_work: 0,
+            total_work: 80_000_000,
+            large_total_work: None,
+        }
+    }
+}
+
+impl Limits {
+    pub fn extended() -> Self {
+        Self {
+            max_tier: 8,
+            trial_work: 120_000_000,
+            small_trial_work: Some(5_000_000),
+            total_work: 500_000_000,
+            case_work: 150_000_000,
+            large_total_work: None,
+        }
+    }
+
+    fn trial_work_for(&self, cells: usize) -> u64 {
+        if cells <= 400 {
+            self.small_trial_work
+                .map_or(self.trial_work, |cap| cap.min(self.trial_work))
+        } else {
+            self.trial_work
+        }
+    }
+
+    fn total_work_for(&self, cells: usize) -> u64 {
+        if cells > 400 {
+            self.large_total_work
+                .map_or(self.total_work, |cap| cap.min(self.total_work))
+        } else {
+            self.total_work
         }
     }
 }
 
 pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
+    let total_work = limits.total_work_for(p.len());
+    let trial_work = limits.trial_work_for(p.len());
     let g = Geometry::new(p);
     let mut cells = vec![OPEN; p.len()];
     for &i in &g.circles {
         cells[i] = WHITE;
     }
     let mut steps = Vec::new();
+    let mut cache = LocalCache::new(p.len());
+    let mut hints = None;
     let mut work = 0;
     let mut step_work = 0;
     let mut highest = 0;
     let mut tier = 1;
-    let max_tier = if limits.trial_work == 0 || limits.total_work == 0 {
+    let max_tier = if trial_work == 0 || total_work == 0 {
         limits.max_tier.min(5)
     } else {
-        limits.max_tier.min(7)
+        limits.max_tier.min(8)
     };
     let state = 'solve: loop {
         if !cells.contains(&OPEN) {
@@ -101,23 +148,64 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                 .iter()
                 .filter(|(i, _)| techniques::techniques()[*i].tier == tier)
             {
-                let mut ctx = Context::new(&mut cells, index, true);
+                let mut ctx = Context::new(&mut cells, index);
+                ctx.cache = Some(&mut cache);
                 if apply(&g, &mut ctx).is_err() {
                     break 'solve State::Broken;
                 }
                 if let Some(step) = ctx.step {
                     highest = highest.max(tier);
+                    cache.update(&step, steps.len() + 2);
                     steps.push(step);
                     tier = 1;
                     continue 'solve;
                 }
             }
         } else {
+            // Keep some of this step's remaining allowance available for
+            // the exhaustive case search once the shallow techniques stall.
+            let step_remaining = total_work - (work - step_work);
+            let reserve = if max_tier == 8 {
+                limits.case_work.min(step_remaining / 2)
+            } else {
+                0
+            };
+            let trial_limit = trial_work.min(step_remaining - reserve);
+            let use_case = tier == 8 || step_work >= trial_limit;
+            let allowance = if use_case {
+                if max_tier < 8 || limits.case_work == 0 {
+                    break State::Stuck;
+                }
+                limits.case_work
+            } else {
+                trial_limit - step_work
+            };
             let mut budget = Budget {
                 used: 0,
-                limit: (limits.trial_work - step_work).min(limits.total_work - work),
+                limit: allowance.min(total_work - work),
             };
-            let deduction = try_cells(&g, &cells, &mut budget, tier == 7, None);
+            let deduction = if use_case {
+                Ok(techniques::trial::case_split(
+                    &g,
+                    &cells,
+                    &mut budget,
+                    hints.as_ref(),
+                ))
+            } else {
+                let hints = hints.get_or_insert_with(|| Hints::new(p.len()));
+                let deduction = try_cells(
+                    &g,
+                    &cells,
+                    &mut budget,
+                    if tier == 6 { 1 } else { 2 },
+                    hints,
+                );
+                if tier == 7 && matches!(deduction, Ok(None)) && budget.used < budget.limit {
+                    try_cells(&g, &cells, &mut budget, 3, hints)
+                } else {
+                    deduction
+                }
+            };
             work += budget.used;
             step_work += budget.used;
             match deduction {
@@ -130,7 +218,8 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                     }
                     step.work = step_work;
                     step_work = 0;
-                    highest = highest.max(tier);
+                    highest = highest.max(step.tier);
+                    cache.update(&step, steps.len() + 2);
                     steps.push(step);
                     tier = 1;
                     continue;
@@ -138,7 +227,7 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                 Err(()) => break State::Broken,
                 Ok(None) => {}
             }
-            if work >= limits.total_work || step_work >= limits.trial_work {
+            if use_case || work >= total_work {
                 break State::Stuck;
             }
         }
@@ -167,11 +256,14 @@ pub struct Summary {
     pub steps: usize,
     pub technique_counts: Vec<usize>,
     pub technique_cells: Vec<usize>,
-    pub tier_counts: [usize; 7],
+    pub tier_counts: [usize; 8],
     pub read_rounds: [usize; 3],
     pub pair_reads: usize,
     pub trials: usize,
     pub nested_trials: usize,
+    pub max_depth: u32,
+    pub case_splits: usize,
+    pub max_cases: u32,
     pub work: u64,
     pub max_step_work: u64,
     pub w: usize,
@@ -190,11 +282,14 @@ pub fn summary(p: &Puzzle, solved: &Solved) -> Summary {
         steps: solved.steps.len(),
         technique_counts: vec![0; info.len()],
         technique_cells: vec![0; info.len()],
-        tier_counts: [0; 7],
+        tier_counts: [0; 8],
         read_rounds: [0; 3],
         pair_reads: 0,
         trials: 0,
         nested_trials: 0,
+        max_depth: 0,
+        case_splits: 0,
+        max_cases: 0,
         work: solved.work,
         max_step_work: 0,
         w: p.w(),
@@ -220,8 +315,11 @@ pub fn summary(p: &Puzzle, solved: &Solved) -> Summary {
             result.read_rounds[usize::from(rounds - 1)] += 1;
         }
         result.pair_reads += usize::from(step.pivot.is_some());
+        result.max_depth = result.max_depth.max(step.depth.unwrap_or(0));
         result.trials += usize::from(step.tier == 6);
         result.nested_trials += usize::from(step.tier == 7);
+        result.case_splits += usize::from(step.tier == 8);
+        result.max_cases = result.max_cases.max(step.cases.unwrap_or(0));
         result.max_step_work = result.max_step_work.max(step.work);
         initial &= step.tier == 1;
         if initial {
@@ -229,4 +327,27 @@ pub fn summary(p: &Puzzle, solved: &Solved) -> Summary {
         }
     }
     result
+}
+
+#[test]
+fn large_board_budget() {
+    let limits = Limits {
+        large_total_work: Some(25_000_000),
+        ..Limits::default()
+    };
+    assert_eq!(limits.total_work_for(400), 80_000_000);
+    assert_eq!(limits.total_work_for(401), 25_000_000);
+    let explicit = Limits {
+        large_total_work: None,
+        ..limits.clone()
+    };
+    assert_eq!(explicit.total_work_for(401), 80_000_000);
+    let smaller = Limits {
+        total_work: 1_000,
+        ..limits
+    };
+    assert_eq!(smaller.total_work_for(401), 1_000);
+    let long = Limits::extended();
+    assert_eq!(long.trial_work_for(400), 5_000_000);
+    assert_eq!(long.trial_work_for(401), 120_000_000);
 }

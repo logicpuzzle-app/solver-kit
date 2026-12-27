@@ -14,4 +14,4 @@ pub use solution::{check_solution, RuleError};
 pub use solver::{solve, summary, End, Limits, Solved, State, Step, Summary};
 pub use techniques::{techniques, TechniqueInfo};
 
-pub const DIFFICULTY_VERSION: u32 = 1;
+pub const DIFFICULTY_VERSION: u32 = 2;

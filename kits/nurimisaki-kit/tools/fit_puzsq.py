@@ -9,8 +9,9 @@
 手筋で解ききれなかった盤面（state が solved でないもの）も使う。
 
 式: ★n と ★n+1 の区切りごとに、通るかどうかの点数（ロジスティック回帰）を持つ。
-材料は 6 つ: 手筋で解ききれなかったか（0／1）、ln(マス数)、
-ln(1 + 段階 4 の手数)、ln(1 + 段階 5 の手数)、ln(1 + 段階 6 の手数)、ln(1 + 段階 7 の手数)。
+材料は 7 つ: 手筋で解ききれなかったか（0／1）、ln(マス数)、
+ln(1 + 段階 3 の手数)、ln(1 + 段階 4 の手数)、ln(1 + 段階 5 の手数)、ln(1 + 段階 6 の手数)、
+ln(1 + 段階 7 の手数)。
 係数は 0 以上に制限する（難しい手が増えて評価が下がることがないように）。
 下の区切りから順に見て、最初に通らなかった区切りの手前の星になる。
 数の少ない側を重く見て当てはめる区切りがある（BALANCE）。
@@ -24,7 +25,7 @@ import numpy as np
 from scipy.optimize import minimize
 from scipy.stats import spearmanr
 
-NAMES = ("手詰まり", "ln(マス数)", "ln(1+段階4)", "ln(1+段階5)", "ln(1+段階6)", "ln(1+段階7)")
+NAMES = ("手詰まり", "ln(マス数)", "ln(1+段階3)", "ln(1+段階4)", "ln(1+段階5)", "ln(1+段階6)", "ln(1+段階7)")
 BALANCE = (0.5, 0.0, 0.3, 0.5)
 L2 = 0.3
 SPAN = 4.0  # 端の星の中の小数を決める幅（区切りの点数の単位）
@@ -36,6 +37,7 @@ def features(record):
     return [
         0.0 if record["state"] == "solved" else 1.0,
         math.log(summary["cells"]),
+        math.log1p(tiers[2]),
         math.log1p(tiers[3]),
         math.log1p(tiers[4]),
         math.log1p(tiers[5]),
@@ -127,7 +129,7 @@ def main():
         print(f"★{index + 1}|{index + 2}: {terms}, 切片 {cut[-1]:.4f}")
 
     if "--vectors" in sys.argv:
-        # puzsq.rs のテストに貼る形（解ききれなかったか、マス数、段階 4〜7 の手数、値）。
+        # puzsq.rs のテストに貼る形（解ききれなかったか、マス数、段階 3〜7 の手数、値）。
         for row in x[::60]:
             counts = ", ".join(str(round(math.expm1(value))) for value in row[2:])
             print(f"({'true' if row[0] else 'false'}, {round(math.exp(row[1]))}, [{counts}], {shown(model, row):.4f}),")

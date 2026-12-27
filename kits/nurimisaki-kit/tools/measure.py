@@ -30,28 +30,43 @@ def report(rows):
     unique = [r for r in valid if r.get("solutions") == "1"]
     print("rows", len(rows), "errors", len(rows)-len(valid))
     print("solutions", dict(collections.Counter(r.get("solutions") for r in valid)))
-    print("sound failures", sum(not r["sound"] for r in unique),
+    checked = [r for r in valid if "sound" in r]
+    print("sound checked", len(checked), "/", len(valid))
+    print("sound failures", sum(not r["sound"] for r in checked),
           "broken", sum(r["state"].lower() == "broken" for r in valid))
     print("solved (known unique)", sum(r["state"].lower() == "solved" for r in unique), "/", len(unique))
     solved = [r for r in valid if r["state"].lower() == "solved"]
     print("solved (all)", len(solved), "/", len(valid))
-    print("solved by tier (cumulative)", {t: sum(r["tier"] <= t for r in solved) for t in range(1, 8)})
+    print("solved by tier (cumulative)", {t: sum(r["tier"] <= t for r in solved) for t in range(1, 9)})
     print("technique counts", [sum(counts) for counts in zip(*(r["summary"]["technique_counts"] for r in valid))])
+    for large in (False, True):
+        group = [r for r in valid if (r["w"] * r["h"] > 400) == large]
+        print("solved", ">400" if large else "<=400", sum(r["state"] == "solved" for r in group), "/", len(group))
+    print("case splits", sum(r["summary"]["case_splits"] for r in valid))
+    if all("step_list" in r for r in valid):
+        trials = [step for r in valid for step in r["step_list"] if step["tier"] in (6, 7)]
+        cases = [step for r in valid for step in r["step_list"] if step["technique"] == "case_split"]
+        print("trial depth counts", dict(sorted(collections.Counter(s["depth"] for s in trials).items())))
+        print("case leaves", distribution([s["cases"] for s in cases]))
+        print("case depth", distribution([s["depth"] for s in cases]))
+        stuck = [r for r in valid if r["state"] == "stuck"]
+        print("stuck area", distribution([r["w"] * r["h"] for r in stuck]))
+        print("stuck open fraction", distribution([r["black"].count(None) / len(r["black"]) for r in stuck]))
     print("read rounds", [sum(counts) for counts in zip(*(r["summary"]["read_rounds"] for r in valid))])
     print("time ms (all)", distribution([r["ms"] for r in valid]))
     print("time ms (<=400)", distribution([r["ms"] for r in valid if r["w"]*r["h"]<=400]))
     print("work (unique)", distribution([r["summary"]["work"] for r in unique]))
     print("work (trial users)", distribution([r["summary"]["work"] for r in unique if r["summary"]["work"]]))
     print("count undecided <=400", sum(r["solutions"]=="?" and r["w"]*r["h"]<=400 for r in valid))
-    print("declared | solved tier 0 1 2 3 4 5 6 7 | unsolved | total")
+    print("declared | solved tier 0 1 2 3 4 5 6 7 8 | unsolved | total")
     for d in sorted({r.get("declared", "") for r in valid}):
         group = [r for r in valid if r.get("declared", "") == d]
         done = [r for r in group if r["state"].lower() == "solved"]
         tiers = collections.Counter(r["tier"] for r in done)
-        print(d or "-", *(tiers[t] for t in range(8)), "|", len(group) - len(done), "|", len(group))
+        print(d or "-", *(tiers[t] for t in range(9)), "|", len(group) - len(done), "|", len(group))
     print("stuck by area and tier", dict(sorted(collections.Counter(
         (next((s for s in (100,225,400,900) if r["w"]*r["h"]<=s), 10000),r["tier"])
-        for r in unique if r["state"].lower()=="stuck").items())))
+        for r in valid if r["state"].lower()=="stuck").items())))
 
 
 def main():
@@ -60,18 +75,22 @@ def main():
     parser.add_argument("--jobs", type=int, choices=range(1,7), default=1)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--steps", action="store_true", help="include the step list in JSONL output")
-    parser.add_argument("--tier", type=int, choices=range(1,8))
+    parser.add_argument("--tier", type=int, choices=range(1,9))
     parser.add_argument("--no-trial", action="store_true")
     parser.add_argument("--trial-work", type=int)
     parser.add_argument("--total-work", type=int)
     parser.add_argument("--nodes", type=int)
+    parser.add_argument("--extended", action="store_true")
+    parser.add_argument("--case-work", type=int)
     args = parser.parse_args()
     rows = args.tsv.read_text().splitlines()
     command = [str(BIN), "trace", "--count"]
-    for name in ("tier","trial_work","total_work","nodes"):
+    for name in ("tier","trial_work","total_work","case_work","nodes"):
         value = getattr(args,name)
         if value is not None:
             command.extend(["--"+name.replace("_","-"),str(value)])
+    if args.extended:
+        command.append("--extended")
     if args.no_trial:
         command.append("--no-trial")
     if args.steps:

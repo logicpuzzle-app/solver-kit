@@ -13,9 +13,33 @@ fn verify(p: &Puzzle, s: &Solved, answer: &[bool]) {
         .collect();
     for step in &s.steps {
         assert!(!step.black.is_empty() || !step.white.is_empty());
-        if step.rounds.is_some() {
+        assert_eq!(step.cases.is_some(), step.tier == 8);
+        if step.tier == 8 {
+            assert!(step.cases.unwrap() > 0);
+            assert!(step.focus.len() <= 12);
+            assert_eq!(step.end, None);
+        }
+        if step.tier >= 6 {
+            assert_eq!(step.rounds, None);
+            assert_eq!(step.pivot, None);
+            assert_eq!(step.assumed.len(), 1);
+            assert!(step.depth.is_some_and(|d| if step.tier == 6 {
+                d == 1
+            } else if step.tier == 7 {
+                d >= 2
+            } else {
+                d >= 1
+            }));
+            if step.tier == 6 && step.end.is_some() {
+                verify_read(p, &cells, step);
+            } else {
+                assert!(step.chain.is_empty());
+            }
+        } else if step.rounds.is_some() {
+            assert_eq!(step.depth, None);
             verify_read(p, &cells, step);
         } else {
+            assert_eq!(step.depth, None);
             assert!(step.chain.is_empty());
             assert_eq!(step.end, None);
             assert_eq!(step.pivot, None);
@@ -37,6 +61,10 @@ fn verify(p: &Puzzle, s: &Solved, answer: &[bool]) {
         );
     }
     assert_eq!(s.tier, s.steps.iter().map(|s| s.tier).max().unwrap_or(0));
+    assert_eq!(
+        nurimisaki_kit::summary(p, s).max_depth,
+        s.steps.iter().filter_map(|s| s.depth).max().unwrap_or(0)
+    );
 }
 
 #[test]
@@ -137,8 +165,9 @@ fn exhaustive_small() {
 // They need the combination techniques or trials.
 #[test]
 fn own_hard_puzzles() {
-    let mut tiers = [0; 8];
+    let mut tiers = [0; 9];
     let mut read_users = [0; 2];
+    let mut split_trials = 0;
     for line in include_str!("../../testdata/own-hard.tsv").lines() {
         let mut columns = line.split('\t');
         let (id, url, expected) = (
@@ -162,10 +191,19 @@ fn own_hard_puzzles() {
         );
         let s = solve(&puzzle, &Limits::default());
         assert_eq!(s.state, State::Solved, "{id}");
-        assert!(s.tier >= 4, "{id}");
+        assert!(s.tier >= 3, "{id}");
         verify(&puzzle, &s, &answer);
         assert_eq!(s, solve(&puzzle, &Limits::default()));
+        let extended = solve(&puzzle, &Limits::extended());
+        assert_eq!(extended.state, State::Solved);
+        verify(&puzzle, &extended, &answer);
+        assert_eq!(extended, solve(&puzzle, &Limits::extended()));
         tiers[usize::from(s.tier)] += 1;
+        split_trials += s
+            .steps
+            .iter()
+            .filter(|step| step.technique == "trial" && step.end == Some(End::Split))
+            .count();
         read_users[0] += usize::from(s.steps.iter().any(|step| step.tier == 4));
         read_users[1] += usize::from(s.steps.iter().any(|step| step.technique == "short_read"));
         let no_trial = Limits {
@@ -176,7 +214,8 @@ fn own_hard_puzzles() {
         assert!(s.tier <= 5 && s.work == 0);
         verify(&puzzle, &s, &answer);
     }
-    assert!(tiers[6] > 0 && tiers[7] > 0, "{tiers:?}");
+    assert!(tiers[5] > 0 && tiers[6] > 0, "{tiers:?}");
+    assert!(split_trials > 0);
     assert!(read_users.iter().all(|&n| n > 0), "{read_users:?}");
 }
 
@@ -204,19 +243,23 @@ fn corpus_soundness() {
 
 #[test]
 fn genuine_nested_trial() {
-    // An original small puzzle with unnumbered circles, based on the
-    // positions of the circles in our own generated puzzles.
-    let p = puzzlink::parse("nurimisaki/6/6/g.g.h.j.m.h.n.h.g").unwrap();
+    // An original small board with unnumbered circles, found by a random
+    // search of our own. It has more than one answer, so the solver stops
+    // after the moves that every answer shares.
+    let p = puzzlink::parse("nurimisaki/6/6/h.m.q.n.g.h").unwrap();
     let s = solve(&p, &Limits::default());
     let nested = s.steps.iter().find(|s| s.tier == 7).unwrap();
-    assert_eq!(nested.assumed, vec![(25, true)]);
-    assert_eq!(nested.black, vec![17]);
-    assert_eq!(nested.white, vec![10]);
+    assert_eq!(nested.assumed, vec![(0, true)]);
+    assert_eq!(nested.black, vec![3]);
+    assert!(nested.white.is_empty());
+    assert_eq!(nested.depth, Some(2));
+    assert_eq!(s, solve(&p, &Limits::default()));
     assert_eq!(s.state, State::Stuck);
     let limits = Limits {
         max_tier: 7,
         trial_work: 1000,
         total_work: 1200,
+        ..Limits::default()
     };
     let bounded = solve(&p, &limits);
     assert!(bounded.work <= limits.total_work);
@@ -230,8 +273,8 @@ fn genuine_nested_trial() {
 // deliberately hidden, so a contradiction cannot rely on an omitted parent.
 fn verify_read(p: &Puzzle, cells: &[Option<bool>], step: &nurimisaki_kit::Step) {
     use nurimisaki_kit::Clue;
-    let rounds = step.rounds.unwrap();
-    assert!((1..=3).contains(&rounds));
+    let rounds = step.rounds.unwrap_or(0);
+    assert!(rounds <= 3);
     if step.pivot.is_none() {
         assert_eq!(step.assumed.len(), 1);
         let (i, assumed) = step.assumed[0];
@@ -242,7 +285,7 @@ fn verify_read(p: &Puzzle, cells: &[Option<bool>], step: &nurimisaki_kit::Step) 
         .iter()
         .enumerate()
         .map(|(j, &c)| {
-            if step.focus.contains(&j) || p.clues()[j] != Clue::None {
+            if step.tier == 6 || step.focus.contains(&j) || p.clues()[j] != Clue::None {
                 c
             } else {
                 None
@@ -256,7 +299,7 @@ fn verify_read(p: &Puzzle, cells: &[Option<bool>], step: &nurimisaki_kit::Step) 
         replay[i] = Some(assumed);
     }
     for &(j, color) in &step.chain {
-        assert!(step.focus.contains(&j));
+        assert!(step.focus.contains(&j) || step.tier == 6);
         assert_eq!(replay[j], None);
         assert_eq!(cells[j], None);
         replay[j] = Some(color);
@@ -361,6 +404,7 @@ fn verify_read(p: &Puzzle, cells: &[Option<bool>], step: &nurimisaki_kit::Step) 
             "cape_hit" => rounds == 1 && step.end == Some(End::Cape),
             "cape_pair" => rounds == 1 && step.pivot.is_some(),
             "short_read" => rounds >= 2,
+            "trial" => step.depth == Some(1),
             _ => false,
         },
         "{step:?}"
@@ -371,6 +415,43 @@ fn verify_read(p: &Puzzle, cells: &[Option<bool>], step: &nurimisaki_kit::Step) 
             End::WhiteSquare => white_square,
             End::DeadEnd => dead_end,
             End::Cape => sight,
+            End::NoBlack => replay.iter().all(|&c| c == Some(false)),
+            End::Split => {
+                // A cape is a dead end, so the white area may also be split when
+                // its cells can only meet through a circle.
+                let split = |capes_block: bool| {
+                    let wall = |i: usize| {
+                        replay[i] == Some(true) || capes_block && p.clues()[i] != Clue::None
+                    };
+                    let Some(root) = (0..p.len()).find(|&i| replay[i] == Some(false) && !wall(i))
+                    else {
+                        return false;
+                    };
+                    let mut seen = vec![false; p.len()];
+                    let mut stack = vec![root];
+                    seen[root] = true;
+                    while let Some(i) = stack.pop() {
+                        for j in (0..4).filter_map(|d| neighbour(i, d)) {
+                            if !seen[j] && !wall(j) {
+                                seen[j] = true;
+                                stack.push(j);
+                            }
+                        }
+                    }
+                    (0..p.len()).any(|i| {
+                        if replay[i] != Some(false) {
+                            false
+                        } else if wall(i) {
+                            !(0..4).filter_map(|d| neighbour(i, d)).any(|j| {
+                                replay[j] != Some(true) && (seen[j] || p.clues()[j] != Clue::None)
+                            })
+                        } else {
+                            !seen[i]
+                        }
+                    })
+                };
+                split(false) || split(true)
+            }
         },
         "{step:?}"
     );
@@ -410,7 +491,7 @@ fn expect_step(p: &Puzzle, expected: nurimisaki_kit::Step) -> State {
     assert_eq!(actual, &expected);
     assert_eq!(solved, solve(p, &limits));
     let counts = nurimisaki_kit::summary(p, &solved);
-    assert_eq!(counts.technique_counts.len(), 21);
+    assert_eq!(counts.technique_counts.len(), 22);
     assert_eq!(
         counts.pair_reads,
         solved.steps.iter().filter(|s| s.pivot.is_some()).count()
@@ -440,6 +521,8 @@ fn read_dead_end() {
             assumed: vec![(19, false)],
             pivot: None,
             end: Some(End::DeadEnd),
+            depth: None,
+            cases: None,
             rounds: Some(1),
             chain: vec![(0, false), (1, true)],
             focus: vec![0, 1, 4, 5, 15, 19],
@@ -460,6 +543,8 @@ fn read_square() {
             assumed: vec![(16, true)],
             pivot: None,
             end: Some(End::BlackSquare),
+            depth: None,
+            cases: None,
             rounds: Some(1),
             chain: vec![(15, true), (21, true)],
             focus: vec![15, 16, 20, 21],
@@ -480,6 +565,8 @@ fn read_sight() {
             assumed: vec![(20, false)],
             pivot: None,
             end: Some(End::Cape),
+            depth: None,
+            cases: None,
             rounds: Some(1),
             chain: vec![(21, false)],
             focus: vec![17, 20, 21, 22, 23],
@@ -500,6 +587,8 @@ fn read_two_rounds() {
             assumed: vec![(3, false)],
             pivot: None,
             end: Some(End::Cape),
+            depth: None,
+            cases: None,
             rounds: Some(2),
             chain: vec![(2, false), (8, false), (7, true)],
             focus: vec![2, 3, 4, 7, 8, 9, 14],
@@ -520,6 +609,8 @@ fn read_three_rounds() {
             assumed: vec![(5, true)],
             pivot: None,
             end: Some(End::BlackSquare),
+            depth: None,
+            cases: None,
             rounds: Some(3),
             chain: vec![(0, true), (1, true), (6, true)],
             focus: vec![0, 1, 2, 5, 6, 7],
@@ -542,6 +633,8 @@ fn read_hollow() {
             assumed: vec![(3, false)],
             end: Some(End::WhiteSquare),
             pivot: None,
+            depth: None,
+            cases: None,
             rounds: Some(1),
             chain: vec![(4, false), (8, false)],
             focus: vec![2, 3, 4, 8, 9],
@@ -564,6 +657,8 @@ fn cape_pair_adjacent() {
             assumed: vec![(2, true), (10, true)],
             end: Some(End::DeadEnd),
             pivot: Some(9),
+            depth: None,
+            cases: None,
             rounds: Some(1),
             chain: vec![(3, true), (4, false)],
             focus: vec![2, 3, 4, 5, 9, 10, 11, 12],
@@ -592,6 +687,8 @@ fn cape_pair_opposite() {
             assumed: vec![(3, true), (17, true)],
             end: Some(End::Cape),
             pivot: Some(10),
+            depth: None,
+            cases: None,
             rounds: Some(1),
             chain: vec![(15, false), (21, false)],
             focus: vec![1, 3, 7, 10, 14, 15, 17, 21],
@@ -614,6 +711,8 @@ fn cape_pair_at_edge() {
             assumed: vec![(12, true), (4, true)],
             end: Some(End::BlackSquare),
             pivot: Some(5),
+            depth: None,
+            cases: None,
             rounds: Some(1),
             chain: vec![(3, true), (11, true)],
             focus: vec![3, 4, 5, 10, 11, 12],
@@ -636,6 +735,8 @@ fn cape_pair_short_read() {
             assumed: vec![(14, true), (18, true)],
             end: Some(End::BlackSquare),
             pivot: Some(13),
+            depth: None,
+            cases: None,
             rounds: Some(3),
             chain: vec![(19, true), (24, true), (23, true)],
             focus: vec![13, 14, 18, 19, 23, 24],
@@ -669,6 +770,7 @@ fn technique_order_and_read_json() {
         ("local_cases", 5),
         ("trial", 6),
         ("nested_trial", 7),
+        ("case_split", 8),
     ];
     assert_eq!(
         info.iter().map(|t| (t.id, t.tier)).collect::<Vec<_>>(),
@@ -679,6 +781,8 @@ fn technique_order_and_read_json() {
         (End::WhiteSquare, "white_square"),
         (End::DeadEnd, "dead_end"),
         (End::Cape, "cape"),
+        (End::Split, "split"),
+        (End::NoBlack, "no_black"),
     ] {
         assert_eq!(serde_json::to_value(end).unwrap(), name);
     }

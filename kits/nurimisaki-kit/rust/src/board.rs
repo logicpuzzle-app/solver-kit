@@ -54,6 +54,7 @@ pub(crate) struct Geometry<'a> {
     pub rays: Vec<Vec<crate::techniques::Pattern>>,
     pub rays_at: Vec<Vec<usize>>,
     pub ray_pairs: Vec<Vec<usize>>,
+    pub ray_near: Vec<Vec<usize>>,
     pub read_rules: Vec<Vec<crate::techniques::read::Rule>>,
 }
 
@@ -91,6 +92,7 @@ impl<'a> Geometry<'a> {
             rays: Vec::new(),
             rays_at: vec![Vec::new(); p.len()],
             ray_pairs: Vec::new(),
+            ray_near: Vec::new(),
             read_rules: Vec::new(),
         };
         g.rays = g
@@ -107,16 +109,21 @@ impl<'a> Geometry<'a> {
         }
         for (a, rays) in g.rays.iter().enumerate() {
             let mut near = Vec::new();
+            let mut dependencies = Vec::new();
             for &(i, _) in rays.iter().flatten() {
                 for j in std::iter::once(i).chain(g.neighbours[i].into_iter().flatten()) {
                     for k in std::iter::once(j).chain(g.neighbours[j].into_iter().flatten()) {
                         near.extend(g.rays_at[k].iter().copied().filter(|&b| b > a));
+                        dependencies.push(k);
                     }
                 }
             }
             near.sort_unstable();
             near.dedup();
             g.ray_pairs.push(near);
+            dependencies.sort_unstable();
+            dependencies.dedup();
+            g.ray_near.push(dependencies);
         }
         g.read_rules = crate::techniques::read::affected_rules(&g);
         g

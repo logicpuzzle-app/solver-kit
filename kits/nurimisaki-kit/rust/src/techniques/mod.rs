@@ -109,24 +109,24 @@ const INFO: &[TechniqueInfo] = &[
         3,
         "閉じた区画",
         "Closed area",
-        "黒に囲まれて白地につながれないマスは黒です。",
-        "Cells enclosed by black that cannot reach the white area are black."
+        "黒や丸に囲まれて白地につながれないマスは黒です。丸は岬（行き止まり）なので、白地は丸を通り抜けてはつながれません。",
+        "Cells enclosed by black cells and circles that cannot reach the white area are black. A circle is a cape, a dead end, so the white area cannot connect through it."
     ),
     info!(
         white_cut,
         3,
         "白地のつなぎ目",
         "White connection",
-        "黒にすると白地が分かれてしまうマスは白です。",
-        "A cell that would split the white area if black must be white."
+        "黒にすると白地が分かれてしまうマスは白です。丸は岬（行き止まり）なので、白地は丸を通り抜けてはつながれません。",
+        "A cell that would split the white area if black must be white. A circle is a cape, a dead end, so the white area cannot connect through it."
     ),
     info!(
         area_square,
         3,
         "区画の出口",
         "Area exit",
-        "出口をふさぐと中が全部黒になり、黒の 2×2 ができてしまう区画は、出口が白です。",
-        "If closing the exit would turn an area all black and create a black 2×2, the exit is white."
+        "出口をふさぐと中が全部黒になり、黒の 2×2 ができてしまう区画は、出口が白です。丸は出口になりません。",
+        "If closing the exit would turn an area all black and create a black 2×2, the exit is white. A circle is not an exit."
     ),
     info!(
         blockade,
@@ -213,8 +213,16 @@ const INFO: &[TechniqueInfo] = &[
         7,
         "入れ子の仮置き",
         "Nested trial",
-        "仮置きの中で、もう 1 段だけ仮置きを使います。",
-        "Use one more level of trial inside a trial."
+        "仮置きの中で、さらに読みや仮置きを使います。",
+        "Use additional lookahead or trials inside a trial."
+    ),
+    info!(
+        case_split,
+        8,
+        "場合分け",
+        "Case analysis",
+        "仮定した色から場合分けを繰り返し、すべての場合が矛盾するため反対の色に決まります。",
+        "Split into cases under an assumption. If every case contradicts the rules, the opposite colour is forced."
     ),
 ];
 
@@ -236,50 +244,54 @@ pub(crate) const LOCAL: &[(usize, Apply)] = &[
     // One scan finds the four one-round shapes in cell order, then cape pairs.
     (10, read::ahead),
     (15, read::short),
+    (18, local_cases::apply),
     (16, sight_overlap::apply),
     (17, sight_chain::apply),
-    (18, local_cases::apply),
 ];
 
-// The cheap sweeps used inside trial propagation. Sight cases here only
-// test colour compatibility; the full local-neighbourhood check is used
-// by the recorded human solver.
-const FAST: &[Apply] = &[
-    cape_exit::apply,
-    square::apply,
-    not_cape::apply,
-    sight::apply,
-    black_exists::apply,
-    sight_cases::fast,
-    run_end::apply,
-    closed_area::apply,
-    white_cut::apply,
-];
+pub(crate) struct LocalCache {
+    pub changed_at: Vec<usize>,
+    pub rectangle_miss: Vec<usize>,
+    pub sight_pairs: Vec<Vec<(usize, [u8; 4])>>,
+}
+
+impl LocalCache {
+    pub fn new(n: usize) -> Self {
+        Self {
+            changed_at: vec![1; n],
+            rectangle_miss: Vec::new(),
+            sight_pairs: Vec::new(),
+        }
+    }
+
+    pub fn update(&mut self, step: &Step, generation: usize) {
+        for &i in step.black.iter().chain(&step.white) {
+            self.changed_at[i] = generation;
+        }
+    }
+}
 
 pub(crate) struct Context<'a> {
     pub cells: &'a mut [u8],
-    record: bool,
-    pub changed: bool,
+    pub cache: Option<&'a mut LocalCache>,
     pub step: Option<Step>,
     index: usize,
 }
 
 impl<'a> Context<'a> {
-    pub fn new(cells: &'a mut [u8], index: usize, record: bool) -> Self {
+    pub fn new(cells: &'a mut [u8], index: usize) -> Self {
         Self {
             cells,
-            record,
-            changed: false,
+            cache: None,
             step: None,
             index,
         }
     }
 
-    // In a trace, stop after one deduction. In trial propagation, sweep the
-    // entire technique, using the current colours for each new deduction.
+    // Record one deduction and leave the board ready for the next technique.
     pub fn emit(&mut self, marks: &[Mark], focus: &[usize]) -> Result<bool, ()> {
         // Keep the final trace replayable even when a puzzle has no solution.
-        if self.record && !self.compatible(marks) {
+        if !self.compatible(marks) {
             return Err(());
         }
         let mut black = Vec::new();
@@ -288,20 +300,17 @@ impl<'a> Context<'a> {
             match self.cells[i] {
                 OPEN => {
                     self.cells[i] = color;
-                    self.changed = true;
-                    if self.record {
-                        if color == BLACK {
-                            black.push(i);
-                        } else {
-                            white.push(i);
-                        }
+                    if color == BLACK {
+                        black.push(i);
+                    } else {
+                        white.push(i);
                     }
                 }
                 c if c == color => {}
                 _ => return Err(()),
             }
         }
-        if self.record && (!black.is_empty() || !white.is_empty()) {
+        if !black.is_empty() || !white.is_empty() {
             black.sort_unstable();
             white.sort_unstable();
             let mut focus = focus.to_vec();
@@ -317,6 +326,8 @@ impl<'a> Context<'a> {
                 end: None,
                 pivot: None,
                 rounds: None,
+                depth: None,
+                cases: None,
                 chain: Vec::new(),
                 work: 0,
             });
@@ -413,7 +424,7 @@ pub(crate) fn deduction(url: &str, fixed: &[(usize, u8)], index: usize) -> Step 
     for &(i, c) in fixed {
         b[i] = c;
     }
-    let mut ctx = Context::new(&mut b, index, true);
+    let mut ctx = Context::new(&mut b, index);
     LOCAL.iter().find(|(i, _)| *i == index).unwrap().1(&g, &mut ctx).unwrap();
     ctx.step.unwrap()
 }

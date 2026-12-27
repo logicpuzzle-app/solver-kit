@@ -9,7 +9,7 @@ let worker = null;
 let serial = 0;
 let active = null;
 
-function solveInWorker(url, signal, onPartial) {
+function solveInWorker(url, signal, onPartial, steps = false) {
   return new Promise(resolve => {
     let current;
     const id = ++serial;
@@ -58,7 +58,7 @@ function solveInWorker(url, signal, onPartial) {
         finish({ status: "error", error: "Worker message could not be read", raw: {} });
       };
       signal.addEventListener("abort", stop, { once: true });
-      current.postMessage({ id, url });
+      current.postMessage({ id, url, steps });
     } catch (error) {
       discard();
       finish({ status: "error", error: String(error.message || error), errorKey: "solver_failed", raw: {} });
@@ -156,7 +156,7 @@ export function mergeFallback(result, fallback, reason) {
     const raw = { ...result.raw, solutions: fallback.solutions, rating_pending: false };
     const clearRating = () => Object.assign(raw, {
       rating_hundredths: null, top_technique: null, tier: null, step_count: null,
-      unsolved: null, techniques: null, steps: null,
+      unsolved: null, techniques: null, steps: null, steps_pending: false,
     });
     if (fallback.solutions === "1" && fallback.answerKind === "full") {
       const board = fallback.raw.board;
@@ -196,11 +196,22 @@ function cspuzResult(data) {
     raw: { engine: "cspuz", board, ...(example ? { example } : {}) } };
 }
 
+// The longer run replaces the technique summary and adds the steps; the rating stays as measured.
+export function mergeSteps(result, more) {
+  const raw = { ...result.raw, steps_pending: false };
+  const found = more.status === "ok" ? more.raw : null;
+  const same = found?.solved === true && Array.isArray(found.black) && found.black.length === raw.black.length &&
+    found.black.every((cell, i) => cell === raw.black[i]);
+  if (!same) return { ...result, raw: { ...raw, steps_failed: true } };
+  return { ...result, raw: { ...raw, steps: found.steps, techniques: found.techniques,
+    top_technique: found.top_technique, tier: found.tier, step_count: found.step_count, unsolved: 0 } };
+}
+
 export function cancelSolve() {
   active?.abort();
 }
 
-export async function solveRaw(url, { signal, onProgress, onPartial, engine = "auto", threads = "auto" } = {}) {
+export async function solveRaw(url, { signal, onProgress, onPartial, engine = "auto", threads = "auto", steps = false } = {}) {
   active?.abort();
   const controller = new AbortController();
   active = controller;
@@ -237,6 +248,15 @@ export async function solveRaw(url, { signal, onProgress, onPartial, engine = "a
         const reason = fallbackReason(result) ?? multipleReason(result, kind);
         if (reason && !controller.signal.aborted) {
           result = mergeFallback(result, await solveCspuz(url, controller.signal, kind), reason);
+        }
+        if (result.status === "ok" && result.raw.steps_pending === true) {
+          if (!steps || result.raw.solutions !== "1" || controller.signal.aborted) {
+            result = { ...result, raw: { ...result.raw, steps_pending: false } };
+          } else {
+            // The verdict and the rating are ready; only the steps need the longer run.
+            try { onPartial?.(result); } catch {}
+            result = mergeSteps(result, await solveInWorker(url, controller.signal, null, true));
+          }
         }
       } else result = { ...await solveCspuz(url, controller.signal, kind), engine: "cspuz" };
     }

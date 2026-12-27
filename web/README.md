@@ -13,7 +13,7 @@ puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解く�
 - へやわけ: `kits/heyawake-kit`(難易度 v7)
 - 橋をかけろ: `kits/hashi-kit`(難易度 v2、[hashi-solver](https://github.com/mukki-kimukki/hashi-solver) by mukki の Rust 移植、MIT)
 - スターバトル: `kits/starbattle-kit`（難易度 v1）
-- ぬりみさき: `kits/nurimisaki-kit`（難易度 v1）
+- ぬりみさき: `kits/nurimisaki-kit`（難易度 v2）
 - ナンバーリンク: cspuz_core fork の SAT cube-and-conquer / rowscan_dfs の Row-scan DFS(ともに MIT、難易度判定なし)
 - 一般パズル: cspuz_core（MIT、プリビルド済み wasm を共有）
 - 生成機能は初期スコープ外(エンジン側には存在する)
@@ -197,7 +197,7 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.21.0"`）。1.21.0 でましゅの手筋が増え（通路・内と外・くびれ）、難易度がモデル v4 になった（`rating`・`stars`・`raw.level` の値が変わる。`difficultyVersion` は 4。引数と結果の形は同じ）。1.20.0 でぬりみさきが難易度・手順つきの `kit` になった。1.19.0 でましゅの難易度がモデル v3 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 3。引数と結果の形は同じ）。1.18.0 でスターバトルが難易度・手順つきの `kit` になった。
+- `VERSION`: SDK のバージョン文字列（現在 `"1.22.0"`）。1.22.0 でぬりみさきの難易度がモデル v2 になり（`rating`・`stars` の値が変わる。`difficultyVersion` は 2）、`solve` に `steps` オプション、結果に `stepsPending` が加わった（下記）。1.21.0 でましゅの手筋が増え（通路・内と外・くびれ）、難易度がモデル v4 になった（`rating`・`stars`・`raw.level` の値が変わる。`difficultyVersion` は 4。引数と結果の形は同じ）。1.20.0 でぬりみさきが難易度・手順つきの `kit` になった。1.19.0 でましゅの難易度がモデル v3 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 3。引数と結果の形は同じ）。1.18.0 でスターバトルが難易度・手順つきの `kit` になった。
   1.17.1 で橋をかけろの判定が、全体がつながる場合を孤立としないようになった（引数と結果の形は同じ）。1.17.0 で橋をかけろの難易度が v2 になり、手順表示に対応した。1.16.0 で橋をかけろが難易度つきの `kit` になり、答えと解の数を先に渡すようになった。1.15.0 でへやわけの難易度が v10 になり、最高手筋と手順に「領域のペナルティ」（`region_penalty`）が加わった。1.14.0 でへやわけの難易度が v9 になり、最高手筋と手順に8つの手筋が加わった（結果の形は同じ）。1.13.0 でへやわけの難易度が v8 になった（結果の形は同じ）。1.12.0 でへやわけの難易度付き結果に `raw.steps` が加わった。1.11.0 でへやわけの難易度が v7 になり、最高手筋に「通れない窓」と「2 択の形」が加わった（結果の形は同じ）。1.10.0 でへやわけの難易度が v6 になり、最高手筋に「分断の予約」と「領域の勘定」が加わった（結果の形は同じ）。1.9.0 で `solve` に `onPartial` を足した（へやわけは答えと解の数を先に渡し、難易度はあとから。`onPartial` を渡さなければ結果は 1.8.0 と同じ）。1.8.0 でへやわけの難易度が v5 になった（結果の形は同じ）。1.7.0 で `supportedKind` が puzz.link の `heyawacky`(不定形へやわけ)にも `heyawake` を返すようになった（結果の形は同じ）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
   なった（それまでは `cspuz`。引数と結果の形は同じ）。1.4.0 でナンバーリンクの `engine: "auto"` が
   全サイズでハイブリッドになった（引数と結果の形は 1.3.0 と同じ。協調 SAT が解いたときは
@@ -208,7 +208,7 @@ if (sdk.supportedKind(url)) {
   種別の検出だけを行い、盤面のパース・解析は行わない。
   puzz.link URL と `p?kind/...`・クエリ部分を受け付ける。
   スリザーリンクの URL は `slither`、ましゅは `mashu` / `masyu` / `pearl`、橋をかけろは `hashi` / `hashikake` / `bridges` に対応する。
-- `solve(url, { signal, onProgress, onPartial, engine = "auto", threads = "auto" } = {})`:
+- `solve(url, { signal, onProgress, onPartial, engine = "auto", threads = "auto", steps = false } = {})`:
   `Promise<SolveResult>`。`engine` は `auto` / `sat` / `dfs`、`threads` は `auto` または
   1〜64 の整数（DFS は同時実行最大8）。両オプションはナンバーリンクだけに適用する。
   自動選択は上記「ナンバーリンク」節と同じ。`onProgress` もナンバーリンクのみで、
@@ -218,6 +218,11 @@ if (sdk.supportedKind(url)) {
   1 回だけ呼ばれる。引数は `SolveResult` と同じ形で、`ratingPending` が `true`、`rating`・`stars` は `null`。
   唯一解で解答図が完成しているときだけ呼ばれる（複数解・解なし・cspuz での解き直しが要る盤面では呼ばれない）。
   このあと `solve` の Promise が難易度の入った結果で解決する。中止したときは `aborted` で解決する。
+  `steps`（既定は `false`）を `true` にすると、ぬりみさきで、既定の上限では手筋で解ききれなかった唯一解の盤面について、
+  難易度を出したあとに長い上限で手順（`raw.steps`）を求め直す（数秒〜数十秒かかることがある）。このとき `onPartial` が
+  もう 1 回、`stepsPending` が `true`・`rating` 入りの結果で呼ばれ、そのあと Promise が解決する。求め直しても
+  解ききれなかった場合は `raw.steps` が `null` のまま、`raw.steps_failed` が `true` になる。難易度（`rating`）は
+  求め直しの前後で変わらない。`steps` を付けなければこの段は動かず、結果の出る速さは今までどおり。
 - `renderAnswer(result, { doc = document, labels = {}, step } = {})`: `SVGSVGElement | null`。
   `solve()` の結果から解答盤面を生成する。解が表示できない場合は本体ページと同じ問題盤面・
   途中盤面を返す。`status !== "ok"`・`raw` がない・描画できない場合は `null`。
@@ -307,18 +312,25 @@ if (sdk.supportedKind(url)) {
 | `top_technique` | `{ id, tier, rank }`（手筋で行き詰まった場合は `name_ja, name_en` も含む）、未評価なら `null` |
 | `tier`, `step_count` | 使った最高段階、手数。未評価なら `null` |
 | `unsolved` | 残った未定マス数。完解なら 0、未評価なら `null` |
-| `difficulty_version` | `1` |
+| `difficulty_version` | `2` |
 | `techniques` | `[{ id, tier, rank, name_ja, name_en, text_ja, text_en }, …]`、手筋で完解した場合のみ |
-| `steps` | `[{ technique, tier, rank, basic, black, white, focus, assumed, end, pivot, rounds, chain }, …]`、手筋で完解した場合のみ |
+| `steps` | `[{ technique, tier, rank, basic, black, white, focus, assumed, end, pivot, rounds, chain, depth, cases }, …]`、手筋で完解した場合のみ |
+| `steps_pending` | `solve` に `steps: true` を付けたときの途中結果（`onPartial`）でだけ `true`。長い上限で手順を求めている |
+| `steps_failed` | 長い上限でも手順が最後まで求められなかったときだけ `true` |
 
-`rank` はキットの21手筋の一覧における 0 始まりの順位。 `basic` は段階1の手で真。
+`rank` はキットの22手筋の一覧における 0 始まりの順位。 `basic` は段階1の手で真。
 `black`・`white` はその手で確定したマス番号、`focus` は根拠のマス番号。
 `assumed` は仮に置いたマスと色の配列 `[{ cell, black }, …]`。仮置きと1マスの読みは1つ、岬のペアは2つ、その他は空。
 読みの手（仮に置いて基本の手を進めると矛盾する手）では、`rounds` が進めた回数（1〜3）、
 `end` が行き着く矛盾（`"black_square"` / `"white_square"` / `"dead_end"` / `"cape"`）、
 `chain` が矛盾までに決まるマスと色の配列 `[{ cell, black }, …]`、`pivot` が岬のペアに使った丸のマス番号（岬のペア以外は `null`）。
-読み以外の手では `rounds`・`end` が `null`、`chain` が空。手順図では、仮に置いたマスを破線、`chain` を薄い印で示す。
-手筋で行き詰まった場合も難易度を推定する。2500 マスを超える場合は難易度測定を省く。
+読み以外の手では `rounds` が `null`。手順図では、仮に置いたマスを破線、`chain` を薄い印で示す。
+仮置き（`trial`・`nested_trial`）と場合分け（`case_split`）の手では、`depth` が仮定の重なり（仮置きは 1、入れ子の仮置きは 2〜3、
+場合分けは木の深さ）。片方の色の矛盾で決まった仮置きでは、`assumed` が矛盾した色、`end` が行き着く矛盾（読みの 4 種に加えて、
+白地が分かれる `"split"`、黒マスがなくなる `"no_black"`）、`chain` が矛盾までに決まるマス。場合分けでは `cases` が
+矛盾に行き着いた場合の数、`focus` が仮定したマスと場合を分けたマス（12 マスまで）。それ以外の手では `depth`・`cases` が `null`。
+難易度は既定の上限で解いた記録から出す。既定の上限で行き詰まった場合も難易度を推定し、`steps` は `null`、`unsolved` が残りのマス数になる
+（`solve` に `steps: true` を付けると、長い上限で求め直した手順が入り、`unsolved` は 0 になる）。2500 マスを超える場合は難易度測定を省く。
 
 ```ts
 type SolveResult = {
@@ -328,6 +340,7 @@ type SolveResult = {
   rating: number | null;
   stars: 1 | 2 | 3 | 4 | 5 | null;
   ratingPending: boolean; // onPartial に渡る結果だけ true。solve の戻り値では常に false
+  stepsPending: boolean; // steps: true のときの onPartial の結果だけ true。難易度は出ていて、手順を求めている
   difficultyVersion: number | null;
   elapsedMs: number;
   engine: "kit" | "numlin" | "cspuz" | "cspuz-fallback";

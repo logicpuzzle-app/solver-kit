@@ -3,7 +3,7 @@ use super::*;
 // If closing an entrance leaves a 2×2 completely outside the known white
 // area's reach, that entrance must stay open.
 pub(super) fn apply(g: &Geometry<'_>, ctx: &mut Context<'_>) -> Scan {
-    let Some(cuts) = super::white_cut::cuts(g, ctx.cells)? else {
+    let Some(cuts) = super::white_cut::cuts(g, ctx.cells).map_err(|_| ())? else {
         return Ok(());
     };
     let root = cuts.root;
@@ -20,7 +20,10 @@ pub(super) fn apply(g: &Geometry<'_>, ctx: &mut Context<'_>) -> Scan {
             for k in g.neighbours[j].into_iter().flatten() {
                 if k != i && seen[k] != stamp && ctx.cells[k] != BLACK {
                     seen[k] = stamp;
-                    stack.push(k);
+                    // A circle is a dead end: the search reaches it but does not pass.
+                    if g.p.clues()[k] == Clue::None {
+                        stack.push(k);
+                    }
                 }
             }
         }

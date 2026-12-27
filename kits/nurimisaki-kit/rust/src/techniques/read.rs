@@ -1,7 +1,7 @@
 //! Bounded, simultaneous propagation with a dependency history for each mark.
 use super::*;
 use crate::End;
-use std::borrow::Cow;
+use std::{borrow::Cow, cell::Cell};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Rule {
@@ -10,15 +10,15 @@ pub(crate) enum Rule {
     Sight(usize),
 }
 
-struct Conflict {
-    end: End,
-    reasons: Vec<usize>,
-    place: Vec<usize>,
+pub(super) struct Conflict {
+    pub(super) end: End,
+    pub(super) reasons: Vec<usize>,
+    pub(super) place: Vec<usize>,
 }
 
-struct Forced {
-    mark: Mark,
-    reasons: Vec<usize>,
+pub(super) struct Forced {
+    pub(super) mark: Mark,
+    pub(super) reasons: Vec<usize>,
 }
 
 struct Proof {
@@ -29,12 +29,16 @@ struct Proof {
 
 // At the entrance to a read all these rules are already at a fixed point.
 // Only rules touching a changed cell can give a new deduction or contradiction.
-struct Reader<'a, 'p> {
+pub(super) struct Reader<'a, 'p> {
     g: &'a Geometry<'p>,
     base: &'a [u8],
     initial: Vec<[bool; 3]>,
     local_black: Vec<bool>,
     rays: Vec<[Option<&'a Pattern>; 4]>,
+    work: Cell<u64>,
+    limit: u64,
+    track: bool,
+    allowed: Option<Vec<bool>>,
 }
 
 pub(crate) fn affected_rules(g: &Geometry<'_>) -> Vec<Vec<Rule>> {
@@ -58,7 +62,7 @@ pub(crate) fn affected_rules(g: &Geometry<'_>) -> Vec<Vec<Rule>> {
 }
 
 impl<'a, 'p> Reader<'a, 'p> {
-    fn new(g: &'a Geometry<'p>, base: &'a [u8]) -> Self {
+    pub(super) fn new(g: &'a Geometry<'p>, base: &'a [u8]) -> Self {
         // An assumption that cannot change even one rule in the first
         // round cannot lead to a contradiction in later rounds.
         let mut initial = vec![[false; 3]; g.p.len()];
@@ -124,10 +128,23 @@ impl<'a, 'p> Reader<'a, 'p> {
             initial,
             local_black,
             rays,
+            work: Cell::new(0),
+            limit: u64::MAX,
+            track: true,
+            allowed: None,
         }
     }
 
-    fn dirty(&self, marks: &[Mark]) -> Vec<Rule> {
+    pub(super) fn activity(&self, i: usize) -> usize {
+        usize::from(self.initial[i][BLACK as usize]) + usize::from(self.initial[i][WHITE as usize])
+    }
+
+    pub(super) fn without_history(mut self) -> Self {
+        self.track = false;
+        self
+    }
+
+    pub(super) fn dirty(&self, marks: &[Mark]) -> Vec<Rule> {
         let mut rules = Vec::new();
         for &(i, color) in marks {
             rules.extend_from_slice(&self.g.read_rules[i]);
@@ -142,13 +159,15 @@ impl<'a, 'p> Reader<'a, 'p> {
         rules
     }
 
-    fn scan(
+    pub(super) fn scan(
         &self,
         cells: &[u8],
         rules: &[Rule],
         pending: &mut Vec<Forced>,
         force: bool,
     ) -> Result<(), Conflict> {
+        self.work
+            .set(self.work.get().saturating_add(rules.len() as u64));
         let g = self.g;
         let mut white_square = None;
         for &rule in rules {
@@ -175,6 +194,9 @@ impl<'a, 'p> Reader<'a, 'p> {
                     let must_connect = witness.is_some();
                     let invalid = must_connect && possible < 2 || white == 1 && possible == 1;
                     let reasons = || {
+                        if !self.track {
+                            return Vec::new();
+                        }
                         let mut reason: Vec<_> = neighbours
                             .into_iter()
                             .flatten()
@@ -255,7 +277,11 @@ impl<'a, 'p> Reader<'a, 'p> {
                         let color = if counts[1] == 3 { BLACK } else { WHITE };
                         pending.push(Forced {
                             mark: (i, color),
-                            reasons: square.into_iter().filter(|&j| j != i).collect(),
+                            reasons: if self.track {
+                                square.into_iter().filter(|&j| j != i).collect()
+                            } else {
+                                Vec::new()
+                            },
                         });
                     }
                 }
@@ -272,6 +298,9 @@ impl<'a, 'p> Reader<'a, 'p> {
                         .filter(|p| compatible(cells, p));
                     let first = ways.next();
                     let reasons = |mark: Option<Mark>| {
+                        if !self.track {
+                            return Vec::new();
+                        }
                         // One conflicting fixed colour per discarded direction is
                         // enough. Directions already containing the conclusion
                         // need not be ruled out to justify it.
@@ -388,7 +417,10 @@ impl Reader<'_, '_> {
         let mut best = None;
         let mut limit = limit;
         for i in 0..cells.len() {
-            if cells[i] != OPEN {
+            if self.work.get() >= self.limit {
+                break;
+            }
+            if cells[i] != OPEN || self.allowed.as_ref().is_some_and(|allowed| !allowed[i]) {
                 continue;
             }
             for color in [BLACK, WHITE] {
@@ -445,7 +477,15 @@ impl Reader<'_, '_> {
         let mut best = None;
         let mut limit = limit;
         for (circle, &pivot) in self.g.circles.iter().enumerate() {
+            if self.work.get() >= self.limit {
+                break;
+            }
             let neighbours = self.g.neighbours[pivot];
+            if self.allowed.as_ref().is_some_and(|allowed| {
+                !allowed[pivot] && !neighbours.iter().flatten().any(|&i| allowed[i])
+            }) {
+                continue;
+            }
             if neighbours.iter().flatten().any(|&i| cells[i] == WHITE) {
                 continue;
             }
@@ -469,6 +509,9 @@ impl Reader<'_, '_> {
                         continue;
                     }
                     let assumed = [(i, BLACK), (j, BLACK)];
+                    if self.work.get() >= self.limit {
+                        return best;
+                    }
                     if let Some(proof) = self.assume(cells, &assumed, limit) {
                         let rounds = proof.rounds;
                         best = Some(Deduction {
@@ -518,6 +561,7 @@ impl Deduction {
                 End::BlackSquare => 11,
                 End::WhiteSquare => 12,
                 End::Cape => 13,
+                End::Split | End::NoBlack => unreachable!(),
             }
         };
         let (focus, chain) = explanation(
@@ -539,7 +583,7 @@ impl Deduction {
     }
 }
 
-fn explanation(
+pub(super) fn explanation(
     assumed: &[Mark],
     pivot: Option<usize>,
     conflict: Conflict,
@@ -585,6 +629,27 @@ pub(super) fn short(g: &Geometry<'_>, ctx: &mut Context<'_>) -> Scan {
     apply(g, ctx, 2, 3)
 }
 
+/// Find a bounded single-cell or cape-pair deduction inside a branch.
+pub(super) fn branch_read(
+    g: &Geometry<'_>,
+    cells: &[u8],
+    limit: u64,
+    allowed: Vec<bool>,
+) -> (Vec<Mark>, u64) {
+    let mut reader = Reader::new(g, cells).without_history();
+    reader.limit = limit;
+    reader.allowed = Some(allowed);
+    let mut scratch = cells.to_vec();
+    let single = reader.single(&mut scratch, 1, 3);
+    let pair_limit = single.as_ref().map_or(3, |d| d.proof.rounds - 1);
+    let result = if pair_limit > 0 {
+        reader.pair(&mut scratch, 1, pair_limit).or(single)
+    } else {
+        single
+    };
+    (result.map_or_else(Vec::new, |d| d.marks), reader.work.get())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -619,7 +684,7 @@ mod tests {
     fn first_read(rows: &[&str]) -> Option<Step> {
         let (p, mut cells) = fixture(rows);
         let g = Geometry::new(&p);
-        let mut ctx = Context::new(&mut cells, 10, true);
+        let mut ctx = Context::new(&mut cells, 10);
         ahead(&g, &mut ctx).unwrap();
         ctx.step
     }
@@ -667,7 +732,7 @@ mod tests {
         let assumed = vec![(4, BLACK)];
         let proof = reader.assume(&mut scratch, &assumed, 1).unwrap();
         assert_eq!(scratch, cells);
-        let mut ctx = Context::new(&mut cells, 10, true);
+        let mut ctx = Context::new(&mut cells, 10);
         Deduction {
             assumed,
             marks: vec![(4, WHITE)],

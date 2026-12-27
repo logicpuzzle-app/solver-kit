@@ -11,7 +11,7 @@ const LARGE_NODES: u64 = 100_000;
 fn node_limit(p: &Puzzle, requested: Option<u64>) -> u64 {
     requested.unwrap_or(if p.len() > 900 { LARGE_NODES } else { NODES })
 }
-const USAGE: &str = "nurimisaki rate|count|answer|show <URL> [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--nodes N]\nnurimisaki trace <TSV> [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--steps] [--count] [--nodes N]";
+const USAGE: &str = "nurimisaki rate|count|answer|show <URL> [--extended] [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--case-work N] [--nodes N]\nnurimisaki trace <TSV> [--extended] [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--case-work N] [--steps] [--count] [--nodes N]";
 
 fn label(c: &Count) -> &'static str {
     if c.solutions >= 2 {
@@ -60,7 +60,12 @@ fn run() -> Result<(), String> {
         return Err("invalid command".into());
     }
     let input = args.next().ok_or("missing input")?;
-    let mut limits = Limits::default();
+    let extended = env::args().skip(3).any(|arg| arg == "--extended");
+    let mut limits = if extended {
+        Limits::extended()
+    } else {
+        Limits::default()
+    };
     let mut nodes = None;
     let mut steps = false;
     let mut count = false;
@@ -73,16 +78,22 @@ fn run() -> Result<(), String> {
         match flag.as_str() {
             "--tier" if ["rate", "show", "trace"].contains(&cmd.as_str()) => {
                 limits.max_tier = value()?.parse().map_err(|_| "invalid tier")?;
-                if !(1..=7).contains(&limits.max_tier) {
+                if !(1..=8).contains(&limits.max_tier) {
                     return Err("invalid tier".into());
                 }
             }
+            "--extended" if ["rate", "show", "trace"].contains(&cmd.as_str()) => {}
+            "--case-work" if ["rate", "show", "trace"].contains(&cmd.as_str()) => {
+                limits.case_work = value()?.parse().map_err(|_| "invalid case work")?;
+            }
             "--no-trial" if ["rate", "show", "trace"].contains(&cmd.as_str()) => no_trial = true,
             "--trial-work" if ["rate", "show", "trace"].contains(&cmd.as_str()) => {
-                limits.trial_work = value()?.parse().map_err(|_| "invalid trial work")?
+                limits.trial_work = value()?.parse().map_err(|_| "invalid trial work")?;
+                limits.small_trial_work = None;
             }
             "--total-work" if ["rate", "show", "trace"].contains(&cmd.as_str()) => {
-                limits.total_work = value()?.parse().map_err(|_| "invalid total work")?
+                limits.total_work = value()?.parse().map_err(|_| "invalid total work")?;
+                limits.large_total_work = None;
             }
             "--nodes" if ["rate", "count", "answer", "trace"].contains(&cmd.as_str()) => {
                 nodes = Some(value()?.parse().map_err(|_| "invalid nodes")?)
@@ -122,8 +133,8 @@ fn run() -> Result<(), String> {
             }
             if let Some(c) = c {
                 row["solutions"] = json!(label(&c));
-                if label(&c) == "1" {
-                    row["sound"] = json!(sound(&p, &s, c.first.as_ref().unwrap()));
+                if let Some(answer) = c.first.as_ref().filter(|_| c.solutions == 1) {
+                    row["sound"] = json!(sound(&p, &s, answer));
                 }
             }
             println!("{row}");

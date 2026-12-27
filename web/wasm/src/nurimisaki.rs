@@ -52,7 +52,8 @@ struct NurimisakiStep {
     focus: Vec<usize>,
     /// Cells tried in a colour: one for a trial or a single-cell read, two for a cape pair.
     assumed: Vec<NurimisakiAssumption>,
-    /// What a read runs into: black_square, white_square, dead_end or cape.
+    /// What a read or a refuted trial runs into: black_square, white_square, dead_end, cape,
+    /// split (white cells cut apart) or no_black.
     end: Option<kit::End>,
     /// The circle whose neighbours form the assumed cape pair.
     pivot: Option<usize>,
@@ -60,6 +61,10 @@ struct NurimisakiStep {
     rounds: Option<u8>,
     /// Marks the assumption forces on the way to the contradiction.
     chain: Vec<NurimisakiAssumption>,
+    /// Nested assumptions of a trial (1), a nested trial (2 or 3) or a case analysis (tree depth).
+    depth: Option<u32>,
+    /// Leaves of a case analysis, all of them contradictions.
+    cases: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -79,6 +84,21 @@ struct NurimisakiResult {
     step_count: Option<usize>,
     unsolved: Option<usize>,
     difficulty_version: u32,
+    techniques: Option<Vec<NurimisakiTechniqueInfo>>,
+    steps: Option<Vec<NurimisakiStep>>,
+    /// The default limits left cells open; `solve_url_steps` may still find the steps.
+    steps_pending: bool,
+}
+
+/// What the longer run adds to a rated result. The rating itself stays as first measured.
+#[derive(Serialize)]
+struct NurimisakiStepsResult {
+    kind: &'static str,
+    solved: bool,
+    black: Vec<usize>,
+    top_technique: Option<NurimisakiTechnique>,
+    tier: Option<u8>,
+    step_count: Option<usize>,
     techniques: Option<Vec<NurimisakiTechniqueInfo>>,
     steps: Option<Vec<NurimisakiStep>>,
 }
@@ -138,6 +158,7 @@ fn count_nurimisaki(input: &str, node_limit: u64) -> Result<(Puzzle, NurimisakiR
         difficulty_version: kit::DIFFICULTY_VERSION,
         techniques: None,
         steps: None,
+        steps_pending: false,
     };
     Ok((puzzle, out))
 }
@@ -167,7 +188,30 @@ fn nurimisaki_step(step: kit::Step) -> NurimisakiStep {
         pivot: step.pivot,
         rounds: step.rounds,
         chain: marks(step.chain),
+        depth: step.depth,
+        cases: step.cases,
     }
+}
+
+fn technique_infos() -> Vec<NurimisakiTechniqueInfo> {
+    kit::techniques()
+        .iter()
+        .enumerate()
+        .map(|(rank, info)| NurimisakiTechniqueInfo {
+            technique: technique_at(rank, true),
+            text_ja: info.text_ja,
+            text_en: info.text_en,
+        })
+        .collect()
+}
+
+fn black_cells(solved: &kit::Solved) -> Vec<usize> {
+    solved
+        .black
+        .iter()
+        .enumerate()
+        .filter_map(|(i, color)| (*color == Some(true)).then_some(i))
+        .collect()
 }
 
 fn rate_nurimisaki(puzzle: &Puzzle, mut out: NurimisakiResult) -> NurimisakiResult {
@@ -180,12 +224,7 @@ fn rate_nurimisaki(puzzle: &Puzzle, mut out: NurimisakiResult) -> NurimisakiResu
         return out;
     }
     if solved.state == State::Solved {
-        let black: Vec<_> = solved
-            .black
-            .iter()
-            .enumerate()
-            .filter_map(|(i, color)| (*color == Some(true)).then_some(i))
-            .collect();
+        let black = black_cells(&solved);
         if out.solutions == "1" && black != out.black {
             return out;
         }
@@ -202,18 +241,9 @@ fn rate_nurimisaki(puzzle: &Puzzle, mut out: NurimisakiResult) -> NurimisakiResu
     out.tier = (summary.tier > 0).then_some(summary.tier);
     out.step_count = Some(summary.steps);
     out.unsolved = Some(solved.black.iter().filter(|color| color.is_none()).count());
+    out.steps_pending = solved.state == State::Stuck;
     if solved.state == State::Solved {
-        out.techniques = Some(
-            kit::techniques()
-                .iter()
-                .enumerate()
-                .map(|(rank, info)| NurimisakiTechniqueInfo {
-                    technique: technique_at(rank, true),
-                    text_ja: info.text_ja,
-                    text_en: info.text_en,
-                })
-                .collect(),
-        );
+        out.techniques = Some(technique_infos());
         out.steps = Some(solved.steps.into_iter().map(nurimisaki_step).collect());
     }
     out
@@ -242,6 +272,39 @@ pub(super) fn solve_nurimisaki_rating(input: &str) -> Result<String, String> {
     serde_json::to_string(&rate_nurimisaki(&puzzle, out)).map_err(|e| e.to_string())
 }
 
+/// The steps of a board the default limits could not finish, found with the longer limits.
+pub(super) fn solve_nurimisaki_steps(input: &str) -> Result<String, String> {
+    let puzzle = kit::puzzlink::parse(input).map_err(|e| e.to_string())?;
+    let mut out = NurimisakiStepsResult {
+        kind: "nurimisaki",
+        solved: false,
+        black: Vec::new(),
+        top_technique: None,
+        tier: None,
+        step_count: None,
+        techniques: None,
+        steps: None,
+    };
+    if puzzle.len() <= NURIMISAKI_RATING_MAX_CELLS {
+        let solved = kit::solve(&puzzle, &kit::Limits::extended());
+        if solved.state == State::Solved {
+            let summary = kit::summary(&puzzle, &solved);
+            out.solved = true;
+            out.black = black_cells(&solved);
+            out.top_technique = summary
+                .technique_counts
+                .iter()
+                .rposition(|&count| count > 0)
+                .map(|rank| technique_at(rank, false));
+            out.tier = (summary.tier > 0).then_some(summary.tier);
+            out.step_count = Some(summary.steps);
+            out.techniques = Some(technique_infos());
+            out.steps = Some(solved.steps.into_iter().map(nurimisaki_step).collect());
+        }
+    }
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
 pub(super) fn is_nurimisaki(query: &str) -> bool {
     query.starts_with("nurimisaki/")
 }
@@ -252,7 +315,7 @@ mod tests {
     use serde_json::Value;
 
     const EASY: &str = "nurimisaki/5/5/5h.k.m.g3g2g.g";
-    const HARD: &str = "nurimisaki/8/8/m.6g.g3l.i2h.g.x.l.h.g3j";
+    const HARD: &str = "nurimisaki/10/10/g.g.h.h..l.i.l.l.g.i.p5g.h.m.h.q2r.g.g3g.";
 
     #[test]
     fn nurimisaki_two_stages_and_steps() {
@@ -275,9 +338,10 @@ mod tests {
                 serde_json::from_str(&crate::solve_url_rating(input).unwrap()).unwrap();
             assert_eq!(rated["rating_pending"], false);
             assert_eq!(rated["unsolved"], 0);
-            assert_eq!(rated["difficulty_version"], 1);
+            assert_eq!(rated["difficulty_version"], 2);
             assert!((50..=549).contains(&rated["rating_hundredths"].as_i64().unwrap()));
-            assert_eq!(rated["techniques"].as_array().unwrap().len(), 21);
+            assert_eq!(rated["techniques"].as_array().unwrap().len(), 22);
+            assert_eq!(rated["steps_pending"], false);
             let steps = rated["steps"].as_array().unwrap();
             assert_eq!(steps.len() as u64, rated["step_count"].as_u64().unwrap());
             assert_eq!(
@@ -297,11 +361,15 @@ mod tests {
             black.sort_unstable();
             assert_eq!(black, answer);
             for step in steps {
-                // A read names its rounds and what it runs into; other steps name neither.
-                assert_eq!(step["rounds"].is_null(), step["end"].is_null());
+                // A read names its rounds and what it runs into; a refuted trial names only the latter.
                 if !step["rounds"].is_null() {
+                    assert!(!step["end"].is_null());
+                }
+                if !step["end"].is_null() {
                     assert!(!step["assumed"].as_array().unwrap().is_empty());
                 }
+                assert_eq!(step["depth"].is_null(), step["tier"].as_u64().unwrap() < 6);
+                assert_eq!(step["cases"].is_null(), step["technique"] != "case_split");
             }
             if input == HARD {
                 assert!(steps
@@ -311,6 +379,16 @@ mod tests {
             assert_eq!(
                 rated,
                 serde_json::from_str::<Value>(&crate::solve_url(input).unwrap()).unwrap()
+            );
+            // The longer limits solve what the default limits solve, with the same answer.
+            let more: Value =
+                serde_json::from_str(&crate::solve_url_steps(input).unwrap()).unwrap();
+            assert_eq!(more["solved"], true);
+            assert_eq!(more["black"], rated["black"]);
+            assert_eq!(more["techniques"].as_array().unwrap().len(), 22);
+            assert_eq!(
+                more["steps"].as_array().unwrap().len() as u64,
+                more["step_count"].as_u64().unwrap()
             );
         }
     }

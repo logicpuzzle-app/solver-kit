@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.21.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.22.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -373,14 +373,18 @@ try {
     for (const result of [nm, nmHard]) {
       contract(result, "nurimisaki");
       assert.equal(result.engine, "kit"); assert.equal(result.solutions, "1");
-      assert.equal(result.answerKind, "full"); assert.equal(result.difficultyVersion, 1);
+      assert.equal(result.answerKind, "full"); assert.equal(result.difficultyVersion, 2);
       assert.ok(result.rating >= 1 && result.rating <= 5.99);
       assert.ok(result.stars >= 1 && result.stars <= 5);
+      assert.equal(result.stepsPending, false);
       const raw = result.raw;
-      assert.equal(raw.techniques.length, 21);
-      // A read names its rounds and what it runs into; the other steps name neither.
-      assert.ok(raw.steps.every(s => (s.rounds === null) === (s.end === null)));
-      assert.ok(raw.steps.every(s => !s.rounds || s.assumed.length >= 1));
+      assert.equal(raw.techniques.length, 22);
+      assert.equal(raw.steps_pending, false);
+      // A read names its rounds and what it runs into; a refuted trial names only the latter.
+      assert.ok(raw.steps.every(s => !s.rounds || s.end !== null));
+      assert.ok(raw.steps.every(s => s.end === null || s.assumed.length >= 1));
+      assert.ok(raw.steps.every(s => (s.depth === null) === (s.tier < 6)));
+      assert.ok(raw.steps.every(s => (s.cases === null) === (s.technique !== "case_split")));
       assert.equal(raw.steps.length, raw.step_count);
       assert.deepEqual(raw.steps.flatMap(s => s.black).sort((a,b)=>a-b), raw.black);
       assert.ok(raw.steps.every(s => s.white.every(cell => !raw.black.includes(cell))));
@@ -407,6 +411,42 @@ try {
     assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(nmHard)}, {step:${nmReadAt}}).querySelectorAll('.hw-step-chain').length`),
       nmRead.chain.filter(mark => !nmDecided.has(mark.cell)).length);
     assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(nmHard)}, {step:${nmReadAt}}).querySelectorAll('rect.hw-step-assumption').length`), nmRead.assumed.length);
+    // The longer run for the steps starts only for a board the default limits left open, and only
+    // when asked for: a board solved by default has one partial result even with steps: true.
+    const stepsNM = await evaluate(`(async()=>{
+      const parts=[];const final=await sdk.solve(${JSON.stringify(sampleFixtures.nurimisaki.hard)},{steps:true,onPartial:r=>parts.push(r)});
+      return {parts:parts.length,pending:parts.map(r=>r.stepsPending),final};
+    })()`);
+    assert.deepEqual([stepsNM.parts, stepsNM.pending], [1, [false]]);
+    assert.deepEqual(stepsNM.final.raw, nmHard.raw);
+    // The worker's steps request returns the same answer and a full step list.
+    const workerSteps = await evaluate(`(async()=>{
+      const {createWorker}=await import(${JSON.stringify(base+"sdk/worker.js")});
+      return new Promise((resolve,reject)=>{
+        const w=createWorker(${JSON.stringify(base+"worker.js")});
+        w.onmessage=e=>{w.terminate();resolve(JSON.parse(e.data.json));};
+        w.onerror=e=>{w.terminate();reject(new Error(e.message));};
+        w.postMessage({id:1,url:${JSON.stringify(sampleFixtures.nurimisaki.hard)},steps:true});
+      });
+    })()`);
+    assert.equal(workerSteps.solved, true);
+    assert.deepEqual(workerSteps.black, nmHard.raw.black);
+    assert.equal(workerSteps.steps.length, workerSteps.step_count);
+    // Merging keeps the rating and takes the steps only when the answers agree.
+    const merged = await evaluate(`(async()=>{
+      const {mergeSteps}=await import(${JSON.stringify(base+"sdk/solver.js")});
+      const stuck={status:'ok',engine:'kit',raw:{kind:'nurimisaki',solutions:'1',black:[1,5],rating_hundredths:480,
+        unsolved:7,steps:null,techniques:null,top_technique:null,tier:7,step_count:3,steps_pending:true}};
+      const more=black=>({status:'ok',raw:{solved:true,black,steps:[{technique:'case_split'}],techniques:[{id:'case_split'}],
+        top_technique:{id:'case_split',rank:21},tier:8,step_count:1}});
+      return {good:mergeSteps(stuck,more([1,5])).raw,bad:mergeSteps(stuck,more([1,6])).raw,
+        failed:mergeSteps(stuck,{status:'ok',raw:{solved:false,black:[]}}).raw,aborted:mergeSteps(stuck,{status:'aborted',raw:{}}).raw};
+    })()`);
+    assert.deepEqual([merged.good.steps_pending, merged.good.unsolved, merged.good.tier, merged.good.steps.length,
+      merged.good.rating_hundredths, merged.good.steps_failed], [false, 0, 8, 1, 480, undefined]);
+    for (const raw of [merged.bad, merged.failed, merged.aborted]) {
+      assert.deepEqual([raw.steps_pending, raw.steps_failed, raw.unsolved, raw.steps, raw.rating_hundredths], [false, true, 7, null, 480]);
+    }
     const stagedNM = await evaluate(`(async()=>{
       const parts=[];const final=await sdk.solve(${JSON.stringify(samples.nurimisaki)},{onPartial:r=>parts.push(r)});
       return {parts,final};
@@ -865,7 +905,7 @@ try {
       if (kind === "nurimisaki" && reason !== "failed") {
         assert.equal(fallbackResult.engine,"kit");
         assert.equal(fallbackResult.rating,nm.rating);
-        assert.equal(fallbackResult.difficultyVersion,1);
+        assert.equal(fallbackResult.difficultyVersion,2);
         assert.deepEqual(fallbackResult.raw.black,nm.raw.black);
         assert.deepEqual(fallbackResult.raw.steps,unknownRaw.steps);
         assert.equal(fallbackResult.raw.unsolved,unknownRaw.unsolved);
@@ -881,6 +921,49 @@ try {
       await evaluate(`(async()=>{const c=new AbortController();const p=sdk.solve(${JSON.stringify(url)},{signal:c.signal});c.abort();await p})()`);
     }
     console.log("PASS kit search-limit and parse failure rechecked by real cspuz worker, full fallback SVG and Nurimisaki rating/steps retained for a unique solution");
+    // A board the default limits leave open: the rating arrives first, then the longer run adds the
+    // steps. The kit worker is mocked (no own puzzle is that hard); cspuz confirms the answer for real.
+    const stuckRaw = { ...nm.raw, solutions: "?", status: "STOPPED", unknown: 1, black: [], steps: null,
+      techniques: null, unsolved: 5, steps_pending: true };
+    const stepsRaw = { kind: "nurimisaki", solved: true, black: nm.raw.black, top_technique: nm.raw.top_technique,
+      tier: nm.raw.tier, step_count: nm.raw.step_count, techniques: nm.raw.techniques, steps: nm.raw.steps };
+    for (const [ask, found] of [[true, true], [true, false], [false, true]]) {
+      const run = await evaluate(`(async()=>{
+        const c=new AbortController();const pending=sdk.solve(${JSON.stringify(samples.nurimisaki)},{signal:c.signal});c.abort();await pending;
+        const NativeWorker=window.Worker;
+        let mockCreated=false;const asked=[];
+        window.Worker=class extends EventTarget {
+          constructor(url,options){super();if(mockCreated)return new NativeWorker(url,options);mockCreated=true}
+          postMessage({id,steps}){asked.push(steps===true);queueMicrotask(()=>{
+            const raw=steps ? ${JSON.stringify(found ? stepsRaw : { kind: "nurimisaki", solved: false, black: [] })} : ${JSON.stringify(stuckRaw)};
+            const data={id,ok:true,json:JSON.stringify(raw)};
+            this.dispatchEvent(new MessageEvent('message',{data}));this.onmessage?.({data});
+          })}
+          terminate(){}
+        };
+        const parts=[];
+        try{const final=await sdk.solve(${JSON.stringify(samples.nurimisaki)},{steps:${ask},onPartial:r=>parts.push(r)});return {final,parts,asked}}
+        finally{window.Worker=NativeWorker}
+      })()`);
+      contract(run.final, "nurimisaki");
+      assert.equal(run.final.solutions, "1"); assert.equal(run.final.rating, nm.rating);
+      assert.equal(run.final.stepsPending, false); assert.deepEqual(run.final.raw.black, nm.raw.black);
+      assert.deepEqual(run.asked, ask ? [false, true] : [false]);
+      if (ask) {
+        assert.equal(run.parts.length, 1);
+        assert.equal(run.parts[0].stepsPending, true); assert.equal(run.parts[0].rating, nm.rating);
+        assert.equal(run.parts[0].raw.steps, null);
+      } else assert.equal(run.parts.length, 0);
+      if (ask && found) {
+        assert.deepEqual(run.final.raw.steps, nm.raw.steps); assert.equal(run.final.raw.unsolved, 0);
+        assert.equal(run.final.raw.steps_failed, undefined);
+      } else {
+        assert.equal(run.final.raw.steps, null); assert.equal(run.final.raw.unsolved, 5);
+        assert.equal(run.final.raw.steps_failed, ask ? true : undefined);
+      }
+      await evaluate(`(async()=>{const c=new AbortController();const p=sdk.solve(${JSON.stringify(samples.nurimisaki)},{signal:c.signal});c.abort();await p})()`);
+    }
+    console.log("PASS Nurimisaki steps stage: rating first, steps from the longer run, off unless asked, failure kept apart");
     for (const [kind,url] of Object.entries(cspuzFixtures.kitIncomplete)) {
       const r=await evaluate(`sdk.solve(${JSON.stringify(url)})`);
       contract(r,kind);

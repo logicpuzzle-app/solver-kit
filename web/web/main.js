@@ -12,7 +12,8 @@ let solveController = null;
 let solveSeq = 0;
 let lastResult = null;
 let lastProgress = null;
-// 答えを先に出して、難易度を測っているあいだ(へやわけ・橋をかけろ)
+// 答えを先に出して、難易度を測っているあいだ(へやわけ・橋をかけろ)。
+// "steps" は、難易度まで出して、手順だけを長い上限で求めているあいだ(ぬりみさき)。
 let measuring = false;
 let lastError = null;
 const stepBox = $("hw-steps");
@@ -29,7 +30,7 @@ function renderProgress() {
     done: p.done, total: p.total, threads: p.threads, direction: p.direction,
     seconds: (p.wall_ms / 1000).toFixed(1),
     estimate: p.percent == null ? "" : t("progress_estimate", { n: p.percent.toFixed(1) }),
-  }) : t(measuring ? "rating_measuring" : "solving");
+  }) : t(measuring === "steps" ? "steps_measuring" : measuring ? "rating_measuring" : "solving");
 }
 
 function applyLanguage() {
@@ -162,6 +163,8 @@ async function solve(input) {
       engine: form.elements.engine.value,
       threads: form.elements.threads.value,
       signal: solveController.signal,
+      // 既定の上限で解ききれなかった盤面は、難易度を出したあとで手順だけを求め直す
+      steps: true,
       onProgress: p => {
         if (run !== solveSeq) return;
         lastProgress = p;
@@ -170,7 +173,7 @@ async function solve(input) {
       // 答えと解の数を先に見せる。難易度は測り終えたら同じ場所に入る
       onPartial: partial => {
         if (run !== solveSeq || partial.status !== "ok") return;
-        measuring = true;
+        measuring = partial.raw.steps_pending ? "steps" : true;
         render(partial.raw);
         renderProgress();
       },
@@ -193,6 +196,7 @@ async function solve(input) {
       measuring = false;
       // 中断や失敗で難易度が届かなかったら、「測定中」のまま残さない
       if (lastResult?.rating_pending) render({ ...lastResult, rating_pending: false, rating_stopped: true });
+      else if (lastResult?.steps_pending) render({ ...lastResult, steps_pending: false });
       $("solving").hidden = true;
       button.disabled = false;
       button.textContent = t("solve");
@@ -753,7 +757,8 @@ function renderNurimisaki(r) {
   } else {
     rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
     label = rating != null ? `★${starsOf(rating)}(${rating.toFixed(2)})` : t("unrated");
-    if (r.unsolved > 0) notes.push(t("nurimisaki_remaining", { n: r.unsolved }));
+    if (r.steps_pending) notes.push(t("steps_measuring"));
+    else if (r.unsolved > 0) notes.push(t("nurimisaki_remaining", { n: r.unsolved }));
     else if (top) notes.push(hardestTechnique(top));
   }
   verdict({ starCount: rating != null ? starsOf(rating) : null, label, sub: notes.join(" / "), tone, rating });
@@ -895,7 +900,18 @@ function nurimisakiStepDescription(step) {
     const frame = step.rounds > 1 ? "nurimisaki_read_rounds"
       : step.chain.length ? "nurimisaki_read_next" : "nurimisaki_read_now";
     parts.push(t(frame, { what, n: step.rounds, end: t(`nurimisaki_end_${step.end}`) }));
-  } else if (step.assumed.length) parts.push(t("nurimisaki_assume"));
+  } else if (step.assumed.length) {
+    const assumed = step.assumed[0];
+    const what = t(assumed.black ? "nurimisaki_read_black" : "nurimisaki_read_white");
+    // A refuted colour fixes only the assumed cell; otherwise both colours agree on the cells fixed.
+    const refuted = black + white === 1 && (step.black[0] ?? step.white[0]) === assumed.cell;
+    if (step.technique === "case_split") {
+      parts.push(t("nurimisaki_case_split", { what, cases: step.cases, depth: step.depth }));
+    } else if (!refuted) parts.push(t("nurimisaki_assume"));
+    else if (step.depth === 1 && step.end) {
+      parts.push(t("nurimisaki_trial_end", { what, end: t(`nurimisaki_end_${step.end}`) }));
+    } else parts.push(t("nurimisaki_nested_end", { what }));
+  }
   parts.push(t(key, { black, white }));
   return parts.join(" ");
 }

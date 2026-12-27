@@ -4,7 +4,7 @@ import { supportedKind, query, cspuzKinds, KIT_KINDS } from "../kinds.js";
 import { shownRating, starsOf } from "../rating.js";
 export { supportedKind };
 
-export const VERSION = "1.21.0";
+export const VERSION = "1.22.0";
 
 export function renderAnswer(result, options) {
   if (result?.status !== "ok" || !result.raw) return null;
@@ -31,6 +31,9 @@ function normalize(kind, result, elapsedMs) {
     stars: rating === null ? null : starsOf(rating),
     // True only in onPartial results: the answer is ready and the rating is still being measured.
     ratingPending: status === "ok" && raw.rating_pending === true,
+    // True only in onPartial results of solve(url, { steps: true }): the rating is ready and a longer
+    // run is still looking for the solving steps.
+    stepsPending: status === "ok" && raw.steps_pending === true,
     difficultyVersion: !cspuz && Number.isFinite(raw.difficulty_version) ? raw.difficulty_version : null,
     elapsedMs, ...(result.error ? { error: result.error } : {}),
     ...(result.errorKey ? { errorKey: result.errorKey } : {}), raw };

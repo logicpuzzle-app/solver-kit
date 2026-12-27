@@ -1,56 +1,106 @@
 use super::*;
 
 pub(super) fn apply(g: &Geometry<'_>, ctx: &mut Context<'_>) -> Scan {
-    let candidates: Vec<_> = g
+    let candidates: Vec<u8> = g
         .rays
         .iter()
         .map(|rays| {
             rays.iter()
-                .filter(|p| ctx.compatible(p))
-                .cloned()
-                .collect::<Vec<_>>()
+                .enumerate()
+                .filter(|(_, p)| ctx.compatible(p))
+                .fold(0, |mask, (k, _)| mask | (1 << k))
         })
         .collect();
-    for (a, left) in candidates.iter().enumerate() {
-        if left.is_empty() {
+    for (a, &left) in candidates.iter().enumerate() {
+        if left == 0 {
             return Err(());
         }
-        if left.len() < 2 {
+        if left.count_ones() < 2 {
             continue;
         }
-        for &b in &g.ray_pairs[a] {
-            let right = &candidates[b];
-            if right.len() < 2 {
+        for (index, &b) in g.ray_pairs[a].iter().enumerate() {
+            let right = candidates[b];
+            if right.count_ones() < 2 {
                 continue;
             }
-            let mut conflict = false;
+            let supports = pair_supports(g, ctx, a, index);
+            if (0..g.rays[a].len()).all(|k| left & (1 << k) == 0 || supports[k] == right) {
+                continue;
+            }
             let mut combinations = Vec::new();
-            for l in left {
-                for r in right {
-                    if l.iter().any(|&(i, c)| r.contains(&(i, 3 - c))) {
-                        conflict = true;
-                        continue;
+            for (k, l) in g.rays[a].iter().enumerate() {
+                for (m, r) in g.rays[b].iter().enumerate() {
+                    if supports[k] & (1 << m) != 0 {
+                        combinations.push(merge(l, r));
                     }
-                    let mut merged = l.clone();
-                    merged.extend(r.iter().copied().filter(|m| !l.contains(m)));
-                    if !locally_possible(g, ctx.cells, &merged) {
-                        conflict = true;
-                        continue;
-                    }
-                    combinations.push(merged);
                 }
             }
-            if conflict {
-                if combinations.is_empty() {
-                    return Err(());
-                }
-                if ctx.emit(&common(&combinations), &[g.circles[a], g.circles[b]])? {
-                    return Ok(());
-                }
+            if combinations.is_empty() {
+                return Err(());
+            }
+            if ctx.emit(&common(&combinations), &[g.circles[a], g.circles[b]])? {
+                return Ok(());
             }
         }
     }
     Ok(())
+}
+
+fn merge(l: &Pattern, r: &Pattern) -> Pattern {
+    let mut merged = l.clone();
+    merged.extend(r.iter().copied().filter(|m| !l.contains(m)));
+    merged
+}
+
+/// Both sight techniques use the same local compatibility test for pairs.
+/// A cell outside the two ray neighbourhoods cannot change its result.
+pub(super) fn pair_supports(
+    g: &Geometry<'_>,
+    ctx: &mut Context<'_>,
+    a: usize,
+    index: usize,
+) -> [u8; 4] {
+    let b = g.ray_pairs[a][index];
+    let stamp = if let Some(cache) = ctx.cache.as_deref_mut() {
+        if cache.sight_pairs.is_empty() {
+            cache.sight_pairs = g
+                .ray_pairs
+                .iter()
+                .map(|pairs| vec![(0, [0; 4]); pairs.len()])
+                .collect();
+        }
+        let stamp = g.ray_near[a]
+            .iter()
+            .chain(&g.ray_near[b])
+            .map(|&i| cache.changed_at[i])
+            .max()
+            .unwrap_or(1);
+        let (previous, supports) = cache.sight_pairs[a][index];
+        if stamp == previous {
+            return supports;
+        }
+        stamp
+    } else {
+        0
+    };
+    let mut supports = [0; 4];
+    for (k, l) in g.rays[a].iter().enumerate() {
+        if !ctx.compatible(l) {
+            continue;
+        }
+        for (m, r) in g.rays[b].iter().enumerate() {
+            if !ctx.compatible(r) || l.iter().any(|&(i, c)| r.contains(&(i, 3 - c))) {
+                continue;
+            }
+            if locally_possible(g, ctx.cells, &merge(l, r)) {
+                supports[k] |= 1 << m;
+            }
+        }
+    }
+    if let Some(cache) = ctx.cache.as_deref_mut() {
+        cache.sight_pairs[a][index] = (stamp, supports);
+    }
+    supports
 }
 
 // Only constraints touching the combined rays are relevant.

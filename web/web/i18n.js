@@ -529,6 +529,10 @@ export const I18N = {
     "ja": "難易度を測定中…",
     "en": "Measuring difficulty…"
   },
+  "steps_measuring": {
+    "ja": "手順を求めています…（難しい盤面のため時間がかかります）",
+    "en": "Working out the steps… (this is a hard puzzle and takes a while)"
+  },
   "rating_stopped": {
     "ja": "難易度の測定を中断しました",
     "en": "Difficulty measurement stopped"
@@ -649,7 +653,10 @@ export const I18N = {
   "nurimisaki_fix_white": {"ja": "白を {white} マス決める。", "en": "Fixes {white} white cells."},
   "nurimisaki_fix_one_black": {"ja": "黒を 1 マス決める。", "en": "Fixes 1 black cell."},
   "nurimisaki_fix_one_white": {"ja": "白を 1 マス決める。", "en": "Fixes 1 white cell."},
-  "nurimisaki_assume": {"ja": "破線のマスを黒・白の両方で試した。", "en": "The dashed cell was tried as both black and white."},
+  "nurimisaki_assume": {"ja": "破線のマスを黒・白の両方で試すと、どちらでも同じ色になるマスがあります。", "en": "Trying the dashed cell as both black and white leaves some cells the same colour either way."},
+  "nurimisaki_trial_end": {"ja": "{what}して手を進めていくと、{end}できます。", "en": "If {what}, the moves that follow create {end}."},
+  "nurimisaki_nested_end": {"ja": "{what}して手を進め、止まったところでさらに読みや仮置きを使うと、矛盾します。", "en": "If {what}, following the moves and then reading or assuming once more leads to a contradiction."},
+  "nurimisaki_case_split": {"ja": "{what}して手を進め、止まるたびに別のマスを黒・白の場合に分けていくと、{cases} 通りの場合がすべて矛盾します（仮定の重なりは最大 {depth} 段）。", "en": "If {what}, following the moves and splitting another cell into black and white whenever they stall ends in a contradiction in all {cases} cases (up to {depth} nested assumptions)."},
   "nurimisaki_read_black": {"ja": "破線のマスを黒に", "en": "the dashed cell is black"},
   "nurimisaki_read_white": {"ja": "破線のマスを白に", "en": "the dashed cell is white"},
   "nurimisaki_read_pair": {"ja": "破線の 2 マスを両方黒に", "en": "both dashed cells are black"},
@@ -660,8 +667,12 @@ export const I18N = {
   "nurimisaki_end_white_square": {"ja": "白の 2×2 が", "en": "a white 2×2"},
   "nurimisaki_end_dead_end": {"ja": "行き止まりの白マスが", "en": "a dead-end white cell"},
   "nurimisaki_end_cape": {"ja": "岬にならない丸が", "en": "a circle that cannot be a cape"},
+  "nurimisaki_end_split": {"ja": "丸を通らずにはほかの白マスとつながれない白マスが", "en": "white cells that cannot reach the rest without passing through a circle"},
+  "nurimisaki_end_no_black": {"ja": "黒マスが 1 つもない盤面が", "en": "a board without any black cell"},
   "nurimisaki_step_chain": {"ja": "仮に置くと決まるマス", "en": "Forced by the assumption"},
   "nurimisaki_step_assume": {"ja": "仮に置いたマス", "en": "Assumed cells"},
+  "news_nurimisaki_steps_title": {"ja": "ぬりみさきの難しい問題でも、解く手順を最後まで見られるようになりました。", "en": "Hard Nurimisaki puzzles now get full solving steps."},
+  "news_nurimisaki_steps": {"ja": "手順の計算に時間がかかる問題では、難易度を先に表示し、手順はあとから表示します。", "en": " When the steps take a while to work out, the difficulty rating appears first and the steps follow."},
   "news_nurimisaki_title": {"ja": "ぬりみさきの難易度推定に対応しました。", "en": "Nurimisaki now gets a difficulty estimate."},
   "news_nurimisaki": {"ja": "唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。解く手順を 1 手ずつ見ることもできます。", "en": " For puzzles with a unique solution, the solver shows a difficulty rating (★1–5) and the hardest technique. You can also step through the solution one move at a time."},
   "star_battle": {"ja": "スターバトル", "en": "Star Battle"},
