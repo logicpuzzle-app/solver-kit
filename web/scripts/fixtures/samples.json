@@ -22,6 +22,18 @@
     "multiple": "p?nurimisaki/2/2/j",
     "none": "p?nurimisaki/1/1/1"
   },
+  "lits": {
+    "easy": "p?lits/5/5/5mhga6hu",
+    "hard": "p?lits/5/5/3qjoak9a",
+    "multiple": "p?lits/3/2/00",
+    "none": "p?lits/1/1/"
+  },
+  "shakashaka": {
+    "easy": "https://puzz.link/p?shakashaka/5/5/jbh.12.hbhb2.",
+    "hard": "https://puzz.link/p?shakashaka/9/7/gb.w2cccvdob",
+    "multiple": "p?shakashaka/3/2/gggggg",
+    "none": "p?shakashaka/1/1/1"
+  },
   "starbattle": {
     "k2": "https://puzz.link/p?starbattle/9/9/2/1188rllq4964iggp0jp59k8g4o0ovg",
     "multiple": "p?starbattle/4/4/1/000vvo",

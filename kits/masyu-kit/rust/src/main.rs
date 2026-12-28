@@ -54,8 +54,10 @@ fn cmd_show(board: &Board) {
 }
 
 fn cmd_solve(board: &Board, mut args: Vec<String>) -> Result<i32, String> {
-    let mut options = SolveOptions::default();
-    options.no_trial = parse_flag(&mut args, "--no-trial");
+    let mut options = SolveOptions {
+        no_trial: parse_flag(&mut args, "--no-trial"),
+        ..SolveOptions::default()
+    };
     if parse_flag(&mut args, "--shallow") {
         options.trial_depth = 0;
     }

@@ -206,20 +206,24 @@ async function solve(input) {
 
 function render(r) {
   lastResult = r;
-  stepBox.hidden = !["yajilin", "heyawake", "hashi", "star_battle", "nurimisaki"].includes(r.kind) || r.solutions !== "1" || !r.steps?.length;
+  stepBox.hidden = !["yajilin", "heyawake", "hashi", "star_battle", "nurimisaki", "shakashaka", "lits"].includes(r.kind) || r.solutions !== "1" || !r.steps?.length;
   if (!stepBox.hidden) {
     const hashi = r.kind === "hashi";
     const starbattle = r.kind === "star_battle";
-    const nurimisaki = r.kind === "nurimisaki";
+    const nurimisaki = ["nurimisaki", "shakashaka", "lits"].includes(r.kind);
     const yajilin = r.kind === "yajilin";
     stepBox.classList.toggle("yajilin-steps", yajilin);
     stepBox.classList.toggle("hashi-steps", hashi);
     stepBox.classList.toggle("starbattle-steps", starbattle);
     stepBox.classList.toggle("nurimisaki-steps", nurimisaki);
-    stepBox.querySelector(".hw-legend-chain").hidden = !nurimisaki;
+    const chainLegend = stepBox.querySelector(".hw-legend-chain");
+    chainLegend.hidden = !nurimisaki;
+    chainLegend.dataset.i18n = ["shakashaka", "lits"].includes(r.kind) ? "shakashaka_step_chain" : "nurimisaki_step_chain";
+    chainLegend.textContent = t(chainLegend.dataset.i18n);
     for (const key of ["current", "seed", "assume"]) {
       const item = stepBox.querySelector(`.hw-legend-${key}`);
       item.dataset.i18n = `${nurimisaki ? key === "current" ? "hw" : key === "assume" ? "nurimisaki" : "sb" : starbattle || yajilin ? "sb" : hashi && key !== "assume" ? "hashi" : "hw"}_step_${key}`;
+      if (r.kind === "lits" && key === "assume") item.dataset.i18n = "sb_step_assume";
       item.textContent = t(item.dataset.i18n);
       // ヤジリンの手順は、根拠のマスと仮定を持たない。
       item.hidden = yajilin && key !== "current";
@@ -236,6 +240,8 @@ function render(r) {
   else if (r.kind === "hashi") renderHashi(r);
   else if (r.kind === "star_battle") renderStarbattle(r);
   else if (r.kind === "nurimisaki") renderNurimisaki(r);
+  else if (r.kind === "lits") renderLits(r);
+  else if (r.kind === "shakashaka") renderShakashaka(r);
   else if (r.kind === "numlin") renderNumlin(r);
   else renderYajilin(r);
   $("output").hidden = false;
@@ -832,6 +838,10 @@ function nurimisakiTopTechnique(technique) {
   return nurimisakiTechnique(technique)?.[`name_${currentLang()}`] ?? null;
 }
 
+function renderLits(r) { renderNurimisaki(r); }
+
+function renderShakashaka(r) { renderNurimisaki(r); }
+
 function renderNurimisaki(r) {
   renderSteps(r);
   let tone = "";
@@ -859,13 +869,13 @@ function renderNurimisaki(r) {
   verdict({ starCount: rating != null ? starsOf(rating) : null, label, sub: notes.join(" / "), tone, rating });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
-    [t("nurimisaki_circle_count"), r.clues.filter(clue => clue >= 0).length],
+    [t(r.kind === "lits" ? "lits_rooms" : r.kind === "shakashaka" ? "shakashaka_clues" : "nurimisaki_circle_count"), r.kind === "lits" ? new Set(r.rooms).size : r.clues.filter(clue => clue >= (r.kind === "shakashaka" ? -1 : 0)).length],
     [t("hardest_technique_label"), top ?? "—"],
     [t("nurimisaki_tier"), r.tier ?? "—"],
     [t("sb_step_count"), r.step_count ?? "—"],
     [t("solution_count"), r.solutions],
     [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
-    [t("engine"), "nurimisaki-kit"],
+    [t("engine"), r.kind + "-kit"],
   ]);
 }
 
@@ -1014,7 +1024,7 @@ function nurimisakiStepDescription(step) {
 function renderStepTypes(steps, kind) {
   const hashi = kind === "hashi";
   const starbattle = kind === "star_battle";
-  const nurimisaki = kind === "nurimisaki";
+  const nurimisaki = ["nurimisaki", "shakashaka", "lits"].includes(kind);
   const yajilin = kind === "yajilin";
   const technique = yajilin ? yajilinStepName : nurimisaki ? nurimisakiTopTechnique : starbattle ? starbattleTopTechnique : hashi ? hashiTopTechnique : heyawakeTopTechnique;
   const level = step => yajilin ? step.kind : starbattle || nurimisaki ? step.rank : hashi ? step.stars_hundredths ?? 0 : step.level;
@@ -1049,14 +1059,14 @@ function renderStep() {
   }
   const steps = lastResult.steps;
   const step = steps[stepAt - 1];
-  const position = t(["star_battle", "nurimisaki"].includes(lastResult.kind) ? "sb_step_position" : "hw_step_position", { at: stepAt, total: steps.length });
+  const position = t(["star_battle", "nurimisaki", "shakashaka", "lits"].includes(lastResult.kind) ? "sb_step_position" : "hw_step_position", { at: stepAt, total: steps.length });
   const hashi = lastResult.kind === "hashi";
   const starbattle = lastResult.kind === "star_battle";
-  const nurimisaki = lastResult.kind === "nurimisaki";
+  const nurimisaki = ["nurimisaki", "shakashaka", "lits"].includes(lastResult.kind);
   const yajilin = lastResult.kind === "yajilin";
   const name = step ? (yajilin ? yajilinStepName(step) : nurimisaki ? nurimisakiTopTechnique(step) : starbattle ? starbattleTopTechnique(step) : hashi ? hashiTopTechnique(step) : heyawakeTopTechnique(step)) : hashi || starbattle || nurimisaki || yajilin ? t("problem") : "";
   $("hw-step-heading").textContent = name ? `${position}　${name}` : position;
-  $("hw-step-description").textContent = yajilin ? yajilinStepDescription(step) : nurimisaki ? nurimisakiStepDescription(step) : starbattle ? starbattleStepDescription(step) : hashi ? hashiStepDescription(step) : stepDescription(step);
+  $("hw-step-description").textContent = yajilin ? yajilinStepDescription(step) : lastResult.kind === "lits" ? litsStepDescription(step) : lastResult.kind === "shakashaka" ? shakashakaStepDescription(step) : nurimisaki ? nurimisakiStepDescription(step) : starbattle ? starbattleStepDescription(step) : hashi ? hashiStepDescription(step) : stepDescription(step);
   stepRange.max = steps.length;
   stepRange.value = stepAt;
   stepRange.setAttribute("aria-valuetext", position);
@@ -1158,4 +1168,27 @@ function nurikabeLevelLabel(level) {
       7: t("techniques_incomplete"),
     }[level] ?? t("unknown")
   );
+}
+
+function shakashakaStepDescription(step) {
+  if (!step) return t("shakashaka_start");
+  const parts = [nurimisakiTechnique(step)?.[`text_${currentLang()}`]];
+  const n = step.triangles.length, m = step.white.length, k = step.shaded.length;
+  if (n || m) parts.push(t(n && m ? "shakashaka_both" : n ? "shakashaka_triangles" : "shakashaka_white", { n, m, triangle: n === 1 ? "triangle" : "triangles", white: m === 1 ? "white cell" : "white cells" }));
+  if (k) parts.push(t("shakashaka_shaded", { k, cell: k === 1 ? "cell" : "cells" }));
+  if (step.assumed) parts.push(step.rounds ? t("shakashaka_read", { n: step.rounds, round: step.rounds === 1 ? "round" : "rounds" }) : t("shakashaka_trial"));
+  return parts.filter(Boolean).join(" ");
+}
+
+function litsStepDescription(step) {
+  if (!step) return t("nurimisaki_step_start");
+  const info = nurimisakiTechnique(step);
+  const black = step.black.length, white = step.white.length;
+  const key = black && white ? "nurimisaki_fix_both" : black
+    ? black === 1 ? "nurimisaki_fix_one_black" : "nurimisaki_fix_black"
+    : white === 1 ? "nurimisaki_fix_one_white" : "nurimisaki_fix_white";
+  const parts = [info?.[`text_${currentLang()}`], t(key, { black, white })];
+  if (step.rounds != null) parts.push(t("lits_read", { n: step.rounds, round: step.rounds === 1 ? "round" : "rounds" }));
+  else if (step.assumed.length) parts.push(t("lits_trial"));
+  return parts.filter(Boolean).join(" ");
 }

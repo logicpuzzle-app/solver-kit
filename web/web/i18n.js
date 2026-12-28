@@ -3,15 +3,15 @@ import { CSPUZ_KINDS } from "./sdk/cspuz-kinds.js";
 export const I18N = {
   "other_cspuz_puzzles": {"ja": "その他（対応パズル一覧を参照）", "en": "Others (see supported puzzles)"},
   "supported_puzzles": {"ja": "対応パズル（日英名）", "en": "Supported puzzles (Japanese / English)"},
-  "cspuz_support": {"ja": "ナンバーリンクと、cspuz が対応する{n}種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさきは難易度も推定します。", "en": "Numberlink and the {n} types supported by cspuz. Difficulty is also estimated for Sudoku, Slitherlink, Yajilin, Nurikabe, Akari, Masyu, Heyawake, Hashiwokakero, Star Battle and Nurimisaki."},
+  "cspuz_support": {"ja": "ナンバーリンクと、cspuz が対応する{n}種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS は難易度も推定します。", "en": "Numberlink and the {n} types supported by cspuz. Difficulty is also estimated for Sudoku, Slitherlink, Yajilin, Nurikabe, Akari, Masyu, Heyawake, Hashiwokakero, Star Battle, Nurimisaki, Shakashaka and LITS."},
   "common_cells": {"ja": "確定しているマスのみ", "en": "Cells determined in all solutions"},
   "example_solution": {"ja": "解の一例", "en": "One example solution"},
   "undetermined": {"ja": "判定できず", "en": "Could not determine uniqueness"},
   "unsupported_puzzle": {"ja": "対応していないパズルです。", "en": "Unsupported puzzle type."},
 
   "lead": {
-    "ja": "puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は{total}種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさきは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。",
-    "en": "Paste a puzz.link URL to solve the puzzle, check whether its solution is unique and view the answer. {total} puzzle types are supported. For Sudoku, Slitherlink, Yajilin, Nurikabe, Akari, Masyu, Heyawake, Hashiwokakero, Star Battle and Nurimisaki, difficulty is also estimated. Everything runs in your browser (WebAssembly)."
+    "ja": "puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は{total}種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS は難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。",
+    "en": "Paste a puzz.link URL to solve the puzzle, check whether its solution is unique and view the answer. {total} puzzle types are supported. For Sudoku, Slitherlink, Yajilin, Nurikabe, Akari, Masyu, Heyawake, Hashiwokakero, Star Battle, Nurimisaki, Shakashaka and LITS, difficulty is also estimated. Everything runs in your browser (WebAssembly)."
   },
   "solve": {
     "ja": "解く",
@@ -208,8 +208,8 @@ export const I18N = {
   "news_yajilin_v6_title": {"ja": "ヤジリンの難易度を v6 に更新しました。", "en": "Yajilin difficulty has been updated to v6."},
   "news_yajilin_v6": {"ja": "偶奇や隘路など、人が使う手筋を増やしました。難易度は、使った手筋とその回数から推定します。", "en": " The solver knows more of the techniques people use, such as parity and bottlenecks, and rates a puzzle by which techniques it needed and how often."},
   "masyu_calibration": {
-    "ja": "2,712 問",
-    "en": "2,712 puzzles"
+    "ja": "2,715 問",
+    "en": "2,715 puzzles"
   },
   "heyawake_calibration": {
     "ja": "7,357 問",
@@ -684,6 +684,25 @@ export const I18N = {
   "sb_place_both": {"ja": "★ を {stars} 個、× を {crosses} 個入れる。", "en": "Place {stars} star(s) and {crosses} cross(es)."},
   "sb_place_stars": {"ja": "★ を {stars} 個入れる。", "en": "Place {stars} star(s)."},
   "sb_place_crosses": {"ja": "× を {crosses} 個入れる。", "en": "Place {crosses} cross(es)."},
+  "shakashaka": {"ja": "シャカシャカ", "en": "Shakashaka"},
+  "shakashaka_calibration": {"ja": "1,976 問", "en": "1,976 puzzles"},
+  "shakashaka_clues": {"ja": "黒マスの数", "en": "Black cells"},
+  "shakashaka_step_chain": {"ja": "読みの進み", "en": "Forced by the assumption"},
+  "shakashaka_start": {"ja": "問題。", "en": "Problem."},
+  "shakashaka_both": {"ja": "三角形を {n} 個、白マスを {m} 個決める。", "en": "Fixes {n} {triangle} and {m} {white}."},
+  "shakashaka_triangles": {"ja": "三角形を {n} 個決める。", "en": "Fixes {n} {triangle}."},
+  "shakashaka_white": {"ja": "白マスを {m} 個決める。", "en": "Fixes {m} {white}."},
+  "shakashaka_shaded": {"ja": "三角形が入るマスを {k} 個決める（向きは未定）。", "en": "Marks {k} {cell} as containing a triangle of unknown orientation."},
+  "shakashaka_read": {"ja": "破線のマスに仮に置くと、{n} 巡で矛盾する。", "en": "The assumption in the dashed cell leads to a contradiction in {n} {round}."},
+  "shakashaka_trial": {"ja": "破線のマスをすべての置き方で試した。", "en": "Tries all possible states of the dashed cell."},
+  "lits_rooms": {"ja": "部屋の数", "en": "Rooms"},
+  "lits_calibration": {"ja": "3,713 問", "en": "3,713 puzzles"},
+  "lits_read": {"ja": "破線のマスに仮に置くと、{n} 巡で矛盾する。", "en": "Assuming the dashed cell's colour leads to a contradiction in {n} {round}."},
+  "lits_trial": {"ja": "破線のマスを黒・白の両方で試した。", "en": "The dashed cell was tried as both black and white."},
+  "news_lits_title": {"ja": "LITS の難易度推定に対応しました。", "en": "LITS now gets a difficulty estimate."},
+  "news_lits": {"ja": "唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。解く手順を 1 手ずつ見ることもできます。", "en": " For puzzles with a unique solution, the solver shows a difficulty rating (★1–5) and the hardest technique. You can also step through the solution one move at a time."},
+  "news_shakashaka_title": {"ja": "シャカシャカの難易度推定に対応しました。", "en": "Shakashaka now gets a difficulty estimate."},
+  "news_shakashaka": {"ja": "唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。解く手順を 1 手ずつ見ることもできます。", "en": " For puzzles with a unique solution, the solver shows a difficulty rating (★1–5) and the hardest technique. You can also step through the solution one move at a time."},
   "nurimisaki": {"ja": "ぬりみさき", "en": "Nurimisaki"},
   "nurimisaki_calibration": {"ja": "970 問", "en": "970 puzzles"},
   "nurimisaki_circle_count": {"ja": "丸の数", "en": "Circles"},

@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.24.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.27.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -391,6 +391,63 @@ try {
     console.log("PASS SDK Star Battle: K=1 and K=2, unique and nonunique, two stages, CSS-free steps and cspuz common board");
 
 
+    for (const url of [sampleFixtures.shakashaka.easy, sampleFixtures.shakashaka.hard]) {
+      const run = await evaluate(`(async()=>{const parts=[];const result=await sdk.solve(${JSON.stringify(url)},{onPartial:r=>parts.push(r)});return {result,parts}})()`);
+      const result = run.result;
+      contract(result, "shakashaka");
+      assert.equal(result.solutions, "1");
+      assert.equal(result.answerKind, "full");
+      assert.equal(result.raw.unsolved, 0);
+      assert.equal(result.raw.difficulty_version, 1);
+      assert.equal(run.parts.length, 1);
+      assert.equal(run.parts[0].raw.rating_pending, true);
+      const cells = Array(result.raw.cells.length).fill(0);
+      for (const step of result.raw.steps) {
+        for (const [cell, state] of step.triangles) cells[cell] = state;
+        for (const cell of step.white) assert.equal(result.raw.cells[cell], 0);
+      }
+      assert.deepEqual(cells, result.raw.cells);
+      assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(result)},{step:0}).querySelectorAll('polygon').length`), 0);
+      assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(result)},{step:${result.raw.steps.length}}).querySelectorAll('.hw-step-triangle').length`), cells.filter(Boolean).length);
+    }
+    for (const [key, solutions] of [["multiple", "2+"], ["none", "0"]]) {
+      const result = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.shakashaka[key])})`);
+      contract(result, "shakashaka");
+      assert.equal(result.solutions, solutions);
+      assert.equal(result.rating, null);
+    }
+    console.log("PASS Shakashaka count, rating, steps, partial and nonunique");
+    for (const key of ["easy", "hard"]) {
+      const url = sampleFixtures.lits[key];
+      const run = await evaluate(`(async()=>{const parts=[];const result=await sdk.solve(${JSON.stringify(url)},{onPartial:r=>parts.push(r)});return {result,parts}})()`);
+      const result = run.result;
+      contract(result, "lits");
+      assert.equal(result.solutions, "1");
+      assert.equal(result.answerKind, "full");
+      assert.equal(result.raw.unsolved, 0);
+      assert.equal(result.raw.difficulty_version, 1);
+      assert.equal(result.raw.rooms.length, result.raw.cols * result.raw.rows);
+      assert.ok(result.raw.techniques.every((t,i,all)=>!i || all[i-1].tier <= t.tier));
+      assert.equal(result.raw.steps.length, result.raw.step_count);
+      assert.equal(run.parts.length, 1);
+      assert.equal(run.parts[0].raw.rating_pending, true);
+      assert.deepEqual(result.raw.steps.flatMap(s=>s.black).sort((a,b)=>a-b), result.raw.black);
+      assert.ok(result.raw.steps.every(s=>s.white.every(i=>!result.raw.black.includes(i))));
+      if (key === "hard") assert.ok(result.raw.steps.some(s=>s.assumed.length));
+      assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(result)},{step:0}).querySelectorAll('.hw-step-black').length`), 0);
+      assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(result)},{step:${result.raw.steps.length}}).querySelectorAll('.hw-step-black').length`), result.raw.black.length);
+    }
+    for (const [key, solutions] of [["multiple", "2+"], ["none", "0"]]) {
+      const result = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.lits[key])})`);
+      contract(result, "lits");
+      assert.equal(result.solutions, solutions);
+      assert.equal(result.rating, null);
+      if (key === "multiple") {
+        assert.equal(result.engine, "cspuz-fallback");
+        assert.equal(result.answerKind, "common");
+      }
+    }
+    console.log("PASS LITS count, rating, steps, partial and nonunique");
     const nm = await evaluate("renderResults.nurimisaki");
     const nmHard = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurimisaki.hard)})`);
     for (const result of [nm, nmHard]) {
@@ -903,10 +960,15 @@ try {
     contract(await evaluate(`sdk.solve(${JSON.stringify(cspuzUrl)})`),"hitori");
     assert.equal(await evaluate("blobs.size"),0);
     console.log("PASS cspuz abort, replacement, worker load failure/recovery and blob cleanup");
-    for (const [kind, reason] of [["akari", "undetermined"], ["hashi", "undetermined"], ["hashi", "failed"], ["star_battle", "undetermined"], ["star_battle", "failed"], ["nurimisaki", "failed"], ["nurimisaki", "undetermined"], ["nurimisaki", "undetermined-stuck"]]) {
-      const url = samples[kind];
-      const unknownRaw = kind === "nurimisaki" ? {
-        ...nm.raw, solutions: "?", status: "STOPPED", unknown: reason === "undetermined-stuck" ? 1 : 0,
+    const sk = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.shakashaka.hard)})`);
+    const lt = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.lits.hard)})`);
+    for (const [kind, reason] of [["lits", "failed"], ["lits", "undetermined"], ["lits", "undetermined-stuck"], ["shakashaka", "failed"], ["shakashaka", "undetermined"], ["shakashaka", "undetermined-stuck"], ["akari", "undetermined"], ["hashi", "undetermined"], ["hashi", "failed"], ["star_battle", "undetermined"], ["star_battle", "failed"], ["nurimisaki", "failed"], ["nurimisaki", "undetermined"], ["nurimisaki", "undetermined-stuck"]]) {
+      const url = kind === "lits" ? sampleFixtures.lits.hard : kind === "shakashaka" ? sampleFixtures.shakashaka.hard : samples[kind];
+      const unknownRaw = kind === "shakashaka" ? {
+        ...sk.raw, solutions: "?", status: "STOPPED", unknown: reason === "undetermined-stuck" ? 1 : 0,
+        ...(reason === "undetermined-stuck" ? { cells: [], steps: null, techniques: null, unsolved: 5 } : {}),
+      } : ["nurimisaki", "lits"].includes(kind) ? {
+        ...(kind === "lits" ? lt.raw : nm.raw), solutions: "?", status: "STOPPED", unknown: reason === "undetermined-stuck" ? 1 : 0,
         ...(reason === "undetermined-stuck" ? { black: [], steps: null, techniques: null, unsolved: 5 } : {}),
       } : { kind, solutions: "?", rating_hundredths: 250, difficulty_version: 1 };
       const fallbackResult=await evaluate(`(async()=>{
@@ -927,7 +989,18 @@ try {
       contract(fallbackResult,kind);
       assert.equal(fallbackResult.solutions,"1");
       assert.equal(fallbackResult.answerKind,"full");
-      if (kind === "nurimisaki" && reason !== "failed") {
+      if (kind === "shakashaka" && reason !== "failed") {
+        assert.equal(fallbackResult.engine, "kit");
+        assert.equal(fallbackResult.rating, sk.rating);
+        assert.deepEqual(fallbackResult.raw.cells, sk.raw.cells);
+        assert.deepEqual(fallbackResult.raw.steps, unknownRaw.steps);
+        assert.equal(fallbackResult.raw.unsolved, unknownRaw.unsolved);
+      } else if (kind === "lits" && reason !== "failed") {
+        assert.equal(fallbackResult.engine, "kit");
+        assert.deepEqual(fallbackResult.raw.black, lt.raw.black);
+        assert.equal(fallbackResult.rating, lt.rating);
+        assert.deepEqual(fallbackResult.raw.steps, unknownRaw.steps);
+      } else if (kind === "nurimisaki" && reason !== "failed") {
         assert.equal(fallbackResult.engine,"kit");
         assert.equal(fallbackResult.rating,nm.rating);
         assert.equal(fallbackResult.difficultyVersion,2);
@@ -1198,6 +1271,34 @@ try {
     await checkNMAt(nmPositions[1]??nmPositions[0]);
     await evaluate("document.querySelector('[name=language][value=en]').click()");
     assert.ok((await nmState()).heading.endsWith(nm.raw.techniques.find(t=>t.id===nmChipId).name_en));
+    await evaluate(`document.querySelector('#url').value=${JSON.stringify(sampleFixtures.shakashaka.hard)};document.querySelector('#form').requestSubmit()`);
+    await mainBoardReady();
+    assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden"));
+    await evaluate("document.querySelector('#hw-steps summary').click()");
+    await until("document.querySelector('.hw-step-board')");
+    await evaluate("document.querySelector('#hw-step-last').click()");
+    assert.ok(await evaluate("document.querySelectorAll('#board .hw-step-triangle').length>0"));
+    assert.match(await evaluate("document.querySelector('#detail').textContent"), /shakashaka-kit/);
+    assert.match(await evaluate("document.querySelector('#detail').textContent"), /Black cells/);
+    assert.match(await evaluate("document.querySelector('#hw-step-description').textContent"), /Fixes|Marks/);
+    await send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await until("innerWidth===390");
+    assert.ok(await evaluate(`['#board svg','#hw-step-range','.hw-step-buttons','#hw-step-types','#hw-steps'].every(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return r.left>=0&&r.right<=390&&e.scrollWidth<=e.clientWidth+1})`));
+    await send("Emulation.clearDeviceMetricsOverride");
+    console.log("PASS main page Shakashaka: steps, English and 390px layout");
+    await evaluate(`document.querySelector('#url').value=${JSON.stringify(sampleFixtures.lits.hard)};document.querySelector('#form').requestSubmit()`);
+    await mainBoardReady();
+    assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden"));
+    await evaluate("document.querySelector('#hw-steps summary').click()");
+    await until("document.querySelector('.hw-step-board')");
+    await evaluate("document.querySelector('#hw-step-last').click()");
+    assert.match(await evaluate("document.querySelector('#detail').textContent"), /lits-kit/);
+    assert.match(await evaluate("document.querySelector('#hw-step-description').textContent"), /Fixes/);
+    await send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await until("innerWidth===390");
+    assert.ok(await evaluate(`['#board svg','#hw-step-range','.hw-step-buttons','#hw-step-types','#hw-steps'].every(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return r.left>=0&&r.right<=390&&e.scrollWidth<=e.clientWidth+1})`));
+    await send("Emulation.clearDeviceMetricsOverride");
+    console.log("PASS main page LITS: steps, English and 390px layout");
     await evaluate(`document.querySelector('#url').value=${JSON.stringify(sampleFixtures.nurimisaki.wide)};document.querySelector('#form').requestSubmit()`);
     await mainBoardReady();
     assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden && !document.querySelector('#hw-steps').open"));

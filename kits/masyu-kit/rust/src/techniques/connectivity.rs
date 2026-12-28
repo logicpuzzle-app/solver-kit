@@ -42,10 +42,7 @@ pub fn connectivity(answer: &mut AnswerMethods<'_>) -> Status {
     }
 
     let mut result = Status::Stopped;
-    for cell in 0..board.cell_count() {
-        if seen[cell] {
-            continue;
-        }
+    for cell in (0..board.cell_count()).filter(|&c| !seen[c]) {
         for &edge in board.incident(cell) {
             if edge != NO_EDGE && answer.answer.is_unknown(edge) {
                 result = merge_status(result, answer.set(edge, EdgeState::Bar, CONNECTIVITY));

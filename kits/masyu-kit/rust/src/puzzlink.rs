@@ -37,7 +37,7 @@ pub fn decode_url(url: &str) -> Result<Board, String> {
     let cell_count = cols
         .checked_mul(rows)
         .ok_or_else(|| "盤面が大きすぎる".to_string())?;
-    let expected = (cell_count + 2) / 3;
+    let expected = cell_count.div_ceil(3);
 
     // pzprjs は `pos = min(期待長, 実長)` で読む。短い本体は残りを空マスとし、
     // 余った文字(puzsq には `.0` などが付いた URL が 138 件ある)は無視する。

@@ -1,0 +1,153 @@
+use shakashaka_kit::*;
+#[test]
+fn own() {
+    let answers: std::collections::HashMap<_, _> = include_str!("../../testdata/own-answers.tsv")
+        .lines()
+        .map(|l| l.split_once('\t').unwrap())
+        .collect();
+    let mut extra_tiers = [0; 8];
+    for line in include_str!("../../testdata/own.tsv")
+        .lines()
+        .chain(include_str!("../../testdata/own-extra.tsv").lines())
+    {
+        let (id, url) = line.split_once('\t').unwrap();
+        let p = puzzlink::parse(url).unwrap();
+        assert_eq!(puzzlink::to_puzzlink(&p), url);
+        let c = count_solutions(&p, 2, 5_000_000);
+        assert_eq!(c.solutions, 1);
+        assert!(!c.exhausted);
+        let a = c.first.unwrap();
+        check_solution(&p, &a).unwrap();
+        if let Some(expected) = answers.get(id) {
+            assert_eq!(
+                a.iter().map(|&v| (b'0' + v) as char).collect::<String>(),
+                *expected,
+                "{id}"
+            );
+        }
+        let s = solve(&p, &Limits::default());
+        assert_eq!(s.state, State::Solved, "{id}");
+        if id.starts_with("extra-") {
+            extra_tiers[s.tier as usize] += 1;
+        }
+        assert_eq!(s, solve(&p, &Limits::default()));
+        assert!(s.steps.len() <= summary(&p, &s).white);
+        let mut replay = s.initial_cells.clone();
+        for step in &s.steps {
+            assert!(
+                !step.white.is_empty() || !step.triangles.is_empty() || !step.shaded.is_empty()
+            );
+            assert!(step.white.iter().all(|&i| a[i] == 0));
+            assert!(step.triangles.iter().all(|&(i, v)| a[i] == v));
+            assert!(step.shaded.iter().all(|&i| a[i] != 0));
+            assert!(step.narrowed.iter().all(|&(i, m)| m & (1 << a[i]) != 0));
+            for &i in &step.white {
+                replay[i] = 1;
+            }
+            for &(i, v) in &step.triangles {
+                replay[i] = 1 << v;
+            }
+            for &i in &step.shaded {
+                replay[i] &= 30;
+            }
+            for &(i, m) in &step.narrowed {
+                replay[i] = m;
+            }
+        }
+        assert_eq!(replay, s.cells);
+        assert!(s.cells.iter().zip(a).all(|(&m, v)| m == 1 << v));
+    }
+    assert!(
+        extra_tiers[2..=6].iter().sum::<usize>() >= 30,
+        "{extra_tiers:?}"
+    );
+    assert!(extra_tiers[2..=6].iter().all(|&n| n > 0), "{extra_tiers:?}");
+}
+#[test]
+fn url() {
+    assert_eq!(
+        puzzlink::parse("https://puzz.link/p?shakashaka/2/2/j extra").unwrap(),
+        puzzlink::parse("shakashaka/2/2/").unwrap()
+    );
+    for bad in [
+        "akari/2/2/",
+        "shakashaka/v:/2/2/",
+        "shakashaka/0/2/",
+        "shakashaka/2/x/",
+        "shakashaka/2/2/z",
+        "shakashaka/2/2/f",
+    ] {
+        assert!(puzzlink::parse(bad).is_err());
+    }
+}
+#[test]
+fn count_bounds() {
+    let p = puzzlink::parse("shakashaka/1/1/g").unwrap();
+    assert_eq!(count_solutions(&p, 2, 100).solutions, 0);
+    assert!(count_solutions(&p, 2, 0).exhausted);
+    let p = puzzlink::parse("shakashaka/4/4/").unwrap();
+    assert_eq!(count_solutions(&p, 2, 1000).solutions, 2);
+}
+#[test]
+fn pzpr_diagonal_boundary() {
+    // Three unit diamonds joined in an L. At the reflex corner two
+    // triangles share a blocked side but belong to the same white area.
+    let p = Puzzle::new(
+        4,
+        3,
+        vec![
+            Clue::None,
+            Clue::None,
+            Clue::None,
+            Clue::None,
+            Clue::None,
+            Clue::None,
+            Clue::None,
+            Clue::None,
+            Clue::Unknown,
+            Clue::None,
+            Clue::None,
+            Clue::Unknown,
+        ],
+    )
+    .unwrap();
+    let a = [1, 2, 1, 2, 4, 0, 0, 3, 0, 4, 3, 0];
+    assert_eq!(check_solution(&p, &a), Err(RuleError::Rectangle));
+}
+
+#[test]
+fn human_techniques() {
+    let p = puzzlink::parse("shakashaka/6/6/gg1gg.gggg.0ggggggg.ggggggg21ggggg.0").unwrap();
+    let s = solve(&p, &Limits::default());
+    assert!(s
+        .steps
+        .iter()
+        .any(|s| s.technique == "zero" && s.white.contains(&17)));
+    for step in s.steps.iter().filter(|s| matches!(s.tier, 4 | 5)) {
+        assert!((1..=3).contains(&step.rounds));
+        assert!(!step.assumed.is_empty());
+        assert!(!step.focus.is_empty());
+    }
+}
+
+#[test]
+fn no_trial_and_work_cap() {
+    let p = puzzlink::parse("shakashaka/6/6/ggg1ggggg2ggg22gggggggggggg2ggg1g0g1").unwrap();
+    let s = solve(
+        &p,
+        &Limits {
+            trial_work: 0,
+            ..Default::default()
+        },
+    );
+    assert!(s.steps.iter().all(|s| s.tier <= 5));
+    let s = solve(
+        &p,
+        &Limits {
+            total_work: 10,
+            ..Default::default()
+        },
+    );
+    assert!(s.work <= 10);
+    assert_eq!(s.state, State::Stuck);
+}

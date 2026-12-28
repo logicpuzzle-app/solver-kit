@@ -1,6 +1,6 @@
 # solver-web — LogicPuzzle Solver
 
-puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解くツール。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさきは難易度も推定する。cspuz の141種は唯一性判定と解答に対応（上記10種を含む）。ナンバーリンクも解の有無・唯一性判定と解答図に対応。
+puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解くツール。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS は難易度も推定する。cspuz の141種は唯一性判定と解答に対応（上記12種を含む）。ナンバーリンクも解の有無・唯一性判定と解答図に対応。
 
 - 本番: https://solver.logicpuzzle.app
   (App Hosting URL: https://solver--puzzle-square.asia-east1.hosted.app)
@@ -13,6 +13,8 @@ puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解く�
 - へやわけ: `kits/heyawake-kit`(難易度 v7)
 - 橋をかけろ: `kits/hashi-kit`(難易度 v3、[hashi-solver](https://github.com/mukki-kimukki/hashi-solver) by mukki の Rust 移植、MIT)
 - スターバトル: `kits/starbattle-kit`（難易度 v1）
+- LITS: `kits/lits-kit`（難易度 v1）
+- シャカシャカ: `kits/shakashaka-kit`（難易度 v1）
 - ぬりみさき: `kits/nurimisaki-kit`（難易度 v2）
 - ナンバーリンク: cspuz_core fork の SAT cube-and-conquer / rowscan_dfs の Row-scan DFS(ともに MIT、難易度判定なし)
 - 一般パズル: cspuz_core（MIT、プリビルド済み wasm を共有）
@@ -203,13 +205,13 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.24.0"`）。1.24.0 でヤジリンの難易度がモデル v6 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 6。`raw.level` は 1〜10 の手筋の段階、`raw.dp` は v6 の点数になり、`raw` に `rating_pending`・`rating_skipped`・`steps` が加わった）。ヤジリンでも `onPartial` が呼ばれる。1.23.0 で橋をかけろが hashi-solver の新しい版に合わせた判定になり、難易度がモデル v3 になった（`rating`・`stars`・手順の値が変わる。`difficultyVersion` は 3。`raw` に `hashi_solver_lookahead_stars` が加わった。引数と結果の形は同じ）。1.22.0 でぬりみさきの難易度がモデル v2 になり（`rating`・`stars` の値が変わる。`difficultyVersion` は 2）、`solve` に `steps` オプション、結果に `stepsPending` が加わった（下記）。1.21.0 でましゅの手筋が増え（通路・内と外・くびれ）、難易度がモデル v4 になった（`rating`・`stars`・`raw.level` の値が変わる。`difficultyVersion` は 4。引数と結果の形は同じ）。1.20.0 でぬりみさきが難易度・手順つきの `kit` になった。1.19.0 でましゅの難易度がモデル v3 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 3。引数と結果の形は同じ）。1.18.0 でスターバトルが難易度・手順つきの `kit` になった。
+- `VERSION`: SDK のバージョン文字列（現在 `"1.27.0"`）。1.27.0 で LITS が難易度・手順つきの `kit` になった。1.26.0 でシャカシャカが難易度・手順つきの `kit` になった。1.25.0 でましゅの仮置きが線の端と丸の通り方の場合分けになり、難易度がモデル v5 になった（`rating`・`stars`・`raw.level` の値が変わる。`difficultyVersion` は 5。引数と結果の形は同じ）。1.24.0 でヤジリンの難易度がモデル v6 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 6。`raw.level` は 1〜10 の手筋の段階、`raw.dp` は v6 の点数になり、`raw` に `rating_pending`・`rating_skipped`・`steps` が加わった）。ヤジリンでも `onPartial` が呼ばれる。1.23.0 で橋をかけろが hashi-solver の新しい版に合わせた判定になり、難易度がモデル v3 になった（`rating`・`stars`・手順の値が変わる。`difficultyVersion` は 3。`raw` に `hashi_solver_lookahead_stars` が加わった。引数と結果の形は同じ）。1.22.0 でぬりみさきの難易度がモデル v2 になり（`rating`・`stars` の値が変わる。`difficultyVersion` は 2）、`solve` に `steps` オプション、結果に `stepsPending` が加わった（下記）。1.21.0 でましゅの手筋が増え（通路・内と外・くびれ）、難易度がモデル v4 になった（`rating`・`stars`・`raw.level` の値が変わる。`difficultyVersion` は 4。引数と結果の形は同じ）。1.20.0 でぬりみさきが難易度・手順つきの `kit` になった。1.19.0 でましゅの難易度がモデル v3 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 3。引数と結果の形は同じ）。1.18.0 でスターバトルが難易度・手順つきの `kit` になった。
   1.17.1 で橋をかけろの判定が、全体がつながる場合を孤立としないようになった（引数と結果の形は同じ）。1.17.0 で橋をかけろの難易度が v2 になり、手順表示に対応した。1.16.0 で橋をかけろが難易度つきの `kit` になり、答えと解の数を先に渡すようになった。1.15.0 でへやわけの難易度が v10 になり、最高手筋と手順に「領域のペナルティ」（`region_penalty`）が加わった。1.14.0 でへやわけの難易度が v9 になり、最高手筋と手順に8つの手筋が加わった（結果の形は同じ）。1.13.0 でへやわけの難易度が v8 になった（結果の形は同じ）。1.12.0 でへやわけの難易度付き結果に `raw.steps` が加わった。1.11.0 でへやわけの難易度が v7 になり、最高手筋に「通れない窓」と「2 択の形」が加わった（結果の形は同じ）。1.10.0 でへやわけの難易度が v6 になり、最高手筋に「分断の予約」と「領域の勘定」が加わった（結果の形は同じ）。1.9.0 で `solve` に `onPartial` を足した（へやわけは答えと解の数を先に渡し、難易度はあとから。`onPartial` を渡さなければ結果は 1.8.0 と同じ）。1.8.0 でへやわけの難易度が v5 になった（結果の形は同じ）。1.7.0 で `supportedKind` が puzz.link の `heyawacky`(不定形へやわけ)にも `heyawake` を返すようになった（結果の形は同じ）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
   なった（それまでは `cspuz`。引数と結果の形は同じ）。1.4.0 でナンバーリンクの `engine: "auto"` が
   全サイズでハイブリッドになった（引数と結果の形は 1.3.0 と同じ。協調 SAT が解いたときは
   `raw.winner` が `"coop"` になる）。
 - `supportedKind(url)`: `sudoku` / `slitherlink` / `yajilin` / `nurikabe` / `akari` /
-  `masyu` / `heyawake` / `hashi` / `star_battle` / `nurimisaki` / `numlin`、または生成一覧の `key`、未対応なら `null`。
+  `masyu` / `heyawake` / `hashi` / `star_battle` / `nurimisaki` / `shakashaka` / `lits` / `numlin`、または生成一覧の `key`、未対応なら `null`。
   `key` は元ソースのモジュール名（例: `star_battle`、URL は `starbattle`）。
   種別の検出だけを行い、盤面のパース・解析は行わない。
   puzz.link URL と `p?kind/...`・クエリ部分を受け付ける。
@@ -220,7 +222,7 @@ if (sdk.supportedKind(url)) {
   自動選択は上記「ナンバーリンク」節と同じ。`onProgress` もナンバーリンクのみで、
   `{status, engine, done, total, percent, threads, wall_ms}`、DFS はさらに `stage, direction` を受け取る。
   `percent` は推定不能な間 `null`。コールバックの例外は解析に影響しない。
-  `onPartial` は、難易度の測定に時間がかかる種類（ヤジリン・へやわけ・橋をかけろ・スターバトル・ぬりみさき）で、答えと解の数が決まった時点に
+  `onPartial` は、難易度の測定に時間がかかる種類（ヤジリン・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS）で、答えと解の数が決まった時点に
   1 回だけ呼ばれる。引数は `SolveResult` と同じ形で、`ratingPending` が `true`、`rating`・`stars` は `null`。
   唯一解で解答図が完成しているときだけ呼ばれる（複数解・解なし・cspuz での解き直しが要る盤面では呼ばれない）。
   このあと `solve` の Promise が難易度の入った結果で解決する。中止したときは `aborted` で解決する。
@@ -236,8 +238,8 @@ if (sdk.supportedKind(url)) {
   `doc` には生成先の Document を指定できる。SVG は白背景と描画属性を持ち、solver の CSS や
   i18n の読み込みは不要。`viewBox` と既存の上限幅を持つため、呼び出し側の CSS で
   `svg { max-width: 100%; height: auto; }` を指定して縮小できる。
-  へやわけ・橋をかけろ・スターバトル・ぬりみさきの `raw.steps` がある場合、`step` に 0 から `raw.steps.length` までの整数を指定すると、
-  その手までに確定した盤面を返す。0 は問題盤面で、最後の手では解答と同じマスの色・橋の本数・★ がそろう（スターバトルの手順図では ×、ぬりみさきでは白の点も表示）。
+  へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS の `raw.steps` がある場合、`step` に 0 から `raw.steps.length` までの整数を指定すると、
+  その手までに確定した盤面を返す。0 は問題盤面で、最後の手では解答と同じマスの色・橋の本数・★・三角形がそろう（スターバトルの手順図では ×、ぬりみさき・シャカシャカ・LITSでは白の点も表示）。
   手順図の `aria-label` は `labels.step` で指定できる（既定値は `"Solution steps"`）。
   `step` を省略した場合や有効な手順がない場合は通常の解答図を返す。
 
@@ -383,7 +385,7 @@ type SolveResult = {
 - `engine`: 既存6種は `kit`、ナンバーリンクは `numlin`、一般パズルは `cspuz`。
   既存6種の独自探索が `solutions: "?"` になった場合だけ cspuz で再判定し、
   `solutions` を置き換えて `cspuz-fallback` を返す。この場合も難易度は `null`。
-SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独自ソルバーを持つのは7種になった。SDK 1.16.0 で橋をかけろが加わり8種になった。SDK 1.18.0 でスターバトルが加わり9種になった。SDK 1.20.0 でぬりみさきが加わり10種になった。
+SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独自ソルバーを持つのは7種になった。SDK 1.16.0 で橋をかけろが加わり8種になった。SDK 1.18.0 でスターバトルが加わり9種になった。SDK 1.20.0 でぬりみさきが加わり10種になった。SDK 1.26.0 でシャカシャカが加わり11種になった。SDK 1.27.0 で LITS が加わり12種になった。
 
 ### SDK 1.3.0 の cspuz 再判定
 
@@ -393,14 +395,14 @@ SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独�
 |---|---|---|
 | `invalid` / `error`（読めない・動かない） | cspuz で解く | cspuz が `ok` なら `engine: "cspuz-fallback"` の cspuz 結果。失敗なら独自ソルバーの結果のまま |
 | `solutions: "?"`（唯一性探索が上限） | cspuz で再判定 | 1.2.0 と同じ（`cspuz-fallback`、難易度 `null`） |
-| 唯一解だが手筋で盤面が埋まらない（`unknown` / `unsolved` / `STOPPED`。数独・スターバトル・ぬりみさきは唯一解の答えが得られていれば対象外） | cspuz で解答盤面を得る | `engine: "kit"` と推定難易度はそのまま。`raw.fallback = { engine: "cspuz", board }`、`answerKind: "full"`、`renderAnswer` は cspuz の盤面を描く |
+| 唯一解だが手筋で盤面が埋まらない（`unknown` / `unsolved` / `STOPPED`。数独・スターバトル・ぬりみさき・シャカシャカ・LITS は唯一解の答えが得られていれば対象外） | cspuz で解答盤面を得る | `engine: "kit"` と推定難易度はそのまま。`raw.fallback = { engine: "cspuz", board }`、`answerKind: "full"`、`renderAnswer` は cspuz の盤面を描く |
 
-へやわけ・橋をかけろ・スターバトル・ぬりみさきは、独自ソルバーが `solutions: "2+"` を返したときも cspuz を呼ぶ
+へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS は、独自ソルバーが `solutions: "2+"` を返したときも cspuz を呼ぶ
 （`multipleReason`、`engine: "cspuz-fallback"`）。へやわけは解の一例（`answerKind: "example"`）、
-橋をかけろ・スターバトル・ぬりみさきはすべての解で共通する部分（`answerKind: "common"`）を表示する。
+橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS はすべての解で共通する部分（`answerKind: "common"`）を表示する。
 
-ぬりみさきの `solutions: "?"` では、cspuz が唯一解と確認できれば `engine: "kit"` として難易度・手順を保持し、
-cspuz の完全解で `black` を確認または補完する。複数解・解なし・失敗の場合は難易度を返さない。
+ぬりみさき・シャカシャカ・LITS の `solutions: "?"` では、cspuz が唯一解と確認できれば `engine: "kit"` として難易度・手順を保持し、
+cspuz の完全解で `black`（シャカシャカは `cells`）を確認または補完する。複数解・解なし・失敗の場合は難易度を返さない。
 
 cspuz を呼ぶときは、cspuz が知らない種類名（`pearl` など）を cspuz の key に置き換える。
 
@@ -495,3 +497,14 @@ fallback、日英表示と対応一覧も検証する。テスト URL は `scrip
 `feat/cspuz-general`（main から作成）、変更は `web/` のみ、コミットなし。
 2026-11-07: `node web/scripts/sdk-check.mjs` は PASS（Node v24.22.1、Chrome 157）。
 既存 wasm を使用し、Rust・wasm は再ビルドしていない。描画で省略した item はない。
+
+シャカシャカ（`shakashaka`）の `raw` はぬりみさきと同じ二段階の難易度・手順情報を返す。
+`clues` は行優先で -2（白）、-1（数字なしの黒）、0〜4（数字つきの黒）。
+`cells` は確定解の行優先配列で、0 は三角形なし、1〜4 は左上・右上・右下・左下の直角。
+各 `steps` は `white`、`triangles`（マス番号と向き）、`shaded`（向き未定）、
+`focus`、`assumed`（cell と state）、`rounds`、`chain` を含む。
+`renderAnswer` の `step: 0` は問題盤面、最終手は三角形の位置と向きが解答に一致する。
+
+LITS（`lits`）の `raw` は二段階で返る。 `rows`・`cols` は盤面サイズ、`rooms` は行優先の部屋番号、`black` は黒マス番号の配列。
+`status`、`solutions`、`unknown`、`rating_hundredths`、`rating_pending`、`top_technique`、`tier`、`step_count`、`unsolved`、`difficulty_version`（1）、`techniques`、`steps` はぬりみさきと同様。
+各手は `technique`、`tier`、`rank`、`basic`、`black`・`white`（確定マス）、`focus`（根拠のマス）、`rooms`（対象部屋）、`assumed`（cell と black）、`rounds`（読みの巡数）、`chain`（[マス番号, 色]、1 が黒）を持つ。

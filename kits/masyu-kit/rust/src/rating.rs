@@ -390,7 +390,7 @@ mod tests {
         // モデルを作り直したら(tools/train_rating.py fit --export)ここも直す。
         let board = decode_url("mashu/6/6/1063000i3000").unwrap();
         let outcome = run_all(&board, SolveOptions::default());
-        assert_eq!(rating_hundredths(&board, &outcome), 120);
+        assert_eq!(rating_hundredths(&board, &outcome), 130);
     }
 
     #[test]

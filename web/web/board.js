@@ -15,7 +15,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
   const renderers = {
     sudoku: sudokuSVG, slitherlink: slitherSVG, yajilin: yajilinSVG,
     nurikabe: nurikabeSVG, akari: akariSVG, masyu: masyuSVG, numlin: numlinSVG,
-    heyawake: heyawakeSVG, hashi: hashiSVG, star_battle: starbattleSVG, nurimisaki: nurimisakiSVG,
+    heyawake: heyawakeSVG, hashi: hashiSVG, star_battle: starbattleSVG, nurimisaki: nurimisakiSVG, shakashaka: shakashakaSVG, lits: litsSVG,
   };
   const render = renderers[raw.kind];
   if (typeof render !== "function" || !Object.hasOwn(renderers, raw.kind)) return null;
@@ -27,7 +27,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
     yajilin: ["clues", "blacks", "hlines", "vlines"], nurikabe: ["clues", "blacks", "whites"],
     akari: ["cells", "lit", "empties", "lamps"], masyu: ["whites", "blacks", "hlines", "vlines"],
     numlin: ["clues"], heyawake: ["vborders", "hborders", "clues", "blacks", "whites"],
-    hashi: ["islands", "bridges"], star_battle: ["rooms", "stars"], nurimisaki: ["clues", "black"],
+    hashi: ["islands", "bridges"], star_battle: ["rooms", "stars"], nurimisaki: ["clues", "black"], shakashaka: ["clues", "cells"], lits: ["rooms", "black"],
   };
   if (!arrays[raw.kind].every(key => Array.isArray(raw[key]))) return null;
   if (raw.kind === "numlin" && raw.answer &&
@@ -38,7 +38,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
     if (text != null) el.textContent = text;
     return el;
   };
-  const progressFor = { yajilin: yajilinProgress, heyawake: heyawakeProgress, hashi: hashiProgress, star_battle: starbattleProgress, nurimisaki: nurimisakiProgress }[raw.kind];
+  const progressFor = { yajilin: yajilinProgress, heyawake: heyawakeProgress, hashi: hashiProgress, star_battle: starbattleProgress, nurimisaki: nurimisakiProgress, shakashaka: shakashakaProgress, lits: litsProgress }[raw.kind];
   const progress = progressFor && Array.isArray(raw.steps) &&
     Number.isInteger(step) && step >= 0 && step <= raw.steps.length
     ? progressFor(raw.steps, step, recentFrom) : null;
@@ -814,6 +814,160 @@ function nurimisakiSVG(r, svgEl, _labels, _doc, progress) {
   }
   for (let y = 1; y < r.rows; y++) {
     svg.append(svgEl("line", { x1: 0, y1: y * CELL, x2: w, y2: y * CELL, stroke: "#aaa", "stroke-width": 1 }));
+  }
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "none", stroke: "#111", "stroke-width": 2.5 }));
+  return svg;
+}
+
+function shakashakaProgress(steps, at, recentFrom) {
+  const marks = new Map();
+  for (let i = 0; i < at; i++) {
+    const step = steps[i];
+    const color = i === at - 1 ? "current" : i >= recentFrom && step.basic ? "recent" : null;
+    for (const cell of step.white) marks.set(cell, { state: 0, color });
+    for (const cell of step.shaded) marks.set(cell, { state: 5, color });
+    for (const [cell, state] of step.triangles) marks.set(cell, { state, color });
+  }
+  return { marks, current: steps[at - 1] };
+}
+
+function shakashakaSVG(r, svgEl, _labels, _doc, progress) {
+  const w = r.cols * CELL, h = r.rows * CELL;
+  const svg = svgEl("svg", { viewBox: `-2 -2 ${w + 4} ${h + 4}`, width: Math.min(w, 480) });
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "#fff" }));
+  if (progress) svg.classList.add("hw-step-board");
+  const marks = progress?.marks ?? new Map(r.cells.map((state, cell) => [cell, { state }]).filter(([, mark]) => mark.state));
+  const current = progress?.current;
+  const focus = new Set(current?.focus ?? []);
+  const chain = new Map(current?.chain ?? []);
+  const colors = { current: "var(--hw-step-current-stroke, #2456d6)", recent: "var(--hw-step-recent-stroke, #8aa0bb)" };
+  const assume = "var(--hw-step-assume, #575079)";
+  for (let i = 0; i < r.clues.length; i++) {
+    const x = i % r.cols * CELL, y = Math.floor(i / r.cols) * CELL;
+    const cx = x + CELL / 2, cy = y + CELL / 2;
+    const mark = marks.get(i);
+    const rect = { x, y, width: CELL, height: CELL };
+    const drawMark = (state, fill, cls, opacity = 1) => {
+      const attrs = { fill, class: cls, "fill-opacity": opacity };
+      if (state === 0) svg.append(svgEl("circle", { cx, cy, r: 2.5, ...attrs }));
+      else if (state === 5) svg.append(svgEl("polygon", { points: `${cx},${cy-5} ${cx+5},${cy} ${cx},${cy+5} ${cx-5},${cy}`, ...attrs }));
+      else {
+        const corners = [[x,y],[x+CELL,y],[x+CELL,y+CELL],[x,y+CELL]];
+        const points = [state-1, state%4, (state+2)%4].map(j => corners[j].join(",")).join(" ");
+        svg.append(svgEl("polygon", { points, ...attrs }));
+      }
+    };
+    if (r.clues[i] >= -1) {
+      svg.append(svgEl("rect", { ...rect, fill: "#111" }));
+      if (focus.has(i)) svg.append(svgEl("rect", { x: x+3, y: y+3, width: CELL-6, height: CELL-6, fill: "none", stroke: "var(--hw-step-seed, #af6206)", "stroke-width": 2, class: "hw-step-seed" }));
+      if (r.clues[i] >= 0) svg.append(svgEl("text", { x: cx, y: cy, fill: "#fff", "text-anchor": "middle", "dominant-baseline": "central" }, r.clues[i]));
+    } else {
+      if (mark?.color === "current") svg.append(svgEl("rect", { ...rect, class: "hw-step-current", fill: "var(--hw-step-current-fill, #e3eeff)" }));
+      else if (focus.has(i)) svg.append(svgEl("rect", { ...rect, class: "hw-step-seed", fill: "var(--hw-step-seed, #af6206)", "fill-opacity": .15 }));
+      if (mark) drawMark(mark.state, colors[mark.color] ?? (mark.state === 0 || mark.state === 5 ? "#888" : "#111"), `hw-step-${mark.state === 0 ? "white" : mark.state === 5 ? "shaded" : "triangle"}${mark.color ? " hw-step-" + mark.color : ""}`);
+      if (chain.has(i) && mark?.color !== "current") drawMark(chain.get(i), assume, "hw-step-chain", .35);
+      if (current?.assumed?.cell === i) {
+        if (current.rounds) drawMark(current.assumed.state, assume, "hw-step-chain", .35);
+        svg.append(svgEl("rect", { x: x+3, y: y+3, width: CELL-6, height: CELL-6, fill: "none", stroke: assume, "stroke-width": 2, "stroke-dasharray": "5 3", class: "hw-step-assumption" }));
+      }
+    }
+  }
+  for (let x = 1; x < r.cols; x++) svg.append(svgEl("line", { x1: x*CELL, y1: 0, x2: x*CELL, y2: h, stroke: "#aaa", "stroke-width": 1 }));
+  for (let y = 1; y < r.rows; y++) svg.append(svgEl("line", { x1: 0, y1: y*CELL, x2: w, y2: y*CELL, stroke: "#aaa", "stroke-width": 1 }));
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "none", stroke: "#111", "stroke-width": 2.5 }));
+  return svg;
+}
+
+function litsProgress(steps, at, recentFrom) { return nurimisakiProgress(steps, at, recentFrom); }
+
+function litsSVG(r, svgEl, _labels, _doc, progress) {
+  const w = r.cols * CELL, h = r.rows * CELL;
+  const svg = svgEl("svg", { viewBox: `-2 -2 ${w + 4} ${h + 4}`, width: Math.min(w, 480) });
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "#fff" }));
+  if (progress) svg.classList.add("hw-step-board");
+  const marks = progress?.marks ?? new Map(r.black.map(cell => [cell, { black: true }]));
+  const current = progress?.current;
+  const focus = new Set(current?.focus ?? []);
+  const assumed = new Set((current?.assumed ?? []).map(mark => mark.cell));
+  const chain = new Map((current?.chain ?? []).map(([cell, black]) => [cell, Boolean(black)]));
+  const colors = {
+    current: "var(--hw-step-current-stroke, #2456d6)",
+    recent: "var(--hw-step-recent-stroke, #8aa0bb)",
+  };
+  const seed = "var(--hw-step-seed, #af6206)";
+  for (let i = 0; i < r.rooms.length; i++) {
+    const x = i % r.cols * CELL, y = Math.floor(i / r.cols) * CELL;
+    const cx = x + CELL / 2, cy = y + CELL / 2;
+    const mark = marks.get(i);
+    const isCurrent = mark?.color === "current";
+    if (isCurrent && !mark.black) {
+      svg.append(svgEl("rect", { x, y, width: CELL, height: CELL,
+        class: "hw-step-current", fill: "var(--hw-step-current-fill, #e3eeff)" }));
+    } else if (!isCurrent && focus.has(i) && !mark?.black) {
+      svg.append(svgEl("rect", { x, y, width: CELL, height: CELL,
+        class: "hw-step-seed", fill: seed, "fill-opacity": .15 }));
+    }
+    if (mark?.black) {
+      svg.append(svgEl("rect", { x, y, width: CELL, height: CELL,
+        fill: colors[mark.color] ?? "#111",
+        class: `hw-step-black${mark.color ? ` hw-step-${mark.color}` : ""}` }));
+      if (!isCurrent && focus.has(i)) {
+        svg.append(svgEl("rect", { x: x + 4, y: y + 4, width: CELL - 8, height: CELL - 8,
+          fill: "none", stroke: seed, "stroke-width": 2, class: "hw-step-seed" }));
+      }
+    } else if (mark) {
+      svg.append(svgEl("circle", { cx, cy, r: 2.5, fill: colors[mark.color] ?? "#888",
+        class: `hw-step-white${mark.color ? ` hw-step-${mark.color}` : ""}` }));
+    }
+    // What would follow from the assumption: drawn faintly, never as a decided mark.
+    const follow = isCurrent ? undefined : chain.get(i);
+    if (follow === true) {
+      svg.append(svgEl("rect", { x: x + 5, y: y + 5, width: CELL - 10, height: CELL - 10,
+        fill: "var(--hw-step-assume, #575079)", "fill-opacity": .35, class: "hw-step-chain hw-step-chain-black" }));
+    } else if (follow === false) {
+      svg.append(svgEl("circle", { cx, cy, r: 5, fill: "#fff",
+        stroke: "var(--hw-step-assume, #575079)", "stroke-width": 1.5, class: "hw-step-chain hw-step-chain-white" }));
+    }
+    if (assumed.has(i)) {
+      svg.append(svgEl("rect", { x: x + 3, y: y + 3, width: CELL - 6, height: CELL - 6,
+        fill: "none", stroke: isCurrent && mark.black ? "#fff" : "var(--hw-step-assume, #575079)", "stroke-width": 2,
+        "stroke-dasharray": "5 3", class: "hw-step-assumption" }));
+    }
+
+  }
+  for (let x = 1; x < r.cols; x++) {
+    svg.append(svgEl("line", { x1: x * CELL, y1: 0, x2: x * CELL, y2: h, stroke: "#aaa", "stroke-width": 1 }));
+  }
+  for (let y = 1; y < r.rows; y++) {
+    svg.append(svgEl("line", { x1: 0, y1: y * CELL, x2: w, y2: y * CELL, stroke: "#aaa", "stroke-width": 1 }));
+  }
+  const selected = new Set(current?.rooms ?? []);
+  for (let i = 0; i < r.rooms.length; i++) {
+    const x = i % r.cols, y = Math.floor(i / r.cols);
+    const room = r.rooms[i];
+    const same = (dx, dy) => x + dx >= 0 && x + dx < r.cols &&
+      y + dy >= 0 && y + dy < r.rows && r.rooms[(y + dy) * r.cols + x + dx] === room;
+    const left = !same(-1, 0), right = !same(1, 0);
+    const top = !same(0, -1), bottom = !same(0, 1);
+    const inset = 3;
+    // At a concave corner, extend the inset edge to meet the neighbouring edge.
+    const endInset = (wall, diagonal) => wall ? inset : diagonal ? -inset : 0;
+    const edges = [
+      [left, 0, 0, 0, CELL, inset, endInset(top, same(-1, -1)), inset, CELL - endInset(bottom, same(-1, 1))],
+      [right, CELL, 0, CELL, CELL, CELL - inset, endInset(top, same(1, -1)), CELL - inset, CELL - endInset(bottom, same(1, 1))],
+      [top, 0, 0, CELL, 0, endInset(left, same(-1, -1)), inset, CELL - endInset(right, same(1, -1)), inset],
+      [bottom, 0, CELL, CELL, CELL, endInset(left, same(-1, 1)), CELL - inset, CELL - endInset(right, same(1, 1)), CELL - inset],
+    ];
+    for (const [edge, x1, y1, x2, y2, sx1, sy1, sx2, sy2] of edges) {
+      if (!edge) continue;
+      svg.append(svgEl("line", { x1: x * CELL + x1, y1: y * CELL + y1,
+        x2: x * CELL + x2, y2: y * CELL + y2, stroke: "#111", "stroke-width": 2.5 }));
+      if (selected.has(room)) {
+        svg.append(svgEl("line", { x1: x * CELL + sx1, y1: y * CELL + sy1,
+          x2: x * CELL + sx2, y2: y * CELL + sy2,
+          stroke: seed, "stroke-width": 1.5, class: "hw-step-seed" }));
+      }
+    }
   }
   svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "none", stroke: "#111", "stroke-width": 2.5 }));
   return svg;

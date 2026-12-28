@@ -157,7 +157,7 @@ impl AnswerModel {
         if !self.loop_closed {
             return false;
         }
-        if self.line_count.iter().any(|&n| n == 1) {
+        if self.line_count.contains(&1) {
             return false;
         }
         board.pearls().iter().all(|&(i, _)| self.line_count[i] == 2)

@@ -27,7 +27,7 @@
     </fieldset>
   </header>
   <h1>LogicPuzzle Solver</h1>
-  <p class="lead" data-i18n="lead">puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は142種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさきは難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。</p>
+  <p class="lead" data-i18n="lead">puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は142種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS は難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。</p>
 
   <form id="form">
     <input id="url" type="text" inputmode="url" spellcheck="false"
@@ -56,7 +56,7 @@
 
   <details id="supported-puzzles">
     <summary data-i18n="supported_puzzles">対応パズル（日英名）</summary>
-    <p data-i18n="cspuz_support">ナンバーリンクと、cspuz が対応する141種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさきは難易度も推定します。</p>
+    <p data-i18n="cspuz_support">ナンバーリンクと、cspuz が対応する141種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS は難易度も推定します。</p>
     <ul><li>ナンバーリンク / Numberlink</li></ul>
     <ul id="supported-kinds"></ul>
   </details>
@@ -101,6 +101,14 @@
   <dialog id="changelog">
     <h2 data-i18n="changelog">更新履歴</h2>
     <ol class="changelog-list">
+      <li>
+        <p class="changelog-date">2026-12-28</p>
+        <p><strong data-i18n="news_lits_title">LITS の難易度推定に対応しました。</strong><span data-i18n="news_lits">唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。解く手順を 1 手ずつ見ることもできます。</span></p>
+      </li>
+      <li>
+        <p class="changelog-date">2026-12-28</p>
+        <p><strong data-i18n="news_shakashaka_title">シャカシャカの難易度推定に対応しました。</strong><span data-i18n="news_shakashaka">唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。解く手順を 1 手ずつ見ることもできます。</span></p>
+      </li>
       <li>
         <p class="changelog-date">2026-12-28</p>
         <p><strong data-i18n="news_yajilin_v6_title">ヤジリンの難易度を v6 に更新しました。</strong><span data-i18n="news_yajilin_v6">偶奇や隘路など、人が使う手筋を増やしました。難易度は、使った手筋とその回数から推定します。</span><span data-i18n="news_yajilin_steps">解く手順を 1 手ずつ見られます。</span></p>
@@ -286,8 +294,8 @@
         <tr>
           <td data-i18n="masyu">ましゅ</td>
           <td>masyu-kit</td>
-          <td data-i18n="masyu_calibration">2,712 問</td>
-          <td>v1</td>
+          <td data-i18n="masyu_calibration">2,715 問</td>
+          <td>v5</td>
         </tr>
         <tr>
           <td data-i18n="heyawake">へやわけ</td>
@@ -312,6 +320,18 @@
           <td>nurimisaki-kit</td>
           <td data-i18n="nurimisaki_calibration">970 問</td>
           <td>v2</td>
+        </tr>
+        <tr>
+          <td data-i18n="shakashaka">シャカシャカ</td>
+          <td>shakashaka-kit</td>
+          <td data-i18n="shakashaka_calibration">1,976 問</td>
+          <td>v1</td>
+        </tr>
+        <tr>
+          <td>LITS</td>
+          <td>lits-kit</td>
+          <td data-i18n="lits_calibration">3,713 問</td>
+          <td>v1</td>
         </tr>
         <tr>
           <td data-i18n="numberlink">ナンバーリンク</td>

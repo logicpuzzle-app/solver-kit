@@ -133,15 +133,17 @@ export function fallbackReason(result) {
   const raw = result.raw;
   if (raw.solutions === "?") return "undetermined";
   if (raw.solutions !== "1") return null;
+  if (raw.kind === "lits" && !raw.black.length) return "incomplete";
+  if (raw.kind === "shakashaka" && !raw.cells.length) return "incomplete";
   // Sudoku fills the remaining cells by assumptions, so its board is already complete.
   if (raw.kind === "sudoku") return Array.isArray(raw.solution) && raw.solution.every(Boolean) ? null : "incomplete";
   // Star Battle and Nurimisaki count the full answer before rating; unsolved describes only the technique pass.
-  return raw.unknown > 0 || (!["star_battle", "nurimisaki"].includes(raw.kind) && raw.unsolved > 0) || raw.status === "STOPPED" ? "incomplete" : null;
+  return raw.unknown > 0 || (!["star_battle", "nurimisaki", "shakashaka", "lits"].includes(raw.kind) && raw.unsolved > 0) || raw.status === "STOPPED" ? "incomplete" : null;
 }
 
 // Keep the cspuz example for Heyawake and the common marks for Hashiwokakero, Star Battle and Nurimisaki when the kit finds several answers.
 export function multipleReason(result, kind) {
-  return ["heyawake", "hashi", "star_battle", "nurimisaki"].includes(kind) && result.status === "ok" && result.raw.solutions === "2+" ? "multiple" : null;
+  return ["heyawake", "hashi", "star_battle", "nurimisaki", "shakashaka", "lits"].includes(kind) && result.status === "ok" && result.raw.solutions === "2+" ? "multiple" : null;
 }
 
 export function shouldFallback(result) {
@@ -152,7 +154,25 @@ export function shouldFallback(result) {
 export function mergeFallback(result, fallback, reason) {
   if (fallback.status !== "ok") return reason === "undetermined" ? { ...fallback, engine: "cspuz-fallback" } : result;
   if (reason === "failed") return { ...fallback, engine: "cspuz-fallback" };
-  if (reason === "undetermined" && result.raw.kind === "nurimisaki") {
+  if (["undetermined", "incomplete"].includes(reason) && result.raw.kind === "shakashaka") {
+    const raw = { ...result.raw, solutions: fallback.solutions, rating_pending: false };
+    if (fallback.solutions === "1" && fallback.answerKind === "full") {
+      const board = fallback.raw.board;
+      const cells = Array(board.width * board.height).fill(0);
+      const states = { aboloUpperLeft: 1, aboloUpperRight: 2, aboloLowerRight: 3, aboloLowerLeft: 4 };
+      for (const mark of board.data) {
+        if (Object.hasOwn(states, mark.item)) cells[(mark.y - 1) / 2 * board.width + (mark.x - 1) / 2] = states[mark.item];
+      }
+      if (raw.cells.length && raw.cells.some((state, i) => state !== cells[i])) {
+        Object.assign(raw, { rating_hundredths: null, top_technique: null, tier: null, step_count: null, unsolved: null, techniques: null, steps: null });
+      }
+      return { ...result, raw: { ...raw, cells, status: "COMPLETED", unknown: 0 } };
+    }
+    Object.assign(raw, { rating_hundredths: null, top_technique: null, tier: null, step_count: null, unsolved: null, techniques: null, steps: null });
+    return { ...fallback, engine: "cspuz-fallback", raw: { ...raw, ...fallback.raw, cells: [], unknown: 1 } };
+  }
+  if ((reason === "undetermined" && result.raw.kind === "nurimisaki") ||
+      (["undetermined", "incomplete"].includes(reason) && result.raw.kind === "lits")) {
     const raw = { ...result.raw, solutions: fallback.solutions, rating_pending: false };
     const clearRating = () => Object.assign(raw, {
       rating_hundredths: null, top_technique: null, tier: null, step_count: null,
@@ -160,7 +180,7 @@ export function mergeFallback(result, fallback, reason) {
     });
     if (fallback.solutions === "1" && fallback.answerKind === "full") {
       const board = fallback.raw.board;
-      const black = board.data.filter(cell => cell.item === "fill")
+      const black = board.data.filter(cell => cell.item === (raw.kind === "lits" ? "block" : "fill"))
         .map(cell => (cell.y - 1) / 2 * board.width + (cell.x - 1) / 2)
         .sort((a, b) => a - b);
       // The cspuz uniqueness verdict also verifies the technique solver's completed board.

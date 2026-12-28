@@ -21,6 +21,8 @@ masyu-kit = { path = "../../kits/masyu-kit/rust" }
 heyawake-kit = { path = "../../kits/heyawake-kit/rust" }
 hashi-kit = { path = "../../kits/hashi-kit/rust" }
 starbattle-kit = { path = "../../kits/starbattle-kit/rust" }
+shakashaka-kit = { path = "../../kits/shakashaka-kit/rust" }
+lits-kit = { path = "../../kits/lits-kit/rust" }
 nurimisaki-kit = { path = "../../kits/nurimisaki-kit/rust" }
 
 [profile.release]

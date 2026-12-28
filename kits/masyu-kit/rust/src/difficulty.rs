@@ -20,7 +20,9 @@ pub const LEVEL_SCALE: i32 = 1_000_000;
 ///      モデルの材料と、解けなかった問題の ★ に使う。
 /// v4 = 手筋を足し(通路・内と外・くびれ)、仮置きの進め方を変えた。段階の分布が
 ///      変わったので、モデルを学習し直した。
-pub const DIFFICULTY_VERSION: u32 = 4;
+/// v5 = 仮置きを、線の端と丸の通り方の場合分けにした。仮置きの回数と段階の分布が
+///      変わったので、モデルを学習し直した。
+pub const DIFFICULTY_VERSION: u32 = 5;
 
 pub fn technique_work(outcome: &SolveOutcome) -> i32 {
     let mut work = 0;
