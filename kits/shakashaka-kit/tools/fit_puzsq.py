@@ -23,10 +23,15 @@ import sys
 import numpy as np
 from scipy.optimize import minimize
 from scipy.stats import spearmanr
+from measure import TECHNIQUES
 
 NAMES = ("手詰まり", "ln(マス数)") + tuple(f"ln(1+段階{i})" for i in range(1, 8))
 NAMES += ("最高段階", "ln(1+探索量)", "ln(1+段階4以上の手数)")
 NAMES += tuple(f"ln(1+読み{i}巡)" for i in range(1, 4)) + ("段階1で未確定の割合", "定石使用")
+NAMES += tuple(f"ln(1+段階{tier}{kind})" for tier in (3, 4) for kind in ("定石", "一般"))
+SHAPE_GROUPS = (("wall_clue", "l_corner"), ("clue_corner", "one_corner"), ("black_sandwich", "gap_triangles", "one_knight", "four_knight"), ("corner_read",))
+NAMES += ("ln(1+段階2斜め)", "ln(1+段階2黒マスの角)", "ln(1+段階2長方形)")
+SHAPE_GROUPS += (("zero_diagonal", "clue_diagonal", "black_diagonal"), ("wall_black", "black_corner"), ("rectangle", "white_chain", "white_divide"))
 BALANCE = (0.5, 0.0, 0.0, 0.5)
 L2 = 0.3
 SPAN = 4.0  # 端の星の中の小数を決める幅（区切りの点数の単位）
@@ -44,7 +49,7 @@ def features(record):
     ] + [
         1 - summary["initial_tier1"] / max(1, summary["white"]),
         float(tiers[2] > 0),
-    ]
+    ] + [math.log1p(sum(summary["technique_counts"][TECHNIQUES.index(id)] for id in group)) for group in SHAPE_GROUPS]
 
 
 

@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.28.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.29.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -398,7 +398,7 @@ try {
       assert.equal(result.solutions, "1");
       assert.equal(result.answerKind, "full");
       assert.equal(result.raw.unsolved, 0);
-      assert.equal(result.raw.difficulty_version, 1);
+      assert.equal(result.raw.difficulty_version, 2);
       assert.equal(run.parts.length, 1);
       assert.equal(run.parts[0].raw.rating_pending, true);
       const cells = Array(result.raw.cells.length).fill(0);

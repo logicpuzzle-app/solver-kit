@@ -10,7 +10,7 @@
 | [`nurikabe-kit`](nurikabe-kit/) | Rust | puzsq 1,234 問 | 難易度 v1。完解 86% |
 | [`masyu-kit`](masyu-kit/) | Rust | puzsq 2,716 問 | 難易度 v5。人が解く順の記録から学習。手筋は通路・内と外・くびれまで、仮置きは線の端と丸の場合分け |
 | [`lits-kit`](lits-kit/) | Rust | puzsq 3,713 問 | 難易度 v1。完解 99.5% |
-| [`shakashaka-kit`](shakashaka-kit/) | Rust | puzsq 1,976 問 | 難易度 v1。完解 99.6% |
+| [`shakashaka-kit`](shakashaka-kit/) | Rust | puzsq 1,976 問 | 難易度 v2。完解 99.6% |
 | [`akari-kit`](akari-kit/) | Rust | — | 着手中。最初から段階モデル |
 
 ## 骨格

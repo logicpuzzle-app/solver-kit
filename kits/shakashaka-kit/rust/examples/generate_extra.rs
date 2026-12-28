@@ -1,11 +1,26 @@
 use shakashaka_kit::*;
 fn main() {
-    let mut seed = 42u64;
+    let shapes = std::env::args().any(|arg| arg == "--shapes");
+    let mut seed = if shapes { 314159u64 } else { 42u64 };
+    if shapes {
+        if let Some(seed_arg) = std::env::args().nth(2) {
+            seed = seed_arg.parse().expect("numeric seed");
+        }
+    }
+    let mut counts = [0; 8];
     let mut rand = |n: usize| {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         ((seed >> 32) as usize) % n
     };
-    let mut counts = [0; 8];
+    let mut covered = std::collections::BTreeSet::new();
+    let requested = [
+        "wall_clue",
+        "l_corner",
+        "black_sandwich",
+        "gap_triangles",
+        "one_knight",
+        "four_knight",
+    ];
     for _ in 0..100000 {
         let w = 5 + rand(6);
         let h = 5 + rand(6);
@@ -45,17 +60,34 @@ fn main() {
             continue;
         }
         let s = solve(&p, &Limits::default());
-        let tier = s.tier as usize;
-        if s.state == State::Solved && (2..=6).contains(&tier) && counts[tier] < 8 {
-            counts[tier] += 1;
-            println!(
-                "extra-{}-{}\t{}",
-                tier,
-                counts[tier],
-                puzzlink::to_puzzlink(&p)
-            );
-            eprintln!("{counts:?}");
-            if counts[2..=6].iter().all(|&n| n >= 6) {
+        if s.state != State::Solved {
+            continue;
+        }
+        if !shapes {
+            let tier = s.tier as usize;
+            if (2..=6).contains(&tier) && counts[tier] < 8 {
+                counts[tier] += 1;
+                println!(
+                    "extra-{}-{}\t{}",
+                    tier,
+                    counts[tier],
+                    puzzlink::to_puzzlink(&p)
+                );
+                if counts[2..=6].iter().all(|&n| n >= 6) {
+                    break;
+                }
+            }
+            continue;
+        }
+        let fresh: Vec<_> = requested
+            .iter()
+            .copied()
+            .filter(|id| !covered.contains(id) && s.steps.iter().any(|step| step.technique == *id))
+            .collect();
+        if !fresh.is_empty() {
+            println!("shape-{}\t{}", fresh[0], puzzlink::to_puzzlink(&p));
+            covered.extend(fresh);
+            if covered.len() == requested.len() {
                 break;
             }
         }

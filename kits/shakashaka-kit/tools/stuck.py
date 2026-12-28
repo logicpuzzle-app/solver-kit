@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from measure import TECHNIQUES
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "rust/target/release/shakashaka"
@@ -41,6 +42,7 @@ def main():
         if len(answer)!=h:
             continue
         print(f"{w}×{h}, tier {result['tier']}, {result['steps']} steps")
+        print("techniques", {name: count for name, count in zip(TECHNIQUES, result["summary"]["technique_counts"]) if count})
         # Preserve the circle labels from the answer rendering.
         for y in range(h):
             labels=answer[y].split()

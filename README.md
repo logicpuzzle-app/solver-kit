@@ -42,7 +42,7 @@ puzsq(パズルスクエア)の人手評価つきコーパスで較正してい�
 | [橋をかけろ](kits/hashi-kit/README.md) | Rust | 178 問 | **100%** | 61.2% | v3 |
 | [スターバトル](kits/starbattle-kit/README.md) | Rust | 270 問 | **99.6%** | 55.9% | v1 |
 | [LITS](kits/lits-kit/README.md) | Rust | 3,713 問 | **99.5%** | 69.8% | v1 |
-| [シャカシャカ](kits/shakashaka-kit/README.md) | Rust | 1,976 問 | **99.6%** | 61.7% | v1 |
+| [シャカシャカ](kits/shakashaka-kit/README.md) | Rust | 1,976 問 | **99.6%** | 63.3% | v2 |
 | [ぬりみさき](kits/nurimisaki-kit/README.md) | Rust | 970 問 | **98.0%** | 60.2% | v2 |
 
 ヤジリンは3ポートが**同じ入力に対してバイト単位で同じ出力**を返す。整数演算だけで

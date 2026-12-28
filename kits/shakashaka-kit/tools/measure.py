@@ -12,9 +12,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "rust/target/release/shakashaka"
-TECHNIQUES = ("zero", "saturation", "edge_saturation", "wall", "reflection",
-              "rectangle", "white_chain", "white_divide", "clue_corner",
-              "one_corner", "corner_read", "short_read", "trial", "nested_trial")
+TECHNIQUES = ('zero', 'saturation', 'edge_saturation', 'wall', 'reflection', 'zero_diagonal', 'clue_diagonal', 'black_diagonal', 'wall_black', 'black_corner', 'rectangle', 'white_chain', 'white_divide', 'wall_clue', 'l_corner', 'clue_corner', 'one_corner', 'black_sandwich', 'gap_triangles', 'one_knight', 'four_knight', 'corner_read', 'short_read', 'trial', 'nested_trial')
 
 
 def percentile(values, q):
@@ -44,6 +42,9 @@ def report(rows):
     print("unique completion by tier", {t: round(100*sum(r["state"]=="solved" and r["tier"]<=t for r in unique)/max(1,len(unique)),3) for t in (5,6,7)})
     print("technique order", TECHNIQUES)
     print("technique counts", [sum(counts) for counts in zip(*(r["summary"]["technique_counts"] for r in valid))])
+    print("technique cells", [sum(counts) for counts in zip(*(r["summary"]["technique_cells"] for r in valid))])
+    print("technique updates", [sum(counts) for counts in zip(*(r["summary"]["technique_updates"] for r in valid))])
+    print("total time ms", sum(r["ms"] for r in valid))
     print("technique puzzles", [sum(count > 0 for count in counts) for counts in zip(*(r["summary"]["technique_counts"] for r in valid))])
     print("steps", distribution([r["steps"] for r in valid]))
     print("steps / white", distribution([r["steps"]/max(1,r["summary"]["white"]) for r in valid]))

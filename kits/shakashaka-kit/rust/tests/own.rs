@@ -33,7 +33,19 @@ fn own() {
         assert_eq!(s, solve(&p, &Limits::default()));
         assert!(s.steps.len() <= summary(&p, &s).white);
         let mut replay = s.initial_cells.clone();
+        let mut checked_initial_tier1 = false;
         for step in &s.steps {
+            if step.tier > 1 && !checked_initial_tier1 {
+                let marked = replay
+                    .iter()
+                    .zip(p.clues())
+                    .filter(|(m, clue)| {
+                        **clue == Clue::None && (m.count_ones() == 1 || **m & 1 == 0)
+                    })
+                    .count();
+                assert_eq!(s.initial_tier1, marked);
+                checked_initial_tier1 = true;
+            }
             assert!(
                 !step.white.is_empty() || !step.triangles.is_empty() || !step.shaded.is_empty()
             );
@@ -54,6 +66,9 @@ fn own() {
                 replay[i] = m;
             }
         }
+        if !checked_initial_tier1 {
+            assert_eq!(s.initial_tier1, summary(&p, &s).white);
+        }
         assert_eq!(replay, s.cells);
         assert!(s.cells.iter().zip(a).all(|(&m, v)| m == 1 << v));
     }
@@ -61,6 +76,7 @@ fn own() {
         extra_tiers[2..=6].iter().sum::<usize>() >= 30,
         "{extra_tiers:?}"
     );
+    assert_eq!(extra_tiers[0..2].iter().sum::<usize>(), 0);
     assert!(extra_tiers[2..=6].iter().all(|&n| n > 0), "{extra_tiers:?}");
 }
 #[test]
@@ -123,7 +139,11 @@ fn human_techniques() {
         .steps
         .iter()
         .any(|s| s.technique == "zero" && s.white.contains(&17)));
-    for step in s.steps.iter().filter(|s| matches!(s.tier, 4 | 5)) {
+    for step in s
+        .steps
+        .iter()
+        .filter(|s| matches!(s.technique, "corner_read" | "short_read"))
+    {
         assert!((1..=3).contains(&step.rounds));
         assert!(!step.assumed.is_empty());
         assert!(!step.focus.is_empty());

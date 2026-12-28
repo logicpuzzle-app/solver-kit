@@ -259,7 +259,7 @@ mod tests {
             let rated: Value =
                 serde_json::from_str(&crate::solve_url_rating(input).unwrap()).unwrap();
             assert_eq!(rated["unsolved"], 0);
-            assert_eq!(rated["difficulty_version"], 1);
+            assert_eq!(rated["difficulty_version"], 2);
             assert_eq!(rated["cells"], first["cells"]);
             let cells: Vec<u8> = serde_json::from_value(rated["cells"].clone()).unwrap();
             let puzzle = kit::puzzlink::parse(input).unwrap();

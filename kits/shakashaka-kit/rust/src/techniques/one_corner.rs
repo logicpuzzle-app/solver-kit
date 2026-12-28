@@ -12,14 +12,14 @@ pub(super) const INFO: TechniqueInfo = technique!(
 fn determines_expected_cell() {
     let url = include_str!("../../../testdata/own-extra.tsv")
         .lines()
-        .find_map(|line| line.strip_prefix("extra-4-2\t"))
+        .find_map(|line| line.strip_prefix("extra-3-3\t"))
         .unwrap();
     let puzzle = crate::puzzlink::parse(url).unwrap();
     let solved = solve(&puzzle, &Limits::default());
     assert!(solved
         .steps
         .iter()
-        .any(|step| step.technique == INFO.id && step.shaded.contains(&18)));
+        .any(|step| step.technique == INFO.id && step.white.contains(&27)));
 }
 
 pub(super) fn applies(p: &Puzzle, r: &Rule) -> bool {

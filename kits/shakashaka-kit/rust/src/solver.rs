@@ -29,6 +29,7 @@ pub struct Step {
 pub struct Solved {
     pub state: State,
     pub steps: Vec<Step>,
+    pub technique_updates: Vec<usize>,
     pub initial_cells: Vec<u8>,
     pub initial_tier1: usize,
     pub cells: Vec<u8>,
@@ -447,6 +448,8 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
     let rs = rules(p);
     let pairs = clue_pairs(&rs, p.len());
     let at = incident_rules(&rs, p.len());
+    let mut shapes = techniques_impl::window::instances(p);
+    let mut technique_updates = vec![0; TECHNIQUES.len()];
     let total_work = if p.len() > 900 {
         limits
             .total_work
@@ -461,7 +464,7 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
         if let Some(support) = r.table.support(&r.cells, &unrestricted) {
             for (&i, &mask) in r.cells.iter().zip(&support) {
                 let next = a[i] & mask;
-                // Keep white-only deductions for the wall technique.
+                // Keep white-only deductions for the wall or black corner technique.
                 if next != 1 && next != 0 {
                     a[i] = next;
                 }
@@ -492,6 +495,36 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
         }
         let start = work;
         for tier in 1..=limits.max_tier.min(7) {
+            let first = shapes.partition_point(|s| s.info.tier < tier);
+            let last = shapes.partition_point(|s| s.info.tier <= tier);
+            for shape in &mut shapes[first..last] {
+                use techniques_impl::window::Outcome;
+                match shape.apply(&a, &rs, &at, &mut work, total_work) {
+                    Outcome::Unchanged => {}
+                    Outcome::Broken => break 'outer State::Broken,
+                    Outcome::Limit => break 'outer State::Stuck,
+                    Outcome::Changed(b) => {
+                        technique_updates[TECHNIQUES
+                            .iter()
+                            .position(|t| t.id == shape.info.id)
+                            .unwrap()] += 1;
+                        emit(
+                            &mut steps,
+                            &mut visible,
+                            &b,
+                            record(&a, &b, shape.info, shape.focus.clone(), vec![], 0),
+                            &mut last_work,
+                            work,
+                        );
+                        if first_tier1.is_none() && steps.last().is_some_and(|step| step.tier > 1) {
+                            first_tier1 = Some(marked_count(p, &a));
+                        }
+                        a = b;
+                        highest = highest.max(tier);
+                        continue 'outer;
+                    }
+                }
+            }
             if tier <= 2 {
                 for r in &rs {
                     let id = geometry_technique(r, &a);
@@ -522,6 +555,12 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                                 break 'outer State::Broken;
                             }
                             let display_id = display_geometry_technique(p, id, r, &a, &b);
+                            if id.id == "black_corner" {
+                                technique_updates[TECHNIQUES
+                                    .iter()
+                                    .position(|t| t.id == display_id.id)
+                                    .unwrap()] += 1;
+                            }
                             emit(
                                 &mut steps,
                                 &mut visible,
@@ -530,7 +569,10 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                                 &mut last_work,
                                 work,
                             );
-                            if tier > 1 && first_tier1.is_none() {
+                            if tier > 1
+                                && first_tier1.is_none()
+                                && steps.last().is_some_and(|step| step.tier > 1)
+                            {
                                 first_tier1 = Some(marked_count(p, &a));
                             }
                             a = b;
@@ -564,7 +606,10 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                                 &mut last_work,
                                 work,
                             );
-                            if tier > 1 && first_tier1.is_none() {
+                            if tier > 1
+                                && first_tier1.is_none()
+                                && steps.last().is_some_and(|step| step.tier > 1)
+                            {
                                 first_tier1 = Some(marked_count(p, &a));
                             }
                             a = b;
@@ -624,7 +669,10 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                         step.focus.dedup();
                     }
                     emit(&mut steps, &mut visible, &b, step, &mut last_work, work);
-                    if tier > 1 && first_tier1.is_none() {
+                    if tier > 1
+                        && first_tier1.is_none()
+                        && steps.last().is_some_and(|step| step.tier > 1)
+                    {
                         first_tier1 = Some(marked_count(p, &a));
                     }
                     a = b;
@@ -637,6 +685,7 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
     };
     Solved {
         state,
+        technique_updates,
         steps,
         initial_cells,
         initial_tier1: first_tier1.unwrap_or_else(|| marked_count(p, &a)),
@@ -651,6 +700,7 @@ pub struct Summary {
     pub tier: u8,
     pub steps: usize,
     pub technique_counts: Vec<usize>,
+    pub technique_updates: Vec<usize>,
     pub technique_cells: Vec<usize>,
     pub tier_counts: [usize; 7],
     pub read_round_counts: [usize; 3],
@@ -699,6 +749,7 @@ pub fn summary(p: &Puzzle, s: &Solved) -> Summary {
         tier: s.tier,
         steps: s.steps.len(),
         technique_counts: counts,
+        technique_updates: s.technique_updates.clone(),
         technique_cells: cells,
         tier_counts: tiers,
         read_round_counts,
