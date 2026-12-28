@@ -25,8 +25,7 @@ impl Rng {
         let carry = low / Self::HALF;
         let new_lo = low % Self::HALF;
         let new_hi =
-            (self.hi * Self::MULTIPLIER_LO + self.lo * Self::MULTIPLIER_HI + carry)
-                % Self::HALF;
+            (self.hi * Self::MULTIPLIER_LO + self.lo * Self::MULTIPLIER_HI + carry) % Self::HALF;
         self.hi = new_hi;
         self.lo = new_lo;
         let shift = 48 - bits;
@@ -39,6 +38,7 @@ impl Rng {
     pub fn next_int(&mut self, bound: usize) -> usize {
         assert!(bound > 0 && bound <= 0x7fffffff);
         let bound_i = bound as i32;
+        #[allow(clippy::manual_isolate_lowest_one)]
         if (bound_i & -bound_i) == bound_i {
             return ((bound as u64 * self.next(31)) / 2_147_483_648) as usize;
         }
@@ -64,4 +64,3 @@ impl Rng {
         }
     }
 }
-

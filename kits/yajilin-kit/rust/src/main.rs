@@ -5,7 +5,10 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use yajilin_kit::board::Board;
-use yajilin_kit::difficulty::{band, difficulty, puzsq_rating_hundredths};
+use yajilin_kit::difficulty::{
+    band, difficulty, human_band, human_difficulty, human_rating_hundredths,
+    puzsq_rating_hundredths,
+};
 use yajilin_kit::format::{
     format_answer_grid, format_problem_text, format_solution_summary, parse_problem_text,
 };
@@ -15,10 +18,8 @@ use yajilin_kit::generator::{
 use yajilin_kit::puzzlink::{decode_url, encode_code, encode_url};
 use yajilin_kit::random::Rng;
 use yajilin_kit::search::count_solutions;
-use yajilin_kit::solution::{
-    describe_validation_error, extract_solution, validate_solution,
-};
-use yajilin_kit::solver::{run_all, SolveOptions, SolveStatus};
+use yajilin_kit::solution::{describe_validation_error, extract_solution, validate_solution};
+use yajilin_kit::solver::{run_all, SolveOptions, SolveStatus, HUMAN_DEEP_BUDGET};
 
 const USAGE: &str = r#"usage: yajilin <command> [options]
 
@@ -49,6 +50,9 @@ common options:
   --vary-clue-count   let the annealing add and remove clues: harder, ~40% slower
   --black-bias N      per-mille chance of trying a cell as black first (default 850)
   --no-trial          solve without the lookahead
+  --human             enable the human technique cascade and rate with its model
+  --deep-budget N     with --human: work allowed for deep lookahead (default 8506, 0 = no limit)
+  --steps             with --human: list the solve step by step
   --format F          url|code|text|grid (default grid)
   --out FILE          write to a file instead of stdout
   --count N           bench iterations (default 10)
@@ -80,6 +84,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         "--refine",
         "--anneal",
         "--black-bias",
+        "--deep-budget",
     ]
     .into_iter()
     .collect();
@@ -206,7 +211,10 @@ fn count_answers(board: &Board, status: SolveStatus) -> &'static str {
 }
 
 fn format_rating(score: i32) -> String {
-    let hundredths = puzsq_rating_hundredths(score);
+    format_hundredths(puzsq_rating_hundredths(score))
+}
+
+fn format_hundredths(hundredths: i32) -> String {
     let whole = hundredths / 100;
     let fraction = hundredths - whole * 100;
     format!("{whole}.{fraction:02}")
@@ -286,8 +294,15 @@ fn solve_command(options: &Options) -> Result<i32, String> {
         &board,
         None,
         SolveOptions {
+            human: options.flags.contains("--human"),
             no_trial: options.flags.contains("--no-trial"),
             max_passes: 0,
+            human_deep_budget: match options.values.get("--deep-budget") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| "--deep-budget must be a non-negative integer".to_string())?,
+                None => HUMAN_DEEP_BUDGET,
+            },
         },
     );
     let solution = extract_solution(&outcome.answer);
@@ -296,7 +311,12 @@ fn solve_command(options: &Options) -> Result<i32, String> {
     } else {
         Vec::new()
     };
-    let score = difficulty(&outcome, &board);
+    let human = options.flags.contains("--human");
+    let score = if human {
+        human_difficulty(&outcome, &board)
+    } else {
+        difficulty(&outcome, &board)
+    };
     let status = match outcome.status {
         SolveStatus::Completed => "COMPLETED",
         SolveStatus::Stopped => "STOPPED",
@@ -305,16 +325,26 @@ fn solve_command(options: &Options) -> Result<i32, String> {
     let solutions = count_answers(&board, outcome.status);
     // A score says how hard the puzzle was to work through, which means nothing when there
     // is nothing single to work towards.
-    let rating = if solutions == "1" {
+    let rating = if solutions == "1" && human {
+        format_hundredths(human_rating_hundredths(score))
+    } else if solutions == "1" {
         format_rating(score)
     } else {
         "-".to_string()
     };
     let mut text = format!(
         "STATUS {status}\nSOLUTIONS {solutions}\nDP {score}\nBAND {}\nRATING {}\nLEVEL {}\nPASSES {}\nTRIAL {} {}\n",
-        band(score),
+        if human {
+            human_band(score)
+        } else {
+            band(score)
+        },
         rating,
-        outcome.stats.level,
+        if human {
+            outcome.stats.human_level
+        } else {
+            outcome.stats.level
+        },
         outcome.stats.passes,
         outcome.stats.trial_deductions,
         outcome.stats.max_trial_count
@@ -327,16 +357,41 @@ fn solve_command(options: &Options) -> Result<i32, String> {
     }
     text.push_str(&format_answer_grid(&board, &solution));
     text.push_str(&format_solution_summary(&solution));
+    if options.flags.contains("--steps") {
+        let cells = |tag: &str, cells: &[yajilin_kit::position::Position]| {
+            cells
+                .iter()
+                .map(|p| format!(" {tag}{},{}", p.x, p.y))
+                .collect::<String>()
+        };
+        for (i, step) in outcome.steps.iter().enumerate() {
+            // B/W: shaded and loop cells. H/V: a segment from the named cell to the right
+            // or downwards. XH/XV: the same segment, ruled out.
+            text.push_str(&format!(
+                "STEP {} KIND {} LEVEL {} [{}]{}{}{}{}{}{}\n",
+                i + 1,
+                step.kind,
+                step.level,
+                step.reasons.join(" / "),
+                cells("B", &step.blacks),
+                cells("W", &step.whites),
+                cells("H", &step.horizontal_lines),
+                cells("V", &step.vertical_lines),
+                cells("XH", &step.horizontal_bars),
+                cells("XV", &step.vertical_bars),
+            ));
+        }
+    }
     emit(options, &text)?;
-    Ok(if outcome.status == SolveStatus::Broken
-        || !errors.is_empty()
-    {
-        1
-    } else if outcome.status != SolveStatus::Completed {
-        2
-    } else {
-        0
-    })
+    Ok(
+        if outcome.status == SolveStatus::Broken || !errors.is_empty() {
+            1
+        } else if outcome.status != SolveStatus::Completed {
+            2
+        } else {
+            0
+        },
+    )
 }
 
 fn count_command(options: &Options) -> Result<i32, String> {

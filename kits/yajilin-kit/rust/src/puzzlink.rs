@@ -56,10 +56,8 @@ pub fn decode_body(body: &str, board: &mut Board) {
             board.cell[cell].qnum = hex(&text);
             i += 2;
         } else if c == '-' {
-            board.cell[cell].qdir = chars
-                .get(i + 1)
-                .and_then(|c| c.to_digit(16))
-                .unwrap_or(0) as i32;
+            board.cell[cell].qdir =
+                chars.get(i + 1).and_then(|c| c.to_digit(16)).unwrap_or(0) as i32;
             let text: String = chars.iter().skip(i + 2).take(3).collect();
             board.cell[cell].qnum = hex(&text);
             i += 4;
@@ -115,4 +113,3 @@ pub fn encode_code(board: &Board) -> String {
 pub fn encode_url(board: &Board) -> String {
     format!("https://puzz.link/p?{}", encode_code(board))
 }
-

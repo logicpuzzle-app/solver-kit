@@ -32,4 +32,3 @@ pub fn add(a: Position, b: Position) -> Position {
         y: a.y + b.y,
     }
 }
-

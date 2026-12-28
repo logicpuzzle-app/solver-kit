@@ -40,4 +40,3 @@ pub fn create_board(cols: i32, rows: i32) -> Board {
         rows,
     }
 }
-

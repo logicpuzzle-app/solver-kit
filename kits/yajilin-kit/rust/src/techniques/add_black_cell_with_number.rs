@@ -9,9 +9,7 @@
 use crate::answer_methods::AnswerMethods;
 use crate::board::{to_id, Board};
 use crate::position::{Position, DIRS};
-use crate::reasons::{
-    EVERY_SECOND_BLACK, TWO_N_IN_N_WHITE_FAR, TWO_N_IN_N_WHITE_NEAR,
-};
+use crate::reasons::{EVERY_SECOND_BLACK, TWO_N_IN_N_WHITE_FAR, TWO_N_IN_N_WHITE_NEAR};
 use crate::status::Status;
 
 /// The most blacks that could still sit from `from` (exclusive) to the board edge along
@@ -75,6 +73,7 @@ fn placed_blacks_beyond(
     placed
 }
 
+#[allow(clippy::if_same_then_else)]
 pub fn add_black_cell_with_number(answer: &mut AnswerMethods<'_>) -> Status {
     let board = answer.board;
     let mut advanced = false;
@@ -222,8 +221,7 @@ pub fn add_black_cell_with_number(answer: &mut AnswerMethods<'_>) -> Status {
                     x: first.x - delta.x - delta.y,
                     y: first.y - delta.y - delta.x,
                 };
-                if answer.forbidden(pd1) && !answer.forbidden(pn1) && !answer.is_line_edge(pn1)
-                {
+                if answer.forbidden(pd1) && !answer.forbidden(pn1) && !answer.is_line_edge(pn1) {
                     let pos = Position {
                         x: run[1].x - delta.y,
                         y: run[1].y - delta.x,
@@ -236,8 +234,7 @@ pub fn add_black_cell_with_number(answer: &mut AnswerMethods<'_>) -> Status {
                     x: first.x - delta.x + delta.y,
                     y: first.y - delta.y + delta.x,
                 };
-                if answer.forbidden(pd2) && !answer.forbidden(pn2) && !answer.is_line_edge(pn2)
-                {
+                if answer.forbidden(pd2) && !answer.forbidden(pn2) && !answer.is_line_edge(pn2) {
                     let pos = Position {
                         x: run[1].x + delta.y,
                         y: run[1].y + delta.x,
@@ -250,8 +247,7 @@ pub fn add_black_cell_with_number(answer: &mut AnswerMethods<'_>) -> Status {
                     x: last.x + delta.x - delta.y,
                     y: last.y + delta.y - delta.x,
                 };
-                if answer.forbidden(nd1) && !answer.forbidden(nn1) && !answer.is_line_edge(nn1)
-                {
+                if answer.forbidden(nd1) && !answer.forbidden(nn1) && !answer.is_line_edge(nn1) {
                     let pos = Position {
                         x: run[run.len() - 2].x - delta.y,
                         y: run[run.len() - 2].y - delta.x,
@@ -264,8 +260,7 @@ pub fn add_black_cell_with_number(answer: &mut AnswerMethods<'_>) -> Status {
                     x: last.x + delta.x + delta.y,
                     y: last.y + delta.y + delta.x,
                 };
-                if answer.forbidden(nd2) && !answer.forbidden(nn2) && !answer.is_line_edge(nn2)
-                {
+                if answer.forbidden(nd2) && !answer.forbidden(nn2) && !answer.is_line_edge(nn2) {
                     let pos = Position {
                         x: run[run.len() - 2].x + delta.y,
                         y: run[run.len() - 2].y + delta.x,

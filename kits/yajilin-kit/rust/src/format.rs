@@ -165,7 +165,9 @@ pub fn format_answer_grid(board: &Board, solution: &Solution) -> String {
             } else {
                 let up = solution.vertical.contains(&to_id(Position { x, y: y - 1 }));
                 let down = solution.vertical.contains(&id);
-                let left = solution.horizontal.contains(&to_id(Position { x: x - 1, y }));
+                let left = solution
+                    .horizontal
+                    .contains(&to_id(Position { x: x - 1, y }));
                 let right = solution.horizontal.contains(&id);
                 row.push(if up || down || left || right {
                     loop_char(up, down, left, right)
@@ -185,13 +187,11 @@ pub fn format_answer_grid(board: &Board, solution: &Solution) -> String {
         if y < board.rows - 1 {
             let mut between = String::new();
             for x in 0..board.cols {
-                between.push(
-                    if solution.vertical.contains(&to_id(Position { x, y })) {
-                        '|'
-                    } else {
-                        ' '
-                    },
-                );
+                between.push(if solution.vertical.contains(&to_id(Position { x, y })) {
+                    '|'
+                } else {
+                    ' '
+                });
                 if x < board.cols - 1 {
                     between.push(' ');
                 }
@@ -228,4 +228,3 @@ pub fn format_solution_summary(solution: &Solution) -> String {
     }
     result
 }
-

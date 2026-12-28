@@ -86,7 +86,8 @@ for (let i = 0; i < rows.length; i += step) {
   const [id, , query] = rows[i].split("\t");
   const url = `https://puzz.link/p?${query}`;
   const got = JSON.parse(wasm.solve_url(url));
-  const native = spawnSync(yjBin, ["solve", url], { encoding: "utf8" }).stdout ?? "";
+  // ブラウザ版は人間の手筋の段階で測る。CLI も同じ段階・同じ仮置きの上限で解かせて比べる。
+  const native = spawnSync(yjBin, ["solve", url, "--human"], { encoding: "utf8" }).stdout ?? "";
   const nativeDp = Number(native.match(/^DP (\d+)/m)?.[1]);
   const nativeStatus = native.match(/^STATUS (\w+)/m)?.[1];
   const nativeRating = native.match(/^RATING ([\d.]+)/m)?.[1];

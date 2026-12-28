@@ -21,7 +21,11 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn add(&mut self, kind: &'static str, cells: Vec<Position>, reason: &'static str) {
-        self.entries.push(TraceEntry { kind, cells, reason });
+        self.entries.push(TraceEntry {
+            kind,
+            cells,
+            reason,
+        });
         *self.counts.entry(reason).or_insert(0) += 1;
     }
 }
@@ -154,8 +158,7 @@ impl<'a> AnswerMethods<'a> {
             .into_iter()
             .filter(|(next, _)| {
                 !self.forbidden(*next)
-                    && self.answer.get_line_state(pos, *next).unwrap_or(LINE_BLANK)
-                        == LINE_BLANK
+                    && self.answer.get_line_state(pos, *next).unwrap_or(LINE_BLANK) == LINE_BLANK
             })
             .collect()
     }
@@ -195,4 +198,3 @@ impl<'a> AnswerMethods<'a> {
             && (!self.answer.edge.is_empty() || !self.answer.white_cells.is_empty())
     }
 }
-

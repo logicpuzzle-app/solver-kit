@@ -20,12 +20,7 @@ use crate::reasons::CUT_PARITY_LINE;
 use crate::status::Status;
 
 /// 指定範囲(半開区間)の帯に「ループが必ず通るマス」があるか。
-fn strip_must_be_visited(
-    answer: &AnswerMethods<'_>,
-    vertical: bool,
-    from: i32,
-    to: i32,
-) -> bool {
+fn strip_must_be_visited(answer: &AnswerMethods<'_>, vertical: bool, from: i32, to: i32) -> bool {
     let board = answer.board;
     for t in from..to {
         for u in 0..(if vertical { board.rows } else { board.cols }) {
@@ -40,20 +35,21 @@ fn strip_must_be_visited(
             if board.cell[(pos.y * board.cols + pos.x) as usize].qnum != -1 {
                 continue;
             }
-            if answer.has_white_cell(pos) || answer.has_line(pos) || answer.is_line_edge(pos)
-            {
+            if answer.has_white_cell(pos) || answer.has_line(pos) || answer.is_line_edge(pos) {
                 return true;
             }
             // ヒントでない隣接ペア: 黒は隣接できないので、少なくとも一方は白=必通
             for next in [
-                Position { x: pos.x + 1, y: pos.y },
-                Position { x: pos.x, y: pos.y + 1 },
+                Position {
+                    x: pos.x + 1,
+                    y: pos.y,
+                },
+                Position {
+                    x: pos.x,
+                    y: pos.y + 1,
+                },
             ] {
-                let in_strip = if vertical {
-                    next.x < to
-                } else {
-                    next.y < to
-                };
+                let in_strip = if vertical { next.x < to } else { next.y < to };
                 if in_strip
                     && board.in_board(next)
                     && board.cell[(next.y * board.cols + next.x) as usize].qnum == -1

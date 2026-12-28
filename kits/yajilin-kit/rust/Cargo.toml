@@ -11,3 +11,7 @@ path = "src/main.rs"
 lto = true
 codegen-units = 1
 
+
+# The soundness checker is kept verbatim except for its options.
+[lints.clippy]
+doc_lazy_continuation = "allow"

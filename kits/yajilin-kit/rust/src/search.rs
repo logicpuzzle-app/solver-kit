@@ -16,7 +16,12 @@ pub struct SearchResult {
     pub aborted: bool,
 }
 
-fn pick_branch_cell(engine: &Engine, random: bool, rng: &mut Option<&mut Rng>, buffer: &mut Vec<i32>) -> i32 {
+fn pick_branch_cell(
+    engine: &Engine,
+    random: bool,
+    rng: &mut Option<&mut Rng>,
+    buffer: &mut Vec<i32>,
+) -> i32 {
     let mut best = -1;
     buffer.clear();
     for i in 0..engine.cell_count {
@@ -42,7 +47,12 @@ fn pick_branch_cell(engine: &Engine, random: bool, rng: &mut Option<&mut Rng>, b
     }
 }
 
-fn pick_branch_edge(engine: &Engine, random: bool, rng: &mut Option<&mut Rng>, buffer: &mut Vec<i32>) -> i32 {
+fn pick_branch_edge(
+    engine: &Engine,
+    random: bool,
+    rng: &mut Option<&mut Rng>,
+    buffer: &mut Vec<i32>,
+) -> i32 {
     let mut fallback = -1;
     buffer.clear();
     for edge in 0..engine.edge_count {
@@ -344,11 +354,5 @@ pub fn find_initial_solution(
     max_nodes: i32,
     black_bias: i32,
 ) -> Option<Solution> {
-    draw_solution(
-        board,
-        rng,
-        max_nodes,
-        black_bias,
-        INITIAL_RESTARTS,
-    )
+    draw_solution(board, rng, max_nodes, black_bias, INITIAL_RESTARTS)
 }

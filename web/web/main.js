@@ -206,19 +206,23 @@ async function solve(input) {
 
 function render(r) {
   lastResult = r;
-  stepBox.hidden = !["heyawake", "hashi", "star_battle", "nurimisaki"].includes(r.kind) || r.solutions !== "1" || !r.steps?.length;
+  stepBox.hidden = !["yajilin", "heyawake", "hashi", "star_battle", "nurimisaki"].includes(r.kind) || r.solutions !== "1" || !r.steps?.length;
   if (!stepBox.hidden) {
     const hashi = r.kind === "hashi";
     const starbattle = r.kind === "star_battle";
     const nurimisaki = r.kind === "nurimisaki";
+    const yajilin = r.kind === "yajilin";
+    stepBox.classList.toggle("yajilin-steps", yajilin);
     stepBox.classList.toggle("hashi-steps", hashi);
     stepBox.classList.toggle("starbattle-steps", starbattle);
     stepBox.classList.toggle("nurimisaki-steps", nurimisaki);
     stepBox.querySelector(".hw-legend-chain").hidden = !nurimisaki;
     for (const key of ["current", "seed", "assume"]) {
       const item = stepBox.querySelector(`.hw-legend-${key}`);
-      item.dataset.i18n = `${nurimisaki ? key === "current" ? "hw" : key === "assume" ? "nurimisaki" : "sb" : starbattle ? "sb" : hashi && key !== "assume" ? "hashi" : "hw"}_step_${key}`;
+      item.dataset.i18n = `${nurimisaki ? key === "current" ? "hw" : key === "assume" ? "nurimisaki" : "sb" : starbattle || yajilin ? "sb" : hashi && key !== "assume" ? "hashi" : "hw"}_step_${key}`;
       item.textContent = t(item.dataset.i18n);
+      // ヤジリンの手順は、根拠のマスと仮定を持たない。
+      item.hidden = yajilin && key !== "current";
     }
   }
   $("board-heading").hidden = true;
@@ -442,21 +446,27 @@ function renderSlither(r) {
 
 // ---------------------------------------------------------------- yajilin
 function renderYajilin(r) {
-  replaceBoard(r);
+  renderSteps(r);
 
   let tone = "";
   let starCount = null;
   let label;
   const notes = [];
+  const rated = r.rating_hundredths != null;
   if (r.solutions === "0") {
     tone = "bad"; label = t("none_short");
   } else if (r.solutions === "2+") {
     tone = "bad"; label = t("multiple_short");
   } else {
-    const rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
+    const rating = rated ? shownRating(r.rating_hundredths) : null;
     starCount = rating != null ? starsOf(rating) : null;
-    label = rating != null ? `★${starCount}(${rating.toFixed(2)})` : t("unrated");
-    notes.push(`${hardestTechnique(levelLabel(r.level))}(${r.band})`);
+    // 答えと解の数が先に届く。難易度はそのあと、人が使う手筋で解き直して測る。
+    const waiting = r.rating_pending || r.rating_stopped;
+    label = rating != null ? `★${starCount}(${rating.toFixed(2)})`
+      : r.solutions === "1" && (waiting || r.rating_skipped) ? t("unique_solution") : t("unrated");
+    if (waiting) notes.push(t(r.rating_pending ? "rating_measuring" : "rating_stopped"));
+    else if (rated) notes.push(`${hardestTechnique(yajilinLevelLabel(r.level))}(${r.band})`);
+    else if (r.rating_skipped) notes.push(t("yajilin_too_large"));
     if (r.solutions === "?") {
       tone = "warn";
       notes.push(t("uniqueness_stopped"));
@@ -475,9 +485,9 @@ function renderYajilin(r) {
   });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
-    [t("hardest_technique_label"), levelLabel(r.level)],
-    [t("within_level"), (r.dp % 1_000_000).toLocaleString()],
-    [t("band"), r.band],
+    [t("hardest_technique_label"), rated ? yajilinLevelLabel(r.level) : "—"],
+    [t("score"), rated ? r.dp.toLocaleString() : "—"],
+    [t("band"), r.band || "—"],
     [t("solver_status"), r.status],
     [t("solution_count"), r.solutions],
     [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
@@ -485,25 +495,108 @@ function renderYajilin(r) {
   ]);
 }
 
-/**
- * ヤジリンの難易度は「解くのに要った読みの段階」が主軸なので、生スコアではなく
- * その段階を見せる。スコアは同じ段階の中の順序でしかないので、詳細側に回す。
- */
 /** 判定の下に出す「最高手筋: 〇〇」。手筋で解けなかったときは、そのことだけを出す。 */
 function hardestTechnique(label) {
   if (label === t("techniques_incomplete") || label === t("unknown")) return label;
   return t("hardest_technique", { name: label });
 }
 
-function levelLabel(level) {
+/** 手順の 1 手の名前。手筋の種類(yajilin-kit の STEP_*)ごとに付ける。 */
+function yajilinStepName(step) {
+  return t(`yajilin_step_${step.kind}`);
+}
+
+// キットが記録する理由は日本語の名前。英語の画面ではこの表で読み替える(無いものは日本語のまま出す)。
+const YAJILIN_REASONS_EN = {
+  "黒の周りの白": "Loop cells around a shaded cell",
+  "2択の黒が確定": "One of two candidates is shaded",
+  "0の白": "No shaded cells for a 0",
+  "黒マスもうあるの白": "All shaded cells already placed",
+  "ヒント引き算による0の白": "Subtracting clues leaves 0",
+  "ヒント引き算&黒マスもうあるの白": "Subtracting clues, all shaded cells placed",
+  "1つ飛ばしの黒": "Shaded on every other cell",
+  "2n in nの白(手前)": "2n in n (near side)",
+  "2n in nの白(奥)": "2n in n (far side)",
+  "線端のばし": "Extending a line end",
+  "小ループ禁": "No small loop",
+  "小ループ禁による線延長": "Extending a line to avoid a small loop",
+  "線確定": "Forced line",
+  "シンプルループ手筋": "Simple-loop pattern",
+  "通れずの黒": "Shaded because the loop cannot pass",
+  "小ループ禁止の黒": "Shaded to avoid a small loop",
+  "出口の手筋": "Exit pattern",
+  "小ループ禁止の白": "Loop cell to avoid a small loop",
+  "分岐禁の白": "Loop cell because the line cannot branch",
+  "行の本数定理による黒確定": "Row line count: shaded",
+  "行の本数定理による白確定": "Row line count: loop cell",
+  "行の本数定理による線確定": "Row line count: line",
+  "行の本数定理による2マス白確定": "Row line count: two loop cells",
+  "行の大域小ループ禁による2マス白確定": "Row loop closure: two loop cells",
+  "列の本数定理による黒確定": "Column line count: shaded",
+  "列の本数定理による白確定": "Column line count: loop cell",
+  "列の本数定理による線確定": "Column line count: line",
+  "列の本数定理による2マス白確定": "Column line count: two loop cells",
+  "列の大域小ループ禁による2マス白確定": "Column loop closure: two loop cells",
+  "本数定理による見えない壁": "Invisible wall from line counts",
+  "大域小ループ禁による見えない壁": "Invisible wall from loop closure",
+  "カット偶奇による線確定": "Cut parity: line",
+  "仮置きによる矛盾": "Assumption leads to a contradiction",
+  "いずれの色にしても確定": "True either way",
+  "線先読みによる矛盾": "Line assumption leads to a contradiction",
+  "輪が閉じたあとの黒": "Shaded once the loop has closed",
+  "辺の手筋": "Edge pattern",
+  "禁止形": "Forbidden shape",
+  "矢印の勘定": "Counting along an arrow",
+  "壁際定理": "Wall theorem",
+  "nn の手筋": "n-n pattern",
+  "分割充填": "Split and fill",
+  "偶奇": "Parity",
+  "大域小ループ禁": "Global loop closure",
+  "分断禁の白": "Loop cell to keep the loop connected",
+  "市松": "Checkerboard",
+  "2 択の片方が矛盾": "One of two choices fails",
+  "どちらにしても": "True for both choices",
+  "黒の置き方の場合分け（1 通りに決まる）": "Cases of shaded placement (only one works)",
+  "黒の置き方の場合分け（どちらにしても）": "Cases of shaded placement (true in every case)",
+  "短い仮定（黒）": "Short assumption (shaded)",
+  "短い仮定（白）": "Short assumption (loop cell)",
+  "短い仮定（線）": "Short assumption (line)",
+  "短い仮定（線なし）": "Short assumption (no line)",
+  "連立の偶奇": "Simultaneous parity",
+  "大域小ループ禁（隘路）": "Global loop closure (bottleneck)",
+  "通り方の場合分け（1 通りに決まる）": "Cases of how the loop passes (only one works)",
+  "通り方の場合分け（どちらにしても）": "Cases of how the loop passes (true in every case)",
+  "偶奇による上限": "Upper bound from parity",
+};
+
+function yajilinStepDescription(step) {
+  if (!step) return t("yajilin_step_start");
+  const ja = currentLang() === "ja";
+  const reasons = step.reasons.map(reason => ja ? reason : YAJILIN_REASONS_EN[reason] ?? reason);
+  const marks = [
+    ["yajilin_fix_black", step.blacks.length],
+    ["yajilin_fix_white", step.whites.length],
+    ["yajilin_fix_line", step.hlines.length + step.vlines.length],
+    ["yajilin_fix_bar", step.hbars.length + step.vbars.length],
+  ].filter(([, count]) => count).map(([key, count]) => t(key, { n: count }));
+  return t(reasons.length ? "yajilin_step_text" : "yajilin_step_text_plain",
+    { reasons: reasons.join(t("yajilin_list_sep")), marks: marks.join(t("yajilin_list_sep")) });
+}
+
+/** ヤジリンの手筋の段階(yajilin-kit の human_level)。解くのに要ったいちばん上の段階を見せる。 */
+function yajilinLevelLabel(level) {
   return (
     {
       1: t("basic"),
-      2: t("row_column_counts"),
-      3: t("cut_parity"),
-      4: t("line_count_theory"),
-      5: t("assumptions"),
-      6: t("techniques_incomplete"),
+      2: t("yajilin_edge_wall"),
+      3: t("yajilin_parity"),
+      4: t("yajilin_loop_bottleneck"),
+      5: t("yajilin_arrow_counts"),
+      6: t("yajilin_forbidden_counts"),
+      7: t("yajilin_case_analysis"),
+      8: t("yajilin_short_assumption"),
+      9: t("assumptions"),
+      10: t("techniques_incomplete"),
     }[level] ?? t("unknown")
   );
 }
@@ -922,11 +1015,12 @@ function renderStepTypes(steps, kind) {
   const hashi = kind === "hashi";
   const starbattle = kind === "star_battle";
   const nurimisaki = kind === "nurimisaki";
-  const technique = nurimisaki ? nurimisakiTopTechnique : starbattle ? starbattleTopTechnique : hashi ? hashiTopTechnique : heyawakeTopTechnique;
-  const level = step => starbattle || nurimisaki ? step.rank : hashi ? step.stars_hundredths ?? 0 : step.level;
+  const yajilin = kind === "yajilin";
+  const technique = yajilin ? yajilinStepName : nurimisaki ? nurimisakiTopTechnique : starbattle ? starbattleTopTechnique : hashi ? hashiTopTechnique : heyawakeTopTechnique;
+  const level = step => yajilin ? step.kind : starbattle || nurimisaki ? step.rank : hashi ? step.stars_hundredths ?? 0 : step.level;
   const groups = new Map();
   for (const [i, step] of steps.entries()) {
-    const key = starbattle || nurimisaki ? step.technique : hashi ? step.label : `${step.level}/${step.key}/${step.extent}`;
+    const key = yajilin ? step.kind : starbattle || nurimisaki ? step.technique : hashi ? step.label : `${step.level}/${step.key}/${step.extent}`;
     if (!groups.has(key)) groups.set(key, { step, positions: [] });
     const group = groups.get(key);
     if (hashi && level(step) < level(group.step)) group.step = step;
@@ -959,9 +1053,10 @@ function renderStep() {
   const hashi = lastResult.kind === "hashi";
   const starbattle = lastResult.kind === "star_battle";
   const nurimisaki = lastResult.kind === "nurimisaki";
-  const name = step ? (nurimisaki ? nurimisakiTopTechnique(step) : starbattle ? starbattleTopTechnique(step) : hashi ? hashiTopTechnique(step) : heyawakeTopTechnique(step)) : hashi || starbattle || nurimisaki ? t("problem") : "";
+  const yajilin = lastResult.kind === "yajilin";
+  const name = step ? (yajilin ? yajilinStepName(step) : nurimisaki ? nurimisakiTopTechnique(step) : starbattle ? starbattleTopTechnique(step) : hashi ? hashiTopTechnique(step) : heyawakeTopTechnique(step)) : hashi || starbattle || nurimisaki || yajilin ? t("problem") : "";
   $("hw-step-heading").textContent = name ? `${position}　${name}` : position;
-  $("hw-step-description").textContent = nurimisaki ? nurimisakiStepDescription(step) : starbattle ? starbattleStepDescription(step) : hashi ? hashiStepDescription(step) : stepDescription(step);
+  $("hw-step-description").textContent = yajilin ? yajilinStepDescription(step) : nurimisaki ? nurimisakiStepDescription(step) : starbattle ? starbattleStepDescription(step) : hashi ? hashiStepDescription(step) : stepDescription(step);
   stepRange.max = steps.length;
   stepRange.value = stepAt;
   stepRange.setAttribute("aria-valuetext", position);

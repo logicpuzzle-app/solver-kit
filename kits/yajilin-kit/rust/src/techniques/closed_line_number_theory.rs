@@ -1,3 +1,4 @@
+#![allow(clippy::manual_is_multiple_of)]
 use std::collections::HashSet;
 
 use crate::answer_methods::AnswerMethods;
@@ -92,9 +93,7 @@ pub fn closed_line_number_theory(
     }
 
     for i in 0..count {
-        if connection.cells[i].len() == 1
-            && !answer.has_white_cell(connection.cells[i][0])
-        {
+        if connection.cells[i].len() == 1 && !answer.has_white_cell(connection.cells[i][0]) {
             continue;
         }
         if boundary[i].is_empty() {
@@ -125,9 +124,7 @@ pub fn closed_line_number_theory(
                     .filter(|(p, _)| connection.map.get(to_id(*p)).copied() == Some(i))
                     .collect()
             };
-            if next.len() == 1
-                && answer.add_line(&[pos, next[0].0], INVISIBLE_WALL_BY_COUNT)
-            {
+            if next.len() == 1 && answer.add_line(&[pos, next[0].0], INVISIBLE_WALL_BY_COUNT) {
                 return Status::Advanced;
             }
         }
@@ -142,10 +139,7 @@ pub fn closed_line_number_theory(
                         .filter(|(p, _)| connection.map.get(to_id(*p)).copied() == Some(i))
                         .collect();
                     if next.len() == 1
-                        && answer.add_line(
-                            &[pos, next[0].0],
-                            INVISIBLE_WALL_BY_GLOBAL_SMALL_LOOP,
-                        )
+                        && answer.add_line(&[pos, next[0].0], INVISIBLE_WALL_BY_GLOBAL_SMALL_LOOP)
                     {
                         return Status::Advanced;
                     }
@@ -155,4 +149,3 @@ pub fn closed_line_number_theory(
     }
     Status::Stopped
 }
-

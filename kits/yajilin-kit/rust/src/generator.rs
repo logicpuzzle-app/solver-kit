@@ -79,18 +79,14 @@ fn directions_by_reach(board: &Board, origin: Position, rng: &mut Rng) -> Vec<i3
     let mut scored: Vec<_> = (1..=4)
         .map(|dir| (dir, ray_length(board, origin, dir), rng.next_int(1 << 20)))
         .collect();
-    scored.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| a.2.cmp(&b.2))
-    });
+    scored.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.cmp(&b.2)));
     scored.into_iter().map(|entry| entry.0).collect()
 }
 
 fn refresh_counts(board: &mut Board, solution: &Solution, clues: &[Clue]) {
     for clue in clues {
         let dir = board.cell[clue.index].qdir;
-        board.cell[clue.index].qnum =
-            count_blacks_along_arrow(board, solution, clue.pos, dir);
+        board.cell[clue.index].qnum = count_blacks_along_arrow(board, solution, clue.pos, dir);
     }
 }
 
@@ -163,12 +159,7 @@ fn promote(
     refresh_counts(board, solution, clues);
 }
 
-fn demote(
-    board: &mut Board,
-    solution: &mut Solution,
-    clues: &mut Vec<Clue>,
-    clue: Clue,
-) {
+fn demote(board: &mut Board, solution: &mut Solution, clues: &mut Vec<Clue>, clue: Clue) {
     solution.blacks.insert(to_id(clue.pos));
     board.cell[clue.index].qdir = -1;
     board.cell[clue.index].qnum = -1;
@@ -318,9 +309,7 @@ fn refine_puzzle(
             let dir = choose_direction(board, solution, None, target, rng);
             promote(board, solution, clues, target, dir);
         }
-        if !validate_solution(board, solution).is_empty()
-            || !uniqueness(board, max_nodes).unique
-        {
+        if !validate_solution(board, solution).is_empty() || !uniqueness(board, max_nodes).unique {
             restore(board, solution, clues, saved);
             continue;
         }
@@ -463,12 +452,7 @@ fn is_clue_cell(board: &Board, pos: Position) -> bool {
 }
 
 /// The cells a position maps to under a symmetry, deduplicated and inside the board.
-fn orbit_of(
-    cols: i32,
-    rows: i32,
-    symmetry: Symmetry,
-    pos: Position,
-) -> Vec<Position> {
+fn orbit_of(cols: i32, rows: i32, symmetry: Symmetry, pos: Position) -> Vec<Position> {
     let x = pos.x;
     let y = pos.y;
     let raw = match symmetry {
@@ -494,30 +478,13 @@ fn orbit_of(
                 y: rows - 1 - x,
             },
         ],
-        Symmetry::MirrorH => vec![
-            pos,
-            Position {
-                x: cols - 1 - x,
-                y,
-            },
-        ],
-        Symmetry::MirrorV => vec![
-            pos,
-            Position {
-                x,
-                y: rows - 1 - y,
-            },
-        ],
+        Symmetry::MirrorH => vec![pos, Position { x: cols - 1 - x, y }],
+        Symmetry::MirrorV => vec![pos, Position { x, y: rows - 1 - y }],
         Symmetry::None => vec![pos],
     };
     let mut cells = Vec::new();
     for cell in raw {
-        if cell.x < 0
-            || cell.x >= cols
-            || cell.y < 0
-            || cell.y >= rows
-            || cells.contains(&cell)
-        {
+        if cell.x < 0 || cell.x >= cols || cell.y < 0 || cell.y >= rows || cells.contains(&cell) {
             continue;
         }
         cells.push(cell);
@@ -530,6 +497,7 @@ const ANNEAL_REHEAT_AFTER: i32 = 60;
 const ANNEAL_GIVE_UP: i32 = 240;
 const ANNEAL_CHECK_EVERY: i32 = 25;
 
+#[allow(clippy::too_many_arguments)]
 fn anneal_clues(
     board: &mut Board,
     answer: &mut Solution,
@@ -569,10 +537,7 @@ fn anneal_clues(
             since_improvement = 0;
         }
         since_improvement += 1;
-        if round > 0
-            && round % ANNEAL_CHECK_EVERY == 0
-            && uniqueness(board, max_nodes).unique
-        {
+        if round > 0 && round % ANNEAL_CHECK_EVERY == 0 && uniqueness(board, max_nodes).unique {
             return true;
         }
 
@@ -731,13 +696,8 @@ fn anneal_clues(
         }
 
         if relocates {
-            let Some(next) = draw_solution(
-                board,
-                rng,
-                max_nodes,
-                black_bias,
-                REDRAW_RESTARTS,
-            ) else {
+            let Some(next) = draw_solution(board, rng, max_nodes, black_bias, REDRAW_RESTARTS)
+            else {
                 restore(board, answer, clues, saved);
                 continue;
             };
@@ -784,13 +744,7 @@ fn finish(
         );
     }
     if options.weaken {
-        weaken_clues(
-            &mut board,
-            &solution,
-            &clues,
-            rng,
-            options.max_nodes,
-        );
+        weaken_clues(&mut board, &solution, &clues, rng, options.max_nodes);
     }
     if options.refine > 0 {
         refine_puzzle(
@@ -823,8 +777,7 @@ fn finish(
 
 fn clue_target(options: &GenerateOptions) -> usize {
     options.clues.unwrap_or_else(|| {
-        (((options.cols * options.rows) as f64 * options.clue_ratio + 0.5).floor() as usize)
-            .max(1)
+        (((options.cols * options.rows) as f64 * options.clue_ratio + 0.5).floor() as usize).max(1)
     })
 }
 
@@ -854,10 +807,7 @@ pub fn generate_loop(rng: &mut Rng, options: &GenerateOptions) -> Option<Generat
                 .min(batch_cap)
                 .max(1);
             rng.shuffle(&mut candidates);
-            let chosen: Vec<_> = candidates
-                .into_iter()
-                .take(batch.min(remaining))
-                .collect();
+            let chosen: Vec<_> = candidates.into_iter().take(batch.min(remaining)).collect();
             if chosen.is_empty() {
                 failed = true;
                 break;
@@ -1009,37 +959,18 @@ pub fn build_pattern(
                     y: rows - 1 - x,
                 },
             ],
-            Symmetry::MirrorH => vec![
-                Position { x, y },
-                Position {
-                    x: cols - 1 - x,
-                    y,
-                },
-            ],
-            Symmetry::MirrorV => vec![
-                Position { x, y },
-                Position {
-                    x,
-                    y: rows - 1 - y,
-                },
-            ],
+            Symmetry::MirrorH => vec![Position { x, y }, Position { x: cols - 1 - x, y }],
+            Symmetry::MirrorV => vec![Position { x, y }, Position { x, y: rows - 1 - y }],
             Symmetry::None => vec![Position { x, y }],
         };
         let mut cells = Vec::new();
         for pos in orbit {
-            if pos.x < 0
-                || pos.x >= cols
-                || pos.y < 0
-                || pos.y >= rows
-                || cells.contains(&pos)
-            {
+            if pos.x < 0 || pos.x >= cols || pos.y < 0 || pos.y >= rows || cells.contains(&pos) {
                 continue;
             }
             cells.push(pos);
         }
-        if cells
-            .iter()
-            .any(|p| pattern[(p.y * cols + p.x) as usize])
+        if cells.iter().any(|p| pattern[(p.y * cols + p.x) as usize])
             || placed + cells.len() > count
         {
             continue;
@@ -1058,13 +989,7 @@ pub fn generate_pattern(rng: &mut Rng, options: &GenerateOptions) -> Option<Gene
     let mut attempt = 1;
     while options.attempts == 0 || attempt <= options.attempts {
         let pattern = options.pattern.clone().unwrap_or_else(|| {
-            build_pattern(
-                options.cols,
-                options.rows,
-                target,
-                options.symmetry,
-                rng,
-            )
+            build_pattern(options.cols, options.rows, target, options.symmetry, rng)
         });
         let mut board = create_board(options.cols, options.rows);
         let mut clues = Vec::new();
@@ -1096,8 +1021,7 @@ pub fn generate_pattern(rng: &mut Rng, options: &GenerateOptions) -> Option<Gene
         };
         draws = 0;
         for clue in &clues {
-            board.cell[clue.index].qdir =
-                choose_direction(&board, &answer, None, clue.pos, rng);
+            board.cell[clue.index].qdir = choose_direction(&board, &answer, None, clue.pos, rng);
         }
         refresh_counts(&mut board, &answer, &clues);
         if !steer_directions(&mut board, &answer, &clues, rng, options.max_nodes) {

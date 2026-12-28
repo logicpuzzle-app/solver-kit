@@ -16,4 +16,3 @@ pub mod solver;
 pub mod status;
 pub mod techniques;
 pub mod unionfind;
-

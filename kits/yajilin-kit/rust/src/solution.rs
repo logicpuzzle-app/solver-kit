@@ -104,9 +104,7 @@ pub enum ValidationError {
 pub fn validate_solution(board: &Board, solution: &Solution) -> Vec<ValidationError> {
     let mut errors = Vec::new();
     let blocked = |pos: Position| {
-        !board.in_board(pos)
-            || solution.blacks.contains(&to_id(pos))
-            || board.at(pos).qnum != -1
+        !board.in_board(pos) || solution.blacks.contains(&to_id(pos)) || board.at(pos).qnum != -1
     };
     for &id in &solution.horizontal {
         let pos = to_pos(id);
@@ -234,4 +232,3 @@ pub fn describe_validation_error(error: &ValidationError) -> String {
         ),
     }
 }
-

@@ -18,6 +18,8 @@ pub struct AnswerModel {
     pub horizontal: OrderedMap<i8>,
     pub vertical: OrderedMap<i8>,
     pub has_loop: bool,
+    /// Exact-one edge sets proved by the opt-in human vertex-cut technique.
+    pub human_parity_relations: Vec<Vec<[Position; 2]>>,
 }
 
 impl AnswerModel {
@@ -25,6 +27,7 @@ impl AnswerModel {
         Self::default()
     }
 
+    #[allow(clippy::unnecessary_unwrap)]
     pub fn normalize(&mut self, new_line: &[Position]) {
         let new_end1 = to_id(new_line[0]);
         let new_end2 = to_id(new_line[new_line.len() - 1]);
@@ -145,4 +148,3 @@ impl AnswerModel {
         self.edge.iter().map(|(id, _)| to_pos(id)).collect()
     }
 }
-

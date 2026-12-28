@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.23.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.24.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -343,6 +343,29 @@ try {
     assert.equal(sbPart.solutions,"1"); assert.equal(sbPart.answerKind,"full");
     assert.deepEqual(sbPart.raw.stars,sb.raw.stars); assert.equal(sbPart.raw.steps,null);
     assert.equal(stagedSB.final.ratingPending,false); assert.deepEqual(stagedSB.final.raw,sb.raw);
+    // Yajilin: the answer comes first from the default solver, the rating from the human cascade.
+    const yj = await evaluate("renderResults.yajilin");
+    contract(yj, "yajilin");
+    assert.equal(yj.engine, "kit"); assert.equal(yj.answerKind, "full"); assert.equal(yj.difficultyVersion, 6);
+    assert.ok(yj.raw.level >= 1 && yj.raw.level <= 9); assert.ok(yj.raw.dp >= 10);
+    assert.equal(yj.raw.rating_pending, false); assert.equal(yj.raw.rating_skipped, false);
+    // The steps, added up, are the answer: every shaded cell and every line segment exactly once.
+    const yjSum = key => yj.raw.steps.flatMap(step => step[key]).map(String).sort();
+    for (const key of ["blacks", "hlines", "vlines"]) assert.deepEqual(yjSum(key), yj.raw[key].map(String).sort(), key);
+    assert.ok(yj.raw.steps.every(step => step.kind >= 1 && step.kind <= 23 && step.level >= 1 && step.level <= yj.raw.level &&
+      step.basic === (step.kind === 1) && step.reasons.every(reason => typeof reason === "string")));
+    const stagedYJ = await evaluate(`(async()=>{
+      const parts=[];const final=await sdk.solve(${JSON.stringify(samples.yajilin)},{onPartial:r=>parts.push(r)});
+      return {parts,final};
+    })()`);
+    assert.equal(stagedYJ.parts.length,1);
+    const yjPart = stagedYJ.parts[0];
+    contract(yjPart,"yajilin");
+    assert.equal(yjPart.ratingPending,true); assert.equal(yjPart.rating,null);
+    assert.equal(yjPart.solutions,"1"); assert.equal(yjPart.answerKind,"full");
+    assert.deepEqual(yjPart.raw.blacks,yj.raw.blacks); assert.deepEqual(yjPart.raw.hlines,yj.raw.hlines);
+    assert.equal(yjPart.raw.steps,null);
+    assert.equal(stagedYJ.final.ratingPending,false); assert.deepEqual(stagedYJ.final.raw,yj.raw);
     const multiSB = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.starbattle.multiple)})`);
     contract(multiSB,"star_battle");
     assert.equal(multiSB.solutions,"2+"); assert.equal(multiSB.rating,null);
@@ -999,7 +1022,7 @@ try {
       assert.deepEqual(snapshot, sdkBoards[kind], `Main/SDK board mismatch: ${kind}`);
       assert.deepEqual(await evaluate("boardAppearance(document.querySelector('#board svg'))"), sdkAppearance[kind], `Main/SDK appearance mismatch: ${kind}`);
       assert.ok(await evaluate("document.querySelector('#error').hidden"));
-      assert.equal(await evaluate("document.querySelector('#hw-steps').hidden"), !["heyawake", "hashi", "star_battle", "nurimisaki"].includes(kind));
+      assert.equal(await evaluate("document.querySelector('#hw-steps').hidden"), !["yajilin", "heyawake", "hashi", "star_battle", "nurimisaki"].includes(kind));
     }
     console.log("PASS main page: all 11 boards match fixture element counts/viewBox/width and CSS-free SDK appearance");
     await evaluate(`window.releaseFinal=null;window.holdFinal=true;document.querySelector('#url').value=${JSON.stringify(samples.hashi)};document.querySelector('#form').requestSubmit()`);
@@ -1198,6 +1221,45 @@ try {
     await send("Emulation.clearDeviceMetricsOverride");
     await evaluate("document.querySelector('[name=language][value=ja]').click();if(!document.querySelector('#hw-step-group').checked)document.querySelector('#hw-step-group').click()");
     console.log("PASS main page Nurimisaki: answer first, rating, navigation, grouping, technique buttons, bilingual steps and 390px/15x10/20x20 layout");
+    // Yajilin steps: the problem first, each step shows what it decided, the last step is the whole answer.
+    await evaluate(`document.querySelector('#url').value=${JSON.stringify(samples.yajilin)};document.querySelector('#form').requestSubmit()`);
+    await mainBoardReady();
+    assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden && !document.querySelector('#hw-steps').open"));
+    await evaluate("document.querySelector('#hw-steps summary').click()");
+    await until("document.querySelector('.hw-step-board')");
+    const yjState = () => evaluate(`({
+      heading: document.querySelector('#hw-step-heading').textContent,
+      description: document.querySelector('#hw-step-description').textContent,
+      current: document.querySelectorAll('#board .hw-step-current').length,
+      blacks: document.querySelectorAll('#board .hw-step-black').length,
+      lines: document.querySelectorAll('#board .hw-step-line').length,
+      chips: document.querySelectorAll('#hw-step-types button').length,
+      legend: [...document.querySelectorAll('.hw-step-legend li')].filter(li => !li.hidden).length,
+    })`);
+    const yjTotal = yj.raw.steps.length;
+    let yjAt = await yjState();
+    assert.equal(yjAt.heading, `0 / ${yjTotal} 手め　問題図`);
+    assert.deepEqual([yjAt.current, yjAt.blacks, yjAt.lines], [0, 0, 0]);
+    assert.equal(yjAt.chips, new Set(yj.raw.steps.map(step => step.kind)).size);
+    assert.equal(yjAt.legend, 2);
+    // One at a time: the first step is a basic one and marks what it decided.
+    await evaluate("document.querySelector('#hw-step-group').click();document.querySelector('#hw-step-next').click()");
+    yjAt = await yjState();
+    assert.equal(yjAt.heading, `1 / ${yjTotal} 手め　基本手筋`);
+    assert.ok(yjAt.current > 0); assert.ok(yjAt.description.startsWith(yj.raw.steps[0].reasons[0]));
+    await evaluate("document.querySelector('#hw-step-last').click()");
+    yjAt = await yjState();
+    assert.equal(yjAt.blacks, yj.raw.blacks.length); assert.equal(yjAt.lines, yj.raw.hlines.length + yj.raw.vlines.length);
+    // In English every step reads without Japanese.
+    await evaluate("document.querySelector('[name=language][value=en]').click()");
+    for (let at = 1; at <= yjTotal; at++) {
+      await evaluate(`(()=>{const r=document.querySelector('#hw-step-range');r.value=${at};r.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+      yjAt = await yjState();
+      assert.ok(yjAt.heading.startsWith(`Step ${at} / ${yjTotal}`), yjAt.heading);
+      assert.doesNotMatch(yjAt.heading + yjAt.description, /[\u3040-\u30ff\u4e00-\u9fff]/);
+    }
+    await evaluate("document.querySelector('[name=language][value=ja]').click();if(!document.querySelector('#hw-step-group').checked)document.querySelector('#hw-step-group').click()");
+    console.log("PASS main page Yajilin steps: problem first, one step at a time, last step is the answer, chips, legend, English");
     // Heyawake: uniqueness and the answer board come first; the rating replaces "measuring" when it arrives.
     const submitHeld = `window.releaseFinal=null;window.holdFinal=true;document.querySelector('#url').value=${JSON.stringify(samples.heyawake)};document.querySelector('#form').requestSubmit()`;
     await evaluate(submitHeld);

@@ -30,6 +30,71 @@ pub struct TrialStats {
     /// techniques that solves this puzzle". Humans rate puzzles the same way — by how far
     /// down the list of techniques they had to go, not by how many deductions they made.
     pub level: u8,
+    /// Deepest human stage (1–10), zero in legacy mode.
+    pub human_level: u8,
+    /// Undecided black/white cells when stages 1–8 first stall.
+    pub human_undecided: i32,
+    /// Deductions recorded by F1 and F2, respectively.
+    pub short_deductions: i32,
+    pub deep_deductions: i32,
+    /// Successful E2b invocations (same recorder reasons as E2).
+    pub human_pair_cases: u32,
+    /// Successful B2 invocations (same recorder reason as B1).
+    pub human_triple_counts: u32,
+    /// Deterministic F2 work units, accumulated across the solve.
+    pub human_deep_work: u64,
+    /// Recorder reason and propagation depth of the first committed F2 move.
+    pub human_first_deep_reason: &'static str,
+    pub human_first_deep_passes: i32,
+    /// Passes of the human cascade that advanced, by the technique that advanced them
+    /// (indexed by `STEP_*`). One pass is one step: the cheapest technique that still had
+    /// something to say, applied once.
+    pub human_steps: [u32; STEP_KINDS],
+    /// Undecided cells just before the first step of each kind. Meaningful only where
+    /// `human_steps` is non-zero.
+    pub human_first_remaining: [i32; STEP_KINDS],
+}
+
+/// Kinds of step in the human cascade, cheapest first. Index into `TrialStats::human_steps`.
+pub const STEP_BASIC: u8 = 1;
+pub const STEP_ARROW_COUNT: u8 = 2;
+pub const STEP_ROW_COL: u8 = 3;
+pub const STEP_CUT_PARITY: u8 = 4;
+pub const STEP_REGION_PARITY: u8 = 5;
+pub const STEP_ARTICULATION: u8 = 6;
+pub const STEP_LINEAR_PARITY: u8 = 7;
+pub const STEP_LINE_COUNT: u8 = 8;
+pub const STEP_GLOBAL_LOOP: u8 = 9;
+pub const STEP_BOTTLENECK: u8 = 10;
+pub const STEP_ARROW_PAIRS: u8 = 11;
+pub const STEP_CHECKERBOARD: u8 = 12;
+pub const STEP_ARROW_TRIPLES: u8 = 13;
+pub const STEP_FORBIDDEN: u8 = 14;
+pub const STEP_FORBIDDEN_TRIPLES: u8 = 15;
+pub const STEP_PARITY_FORBIDDEN: u8 = 16;
+pub const STEP_PARITY_FORBIDDEN_TRIPLES: u8 = 17;
+pub const STEP_TWO_CHOICES: u8 = 18;
+pub const STEP_ARROW_CHOICES: u8 = 19;
+pub const STEP_ARROW_PAIR_CHOICES: u8 = 20;
+pub const STEP_PATH_CHOICES: u8 = 21;
+pub const STEP_SHORT_TRIAL: u8 = 22;
+pub const STEP_DEEP_TRIAL: u8 = 23;
+pub const STEP_KINDS: usize = 24;
+
+/// The `human_deep_budget` to rate a puzzle with: the smallest that loses no 10x10 solve in
+/// the calibration corpus. Larger boards can still run out, and then count as unfinished;
+/// without a limit a few of them take minutes for an answer nobody would call a technique.
+pub const HUMAN_DEEP_BUDGET: u64 = 8506;
+
+impl TrialStats {
+    /// Count one advancing pass of the human cascade.
+    pub(crate) fn record_human_step(&mut self, kind: u8, remaining: i32) {
+        let kind = usize::from(kind);
+        if self.human_steps[kind] == 0 {
+            self.human_first_remaining[kind] = remaining;
+        }
+        self.human_steps[kind] += 1;
+    }
 }
 
 /// Stages of reasoning, cheapest first. The number is the difficulty model's main axis.
@@ -94,7 +159,17 @@ enum Broken {
     },
 }
 
-fn propagate_trial(board: &Board, model: &mut AnswerModel, min_count: i32, ge: bool) -> (Status, i32, crate::ordered::OrderedSet, crate::ordered::OrderedSet) {
+fn propagate_trial(
+    board: &Board,
+    model: &mut AnswerModel,
+    min_count: i32,
+    ge: bool,
+) -> (
+    Status,
+    i32,
+    crate::ordered::OrderedSet,
+    crate::ordered::OrderedSet,
+) {
     let mut methods = AnswerMethods::new(board, model, None);
     let mut status = Status::Advanced;
     let mut count = 0;
@@ -368,24 +443,63 @@ pub struct SolveOutcome {
     pub answer: AnswerModel,
     pub recorder: Recorder,
     pub stats: TrialStats,
+    /// The solve as a sequence of steps, one per advancing pass. Filled only by the human
+    /// cascade (`SolveOptions::human`); the default solver leaves it empty.
+    pub steps: Vec<SolveStep>,
 }
 
+/// One step of the human cascade: what a single pass of one technique decided.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SolveStep {
+    /// Which technique made the step (`STEP_*`).
+    pub kind: u8,
+    /// The level of that technique in the cascade (1-9).
+    pub level: u8,
+    /// Cells newly shaded.
+    pub blacks: Vec<Position>,
+    /// Cells newly known to be on the loop, before any line through them is known.
+    pub whites: Vec<Position>,
+    /// Line segments newly drawn, each named by its left cell (horizontal) or upper cell
+    /// (vertical).
+    pub horizontal_lines: Vec<Position>,
+    pub vertical_lines: Vec<Position>,
+    /// Segments newly known to carry no line, named the same way.
+    pub horizontal_bars: Vec<Position>,
+    pub vertical_bars: Vec<Position>,
+    /// The reasons the recorder gave for the deductions of this step, without repeats.
+    pub reasons: Vec<&'static str>,
+}
+
+impl SolveStep {
+    pub fn is_empty(&self) -> bool {
+        self.blacks.is_empty()
+            && self.whites.is_empty()
+            && self.horizontal_lines.is_empty()
+            && self.vertical_lines.is_empty()
+            && self.horizontal_bars.is_empty()
+            && self.vertical_bars.is_empty()
+    }
+}
+
+#[derive(Default)]
 pub struct SolveOptions {
+    pub human: bool,
     pub no_trial: bool,
     pub max_passes: i32,
+    /// Maximum F2 work units; zero leaves deep lookahead unlimited.
+    pub human_deep_budget: u64,
 }
 
 pub fn run_all(board: &Board, initial: Option<AnswerModel>, options: SolveOptions) -> SolveOutcome {
+    if options.human {
+        return crate::techniques::human::run(board, initial, options);
+    }
     let mut answer = initial.unwrap_or_default();
     let mut recorder = Recorder::default();
     let mut stats = TrialStats::default();
     let mut status = Status::Advanced;
     let mut stalled = false;
-    let clue_cells = board
-        .cell
-        .iter()
-        .filter(|cell| cell.qnum >= 0)
-        .count() as i32;
+    let clue_cells = board.cell.iter().filter(|cell| cell.qnum >= 0).count() as i32;
     while status == Status::Advanced {
         let mut methods = AnswerMethods::new(board, &mut answer, Some(&mut recorder));
         stats.passes += 1;
@@ -423,14 +537,6 @@ pub fn run_all(board: &Board, initial: Option<AnswerModel>, options: SolveOption
         answer,
         recorder,
         stats,
-    }
-}
-
-impl Default for SolveOptions {
-    fn default() -> Self {
-        Self {
-            no_trial: false,
-            max_passes: 0,
-        }
+        steps: Vec::new(),
     }
 }

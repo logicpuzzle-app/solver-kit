@@ -19,4 +19,3 @@ pub fn add_white_around_black(answer: &mut AnswerMethods<'_>) -> Status {
         Status::Stopped
     }
 }
-

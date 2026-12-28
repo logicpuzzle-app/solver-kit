@@ -7,7 +7,7 @@
 
 use crate::board::Board;
 use crate::reasons::{self, weight};
-use crate::solver::{SolveOutcome, SolveStatus};
+use crate::solver::{SolveOutcome, SolveStatus, STEP_KINDS};
 
 pub const TRIAL_DEDUCTION_COST: i32 = 40;
 pub const TRIAL_DEPTH_COST: i32 = 25;
@@ -307,5 +307,185 @@ pub fn band(score: i32) -> &'static str {
         252..279 => "hard",
         279..335 => "expert",
         _ => "fiendish",
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Human cascade (`SolveOptions::human`). Everything above is the legacy model and is left
+// exactly as it was: the three ports and the generator depend on it byte for byte.
+// ---------------------------------------------------------------------------------------
+
+/// 人間の手筋の段階で解いたときの難易度モデルの版。
+/// v6 = 手筋の種類ごとの手数に重みを掛けた和を点数にする(2026-12-28)。
+pub const HUMAN_DIFFICULTY_VERSION: u32 = 6;
+
+/// Cost of one step of each kind (`STEP_*`), in tenths of a basic step.
+///
+/// A step is one advancing pass of the cascade: the cheapest technique that still had
+/// something to say, applied once. Counting steps rather than deductions is what makes the
+/// score track effort — one pass of the basic techniques can settle thirty cells or one,
+/// and a solver sees that as a single look at the board either way.
+///
+/// 較正メモ(2026-12-28): puzsq コーパスの唯一解 8,631 問を対象に、
+/// rating = a * ln(点数) + b の二乗誤差を最小にして重みを決めた。目標は補正申告
+/// (申告の星に、投票・解答時間・解かなかった割合の補正を足したもの)。
+/// 重みを共有する組は 13 個(基本 / 辺・壁際 / 行列の本数 / 偶奇 / 連立の偶奇 /
+/// 線の本数・大域小ループ禁 / 隘路 / 矢印の組・市松 / 禁止形 / 偶奇の上限 / 場合分け /
+/// 短い仮定 / 深い仮置き)。重みは基本の 1 を下限にした。隘路・偶奇の上限・短い仮定が
+/// 下限に張り付くのは、それらが難しくないからではなく、同じ問題でほかの重い手筋と一緒に
+/// 出るので、足しても説明が増えないため。
+/// 5 分割の検証: 補正申告との差の平均 0.393(v5 は 0.502)、相関 0.845(0.774)、
+/// 申告と同じ星 62.1%(57.8%)、同じ申告の中での解答時間との相関 0.570(0.356)。
+const HUMAN_STEP_WEIGHT: [i64; STEP_KINDS] = [
+    0, 10, 62, 30, 49, 49, 49, 161, 13, 13, 12, 145, 145, 145, 137, 137, 10, 10, 67, 67, 67, 67,
+    10, 99,
+];
+
+/// A constant added before scaling so that the logarithm behind the rating curve has
+/// somewhere to start: one basic step's worth.
+const HUMAN_BASE_WORK: i64 = 10;
+
+/// Multiplier for a solve the cascade could not finish. The steps it did take understate
+/// the puzzle, by an amount the fit puts at about e^1.65.
+const HUMAN_UNFINISHED_FACTOR: i64 = 5;
+
+/// Multipliers, in 1/4096ths, for the board size: (cells / 100) ^ 0.34.
+///
+/// The legacy table shrinks the score of a large board, because deduction counts grow with
+/// the area. Step counts grow more slowly than the declared difficulty does, so here the
+/// correction runs the other way. As with `SIZE_SCALE`, the table is the definition.
+const HUMAN_SIZE_SCALE: [(i64, i64); 20] = [
+    (25, 2544),
+    (36, 2883),
+    (49, 3206),
+    (64, 3514),
+    (81, 3810),
+    (100, 4096),
+    (121, 4373),
+    (144, 4643),
+    (169, 4905),
+    (196, 5162),
+    (225, 5412),
+    (256, 5658),
+    (289, 5898),
+    (361, 6367),
+    (441, 6820),
+    (529, 7260),
+    (625, 7688),
+    (784, 8311),
+    (1024, 9110),
+    (1400, 10143),
+];
+
+/// Breakpoints of rating = a * ln(score) + b, as [score, rating x 100], clipped to the
+/// interval that rounds to 1-5. Twenty-four points keep the interpolation within a
+/// hundredth of the logarithm without any floating point.
+const HUMAN_RATING_POINTS: [(i64, i64); 24] = [
+    (12, 50),
+    (17, 65),
+    (23, 86),
+    (32, 109),
+    (45, 132),
+    (62, 154),
+    (87, 177),
+    (121, 200),
+    (168, 223),
+    (234, 245),
+    (325, 268),
+    (452, 291),
+    (629, 313),
+    (874, 336),
+    (1216, 358),
+    (1692, 381),
+    (2353, 404),
+    (3272, 426),
+    (4551, 449),
+    (6330, 472),
+    (8803, 494),
+    (12244, 517),
+    (17029, 540),
+    (23685, 549),
+];
+
+/// Rounded linear interpolation over an increasing table, clamped at both ends.
+fn interpolate(points: &[(i64, i64)], x: i64) -> i64 {
+    if x <= points[0].0 {
+        return points[0].1;
+    }
+    let last = points[points.len() - 1];
+    if x >= last.0 {
+        return last.1;
+    }
+    for i in 1..points.len() {
+        let (x1, y1) = points[i];
+        if x < x1 {
+            let (x0, y0) = points[i - 1];
+            let span = x1 - x0;
+            return y0 + ((x - x0) * (y1 - y0) * 2 + span) / (2 * span);
+        }
+    }
+    last.1
+}
+
+/// The score of a solve made with `SolveOptions::human`: weighted steps, restated for the
+/// board size. Zero steps of every kind is 10, one basic step on a 10x10 is 20.
+pub fn human_difficulty(outcome: &SolveOutcome, board: &Board) -> i32 {
+    let work: i64 = HUMAN_BASE_WORK
+        + outcome
+            .stats
+            .human_steps
+            .iter()
+            .zip(HUMAN_STEP_WEIGHT)
+            .map(|(steps, weight)| i64::from(*steps) * weight)
+            .sum::<i64>();
+    let cells = i64::from(board.cols) * i64::from(board.rows);
+    let mut score = work * interpolate(&HUMAN_SIZE_SCALE, cells) / 4096;
+    if outcome.stats.human_level >= 10 {
+        score *= HUMAN_UNFINISHED_FACTOR;
+    }
+    score.min(i64::from(i32::MAX)) as i32
+}
+
+/// The human score on puzzle-square's 1-5 scale, in hundredths.
+pub fn human_rating_hundredths(score: i32) -> i32 {
+    interpolate(&HUMAN_RATING_POINTS, i64::from(score)) as i32
+}
+
+/// The coarse label for a human score. The thresholds split the puzsq corpus in the same
+/// proportions as `band` does (7.6 / 15.8 / 12.2 / 18.8 / 26.8 / 18.8 percent), so a label
+/// means the same share of puzzles under either model.
+pub fn human_band(score: i32) -> &'static str {
+    match human_rating_hundredths(score) {
+        ..165 => "intro",
+        165..214 => "easy",
+        214..244 => "medium",
+        244..292 => "hard",
+        292..353 => "expert",
+        _ => "fiendish",
+    }
+}
+
+#[cfg(test)]
+mod human_tests {
+    use super::*;
+
+    #[test]
+    fn human_rating_is_monotone_and_clamped() {
+        let mut previous = 0;
+        for score in 0..30_000 {
+            let rating = human_rating_hundredths(score);
+            assert!(rating >= previous, "rating fell at score {score}");
+            previous = rating;
+        }
+        assert_eq!(human_rating_hundredths(0), 50);
+        assert_eq!(human_rating_hundredths(121), 200);
+        assert_eq!(human_rating_hundredths(i32::MAX), 549);
+    }
+
+    #[test]
+    fn human_size_scale_is_one_at_ten_by_ten() {
+        assert_eq!(interpolate(&HUMAN_SIZE_SCALE, 100), 4096);
+        assert!(interpolate(&HUMAN_SIZE_SCALE, 64) < 4096);
+        assert!(interpolate(&HUMAN_SIZE_SCALE, 400) > 4096);
     }
 }

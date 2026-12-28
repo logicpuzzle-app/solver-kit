@@ -38,7 +38,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
     if (text != null) el.textContent = text;
     return el;
   };
-  const progressFor = { heyawake: heyawakeProgress, hashi: hashiProgress, star_battle: starbattleProgress, nurimisaki: nurimisakiProgress }[raw.kind];
+  const progressFor = { yajilin: yajilinProgress, heyawake: heyawakeProgress, hashi: hashiProgress, star_battle: starbattleProgress, nurimisaki: nurimisakiProgress }[raw.kind];
   const progress = progressFor && Array.isArray(raw.steps) &&
     Number.isInteger(step) && step >= 0 && step <= raw.steps.length
     ? progressFor(raw.steps, step, recentFrom) : null;
@@ -160,11 +160,75 @@ function slitherSVG(r, svgEl) {
   return svg;
 }
 
-function yajilinSVG(r, svgEl) {
+/** What the steps so far have decided. Each map goes from "x,y" to how recently: "current", "recent" or null. */
+function yajilinProgress(steps, at, recentFrom) {
+  const marks = { blacks: new Map(), whites: new Map(), hlines: new Map(), vlines: new Map(), hbars: new Map(), vbars: new Map() };
+  for (let i = 0; i < at; i++) {
+    const step = steps[i];
+    const color = i === at - 1 ? "current" : i >= recentFrom && step.basic ? "recent" : null;
+    for (const key of Object.keys(marks)) for (const [x, y] of step[key]) marks[key].set(`${x},${y}`, color);
+  }
+  return marks;
+}
+
+function yajilinStepMarks(r, svg, svgEl, progress) {
+  const colors = {
+    current: "var(--hw-step-current-stroke, #2456d6)",
+    recent: "var(--hw-step-recent-stroke, #8aa0bb)",
+  };
+  const cls = (name, color) => `${name}${color ? ` hw-step-${color}` : ""}`;
+  const at = key => key.split(",").map(Number);
+  const clues = new Set(r.clues.map(clue => `${clue.x},${clue.y}`));
+  // A cell with a line through it no longer needs its dot.
+  const lined = new Set();
+  for (const key of progress.hlines.keys()) { const [x, y] = at(key); lined.add(key); lined.add(`${x + 1},${y}`); }
+  for (const key of progress.vlines.keys()) { const [x, y] = at(key); lined.add(key); lined.add(`${x},${y + 1}`); }
+  for (const [key, color] of [...progress.whites, ...progress.blacks]) {
+    if (!color) continue;
+    const [x, y] = at(key);
+    svg.append(svgEl("rect", { x: x * CELL, y: y * CELL, width: CELL, height: CELL, class: cls("hw-step-cell", color),
+      fill: color === "current" ? "var(--hw-step-current-fill, #e3eeff)" : "var(--hw-step-recent-fill, #f2f6fd)" }));
+  }
+  for (const [key, color] of progress.blacks) {
+    const [x, y] = at(key);
+    svg.append(svgEl("rect", { x: x * CELL + 4, y: y * CELL + 4, width: CELL - 8, height: CELL - 8,
+      fill: colors[color] ?? "#26262e", rx: 3, class: cls("hw-step-black", color) }));
+  }
+  for (const [key, color] of progress.whites) {
+    if (lined.has(key) || progress.blacks.has(key)) continue;
+    const [x, y] = at(key);
+    svg.append(svgEl("circle", { cx: x * CELL + CELL / 2, cy: y * CELL + CELL / 2, r: 3,
+      fill: colors[color] ?? "#8a8a96", class: cls("hw-step-white", color) }));
+  }
+  for (const [name, dx, dy] of [["hlines", 1, 0], ["vlines", 0, 1]]) {
+    for (const [key, color] of progress[name]) {
+      const [x, y] = at(key);
+      svg.append(svgEl("line", { stroke: colors[color] ?? "#3b3f4a", "stroke-width": 4, "stroke-linecap": "round",
+        class: cls("hw-step-line", color),
+        x1: x * CELL + CELL / 2, y1: y * CELL + CELL / 2,
+        x2: (x + dx) * CELL + CELL / 2, y2: (y + dy) * CELL + CELL / 2 }));
+    }
+  }
+  // A segment known to carry no line: a small cross on the border it would have crossed.
+  for (const [name, dx, dy] of [["hbars", 1, 0], ["vbars", 0, 1]]) {
+    for (const [key, color] of progress[name]) {
+      const [x, y] = at(key);
+      // Next to a shaded cell or a clue the cross says nothing new.
+      if ([key, `${x + dx},${y + dy}`].some(cell => progress.blacks.has(cell) || clues.has(cell))) continue;
+      const cx = x * CELL + CELL / 2 + dx * CELL / 2, cy = y * CELL + CELL / 2 + dy * CELL / 2;
+      svg.append(svgEl("path", { d: `M${cx - 4} ${cy - 4}L${cx + 4} ${cy + 4}M${cx - 4} ${cy + 4}L${cx + 4} ${cy - 4}`,
+        fill: "none", stroke: colors[color] ?? "#8a8a96", "stroke-width": color === "current" ? 2.5 : 1.5,
+        "stroke-linecap": "round", class: cls("hw-step-bar", color) }));
+    }
+  }
+}
+
+function yajilinSVG(r, svgEl, _labels, _doc, progress) {
   const w = r.cols * CELL;
   const h = r.rows * CELL;
   const svg = svgEl("svg", { viewBox: `-2 -2 ${w + 4} ${h + 4}`, width: Math.min(w, 480) });
   svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "#fff" }));
+  if (progress) svg.classList.add("hw-step-board");
 
   for (const c of r.clues) {
     svg.append(svgEl("rect", {
@@ -186,7 +250,8 @@ function yajilinSVG(r, svgEl) {
   }
   // 解なし・複数解のときは途中の確定マークを描かない(誤解のもとになる)
   const drawMarks = r.solutions === "1" || r.solutions === "?";
-  if (drawMarks) {
+  if (progress) yajilinStepMarks(r, svg, svgEl, progress);
+  else if (drawMarks) {
     for (const [x, y] of r.blacks) {
       svg.append(svgEl("rect", {
         x: x * CELL + 4, y: y * CELL + 4, width: CELL - 8, height: CELL - 8,

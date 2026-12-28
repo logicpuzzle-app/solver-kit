@@ -5,7 +5,7 @@ puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解く�
 - 本番: https://solver.logicpuzzle.app
   (App Hosting URL: https://solver--puzzle-square.asia-east1.hosted.app)
 - 数独: `vendor/npgenerator`(NPGenerator V2.0.2 Rust リライト、GPL-3.0)
-- ヤジリン: `kits/yajilin-kit`(難易度 v5)
+- ヤジリン: `kits/yajilin-kit`(難易度 v6)
 - スリザーリンク: `kits/slitherlink-kit`
 - ぬりかべ: `kits/nurikabe-kit`
 - 美術館: `kits/akari-kit`
@@ -45,8 +45,14 @@ scripts/parity.mjs  ネイティブ CLI と wasm の出力一致検証
   較正記録は `../tmp/npgen-puzsq-sudoku-fit.md`(puzsq 211 問、Spearman 0.79)。
   npgen の answer_kind は生成用の手筋ベース判定なので使わず、解の個数は
   wasm 側のバックトラックで厳密に数える(上限 500 万ノード)。
-- **ヤジリン**: yajilin-kit の較正済みスコアと puzsq 1〜5 レーティング推定(難易度モデル v4 =
-  カット偶奇手筋+サイズ補正の再当てはめ、puzsq 8,822 問、完全一致 57.4%)。詳細欄にモデル版を表示。
+- **ヤジリン**: 答えと解の数は yajilin-kit の既定の解き方で出し、難易度は人間の手筋の段階(`human`)で
+  解き直して測る(難易度モデル v6 = 手筋ごとの重み×進んだ回数、puzsq 8,631 問、目標は補正申告)。
+  唯一解で解答図ができていれば答えを先に返す。既定の解き方で解ききれなかった盤面は、測り終えた図に差し替える。
+  1,300 マスを超える盤面は難易度を測らない(`rating_skipped`)。詳細欄にモデル版を表示。
+  手筋で解ききれた盤面は、解く手順を `raw.steps` に入れる。1 手は
+  `{ kind, level, basic, blacks, whites, hlines, vlines, hbars, vbars, reasons }`。`kind` は手筋の種類(1〜23)、
+  `level` はその段階、`basic` は基本手筋の手かどうか。マスは `[x, y]`、線(`hlines`・`vlines`)と線なし(`hbars`・`vbars`)は
+  左または上のマスで表す。`reasons` はキットが記録した理由の名前(日本語)。基本手筋は理由ごとに 1 手に分ける。
 - **スリザーリンク**: slitherlink-kit の正規化スコア DPN とバンド(1,585 問、Spearman 0.74)。
   バンド→★対応: intro/easy=★1, medium=★2, hard=★3, expert=★4, fiendish=★5。
   手詰まり時のみ探索で唯一解判定(CLI と同じ 200,000 ノード上限)。
@@ -197,7 +203,7 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.23.0"`）。1.23.0 で橋をかけろが hashi-solver の新しい版に合わせた判定になり、難易度がモデル v3 になった（`rating`・`stars`・手順の値が変わる。`difficultyVersion` は 3。`raw` に `hashi_solver_lookahead_stars` が加わった。引数と結果の形は同じ）。1.22.0 でぬりみさきの難易度がモデル v2 になり（`rating`・`stars` の値が変わる。`difficultyVersion` は 2）、`solve` に `steps` オプション、結果に `stepsPending` が加わった（下記）。1.21.0 でましゅの手筋が増え（通路・内と外・くびれ）、難易度がモデル v4 になった（`rating`・`stars`・`raw.level` の値が変わる。`difficultyVersion` は 4。引数と結果の形は同じ）。1.20.0 でぬりみさきが難易度・手順つきの `kit` になった。1.19.0 でましゅの難易度がモデル v3 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 3。引数と結果の形は同じ）。1.18.0 でスターバトルが難易度・手順つきの `kit` になった。
+- `VERSION`: SDK のバージョン文字列（現在 `"1.24.0"`）。1.24.0 でヤジリンの難易度がモデル v6 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 6。`raw.level` は 1〜10 の手筋の段階、`raw.dp` は v6 の点数になり、`raw` に `rating_pending`・`rating_skipped`・`steps` が加わった）。ヤジリンでも `onPartial` が呼ばれる。1.23.0 で橋をかけろが hashi-solver の新しい版に合わせた判定になり、難易度がモデル v3 になった（`rating`・`stars`・手順の値が変わる。`difficultyVersion` は 3。`raw` に `hashi_solver_lookahead_stars` が加わった。引数と結果の形は同じ）。1.22.0 でぬりみさきの難易度がモデル v2 になり（`rating`・`stars` の値が変わる。`difficultyVersion` は 2）、`solve` に `steps` オプション、結果に `stepsPending` が加わった（下記）。1.21.0 でましゅの手筋が増え（通路・内と外・くびれ）、難易度がモデル v4 になった（`rating`・`stars`・`raw.level` の値が変わる。`difficultyVersion` は 4。引数と結果の形は同じ）。1.20.0 でぬりみさきが難易度・手順つきの `kit` になった。1.19.0 でましゅの難易度がモデル v3 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 3。引数と結果の形は同じ）。1.18.0 でスターバトルが難易度・手順つきの `kit` になった。
   1.17.1 で橋をかけろの判定が、全体がつながる場合を孤立としないようになった（引数と結果の形は同じ）。1.17.0 で橋をかけろの難易度が v2 になり、手順表示に対応した。1.16.0 で橋をかけろが難易度つきの `kit` になり、答えと解の数を先に渡すようになった。1.15.0 でへやわけの難易度が v10 になり、最高手筋と手順に「領域のペナルティ」（`region_penalty`）が加わった。1.14.0 でへやわけの難易度が v9 になり、最高手筋と手順に8つの手筋が加わった（結果の形は同じ）。1.13.0 でへやわけの難易度が v8 になった（結果の形は同じ）。1.12.0 でへやわけの難易度付き結果に `raw.steps` が加わった。1.11.0 でへやわけの難易度が v7 になり、最高手筋に「通れない窓」と「2 択の形」が加わった（結果の形は同じ）。1.10.0 でへやわけの難易度が v6 になり、最高手筋に「分断の予約」と「領域の勘定」が加わった（結果の形は同じ）。1.9.0 で `solve` に `onPartial` を足した（へやわけは答えと解の数を先に渡し、難易度はあとから。`onPartial` を渡さなければ結果は 1.8.0 と同じ）。1.8.0 でへやわけの難易度が v5 になった（結果の形は同じ）。1.7.0 で `supportedKind` が puzz.link の `heyawacky`(不定形へやわけ)にも `heyawake` を返すようになった（結果の形は同じ）。1.6.0 で `rating` を 0.5 大きい表記(★n = n.00〜n.99)に変えた。1.5.0 でへやわけが難易度つきの `kit` に
   なった（それまでは `cspuz`。引数と結果の形は同じ）。1.4.0 でナンバーリンクの `engine: "auto"` が
   全サイズでハイブリッドになった（引数と結果の形は 1.3.0 と同じ。協調 SAT が解いたときは
@@ -214,7 +220,7 @@ if (sdk.supportedKind(url)) {
   自動選択は上記「ナンバーリンク」節と同じ。`onProgress` もナンバーリンクのみで、
   `{status, engine, done, total, percent, threads, wall_ms}`、DFS はさらに `stage, direction` を受け取る。
   `percent` は推定不能な間 `null`。コールバックの例外は解析に影響しない。
-  `onPartial` は、難易度の測定に時間がかかる種類（へやわけ・橋をかけろ・スターバトル・ぬりみさき）で、答えと解の数が決まった時点に
+  `onPartial` は、難易度の測定に時間がかかる種類（ヤジリン・へやわけ・橋をかけろ・スターバトル・ぬりみさき）で、答えと解の数が決まった時点に
   1 回だけ呼ばれる。引数は `SolveResult` と同じ形で、`ratingPending` が `true`、`rating`・`stars` は `null`。
   唯一解で解答図が完成しているときだけ呼ばれる（複数解・解なし・cspuz での解き直しが要る盤面では呼ばれない）。
   このあと `solve` の Promise が難易度の入った結果で解決する。中止したときは `aborted` で解決する。

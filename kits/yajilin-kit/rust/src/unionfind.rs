@@ -43,4 +43,3 @@ impl UnionFind {
         self.root(a) == self.root(b)
     }
 }
-

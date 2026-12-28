@@ -208,6 +208,53 @@ human difficulty ratings: **Spearman rank correlation 0.79** between the rating 
 
 Reproduce with `node --import tsx tools/calibrate.mjs`.
 
+### The human cascade and difficulty model v6 (Rust only)
+
+`SolveOptions { human: true, .. }` (`solve --human` on the command line) switches to a second
+ordering of techniques: the ones people use, cheapest first. The default solver and the v5
+model above are untouched, so the three ports still agree byte for byte and the generator
+still climbs on v5. The cascade has not been ported to TypeScript or Python.
+
+| Level | Techniques |
+|---|---|
+| 1 | Basic techniques |
+| 2 | Edge and wall patterns |
+| 3 | Row and column line counts, parity, simultaneous parity |
+| 4 | Line counts, loop closure, bottlenecks |
+| 5 | Counting across arrows, checkerboard |
+| 6 | Counting with forbidden shapes, parity as an upper bound |
+| 7 | Case analysis |
+| 8 | Short assumptions |
+| 9 | Deep lookahead (bounded by `human_deep_budget`; ratings use `HUMAN_DEEP_BUDGET`) |
+| 10 | Not solved |
+
+Of the 8,644 uniquely solvable puzzles in the puzsq corpus it finishes 8,584 (the default
+finishes 8,317), and 8,497 without deep lookahead (the default manages 2,687 without its
+lookahead). Checked against the unique solutions, it never made a wrong deduction.
+
+The solve is kept step by step in `SolveOutcome::steps` (`solve --human --steps` prints it). A
+step is what one pass of one technique decided — shaded cells, loop cells, line segments and
+segments ruled out — with the names of the reasons. A pass of the basic techniques can settle
+half the board, so it is split wherever the reason changes. Replayed in order, the steps
+rebuild the answer.
+
+`human_difficulty`, `human_rating_hundredths` and `human_band` rate such a solve:
+
+- score = (10 + sum of weight x steps of that technique) x size correction, times 5 if unsolved;
+- a step is one pass in which the cheapest technique with something to say said it
+  (`TrialStats::human_steps`);
+- the size correction is (cells / 100) ^ 0.34 — unlike v5, larger boards score higher;
+- the rating is a logarithm of the score, held as a table and interpolated in integers;
+- the band thresholds are 1.65 / 2.14 / 2.44 / 2.92 / 3.53, which split the puzsq corpus in the
+  same proportions as the v5 bands.
+
+The weights were fitted to the declared rating corrected by votes, solving times and the share
+of solvers who gave up. Under five-fold cross-validation the mean gap to that target falls
+from 0.502 to 0.393 and the correlation rises from 0.774 to 0.845; agreement with the plain
+declared star goes from 57.8% to 62.1%, and the correlation with solving time among puzzles
+of the same declared star from 0.356 to 0.570 (v5 first). The ends are more cautious than
+v5: fewer puzzles go unsolved, so fewer are called five stars.
+
 ## Using it as a library
 
 `typescript/src/index.ts` is the public surface; `npm run build` emits `dist/` with type

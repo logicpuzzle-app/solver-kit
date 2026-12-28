@@ -9,18 +9,10 @@ pub struct ConnectionMap {
     pub area_count: usize,
 }
 
-fn dfs(
-    answer: &AnswerMethods<'_>,
-    map: &mut OrderedMap<usize>,
-    pos: Position,
-    id: usize,
-) {
+fn dfs(answer: &AnswerMethods<'_>, map: &mut OrderedMap<usize>, pos: Position, id: usize) {
     map.insert(to_id(pos), id);
     for (next, _) in answer.edge_around(pos) {
-        if answer.is_line_edge(next)
-            || answer.forbidden(next)
-            || map.contains_key(to_id(next))
-        {
+        if answer.is_line_edge(next) || answer.forbidden(next) || map.contains_key(to_id(next)) {
             continue;
         }
         dfs(answer, map, next, id);
@@ -36,10 +28,7 @@ pub fn create_connection_map(answer: &AnswerMethods<'_>) -> ConnectionMap {
             x: i as i32 % board.cols,
             y: i as i32 / board.cols,
         };
-        if answer.forbidden(pos)
-            || answer.is_line_edge(pos)
-            || map.contains_key(to_id(pos))
-        {
+        if answer.forbidden(pos) || answer.is_line_edge(pos) || map.contains_key(to_id(pos)) {
             continue;
         }
         dfs(answer, &mut map, pos, area_count);
@@ -55,4 +44,3 @@ pub fn create_connection_map(answer: &AnswerMethods<'_>) -> ConnectionMap {
         area_count,
     }
 }
-

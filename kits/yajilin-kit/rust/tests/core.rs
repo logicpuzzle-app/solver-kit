@@ -7,7 +7,6 @@
 use yajilin_kit::board::{create_board, to_id, to_pos};
 use yajilin_kit::difficulty::{
     band, difficulty, puzsq_rating, puzsq_rating_hundredths, size_scale, SIZE_SCALE_UNIT,
-    UNFINISHED_BASE,
 };
 use yajilin_kit::engine::*;
 use yajilin_kit::position::Position;
@@ -114,11 +113,7 @@ impl ReferenceRng {
         }
     }
     fn next(&mut self, bits: u32) -> u64 {
-        self.state = self
-            .state
-            .wrapping_mul(0x5DEE_CE66D)
-            .wrapping_add(0xB)
-            & ((1 << 48) - 1);
+        self.state = self.state.wrapping_mul(0x5DEE_CE66D).wrapping_add(0xB) & ((1 << 48) - 1);
         self.state >> (48 - bits)
     }
 }
@@ -130,7 +125,7 @@ fn rng_matches_the_reference_stream() {
         let mut reference = ReferenceRng::new(seed);
         for i in 0..500u32 {
             let bits = 1 + (i % 32);
-            assert_eq!(rng.next(bits) as u64, reference.next(bits), "seed {seed}");
+            assert_eq!(rng.next(bits), reference.next(bits), "seed {seed}");
         }
     }
 }

@@ -9,3 +9,4 @@ pub mod cut_parity;
 pub mod line_number_theory;
 pub mod row_col_line_number_theory;
 
+pub mod human;

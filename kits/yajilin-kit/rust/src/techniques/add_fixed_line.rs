@@ -1,9 +1,9 @@
 use crate::answer_methods::AnswerMethods;
 use crate::position::{add, Position, DIR_LIST};
 use crate::reasons::{
-    BRANCH_BAN_WHITE, EXIT_TECHNIQUE, EXTEND_LINE_END, LINE_FIXED,
-    SIMPLE_LOOP_TECHNIQUE, SMALL_LOOP_BAN, SMALL_LOOP_BAN_BLACK,
-    SMALL_LOOP_BAN_EXTENSION, SMALL_LOOP_BAN_WHITE, UNREACHABLE_BLACK,
+    BRANCH_BAN_WHITE, EXIT_TECHNIQUE, EXTEND_LINE_END, LINE_FIXED, SIMPLE_LOOP_TECHNIQUE,
+    SMALL_LOOP_BAN, SMALL_LOOP_BAN_BLACK, SMALL_LOOP_BAN_EXTENSION, SMALL_LOOP_BAN_WHITE,
+    UNREACHABLE_BLACK,
 };
 use crate::status::Status;
 
@@ -17,8 +17,7 @@ fn fixed_edge(answer: &mut AnswerMethods<'_>, target: Position) -> Status {
             if !answer.is_single_line() && answer.is_same_line(target, enables[0].0) {
                 advanced |= answer.add_line(&[target, enables[1].0], SMALL_LOOP_BAN);
             } else if !answer.is_single_line() && answer.is_same_line(target, enables[1].0) {
-                advanced |=
-                    answer.add_line(&[target, enables[0].0], SMALL_LOOP_BAN_EXTENSION);
+                advanced |= answer.add_line(&[target, enables[0].0], SMALL_LOOP_BAN_EXTENSION);
             }
         }
         3 => {
@@ -73,10 +72,7 @@ fn fixed_white(answer: &mut AnswerMethods<'_>, target: Position) -> Status {
     }
 }
 
-pub fn add_fixed_line_with_target(
-    answer: &mut AnswerMethods<'_>,
-    target: Position,
-) -> Status {
+pub fn add_fixed_line_with_target(answer: &mut AnswerMethods<'_>, target: Position) -> Status {
     let mut advanced = false;
     if answer.is_line_edge(target) {
         let status = fixed_edge(answer, target);
@@ -211,4 +207,3 @@ pub fn add_fixed_line(answer: &mut AnswerMethods<'_>) -> Status {
         Status::Stopped
     }
 }
-

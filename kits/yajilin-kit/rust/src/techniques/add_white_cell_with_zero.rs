@@ -5,8 +5,8 @@
 use crate::answer_methods::AnswerMethods;
 use crate::position::{Position, DIRS};
 use crate::reasons::{
-    BLACK_ALREADY_PLACED_WHITE, SUBTRACTED_BLACK_ALREADY_PLACED_WHITE,
-    SUBTRACTED_ZERO_WHITE, ZERO_WHITE,
+    BLACK_ALREADY_PLACED_WHITE, SUBTRACTED_BLACK_ALREADY_PLACED_WHITE, SUBTRACTED_ZERO_WHITE,
+    ZERO_WHITE,
 };
 use crate::status::Status;
 
@@ -70,8 +70,7 @@ pub fn add_white_cell_with_zero(answer: &mut AnswerMethods<'_>) -> Status {
         // already placed past it has nothing left to spend, so everything in between is
         // white — reading the `?` as merely "nothing or more" throws that away.
         let most = if next_num == -2 {
-            board.cell[i].qnum
-                - placed_blacks_beyond(board, answer, Position { x, y }, delta)
+            board.cell[i].qnum - placed_blacks_beyond(board, answer, Position { x, y }, delta)
         } else {
             board.cell[i].qnum - next_num
         };
@@ -88,10 +87,8 @@ pub fn add_white_cell_with_zero(answer: &mut AnswerMethods<'_>) -> Status {
                 let pos = Position { x, y };
                 if !answer.forbidden(pos) {
                     if black_count > 0 && subtracted {
-                        advanced |= answer.add_white_cell(
-                            pos,
-                            SUBTRACTED_BLACK_ALREADY_PLACED_WHITE,
-                        );
+                        advanced |=
+                            answer.add_white_cell(pos, SUBTRACTED_BLACK_ALREADY_PLACED_WHITE);
                     }
                     if black_count > 0 {
                         advanced |= answer.add_white_cell(pos, BLACK_ALREADY_PLACED_WHITE);

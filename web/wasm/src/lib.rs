@@ -19,12 +19,13 @@ use wasm_bindgen::prelude::*;
 
 use yajilin_kit::board::{to_id, Board};
 use yajilin_kit::difficulty::{
-    band as yj_band, difficulty as yj_difficulty, puzsq_rating_hundredths, DIFFICULTY_VERSION,
+    human_band as yj_band, human_difficulty as yj_difficulty,
+    human_rating_hundredths as yj_rating_hundredths, HUMAN_DIFFICULTY_VERSION,
 };
 use yajilin_kit::puzzlink::decode_url as yj_decode_url;
 use yajilin_kit::search::count_solutions;
 use yajilin_kit::solution::extract_solution;
-use yajilin_kit::solver::{run_all, SolveOptions, SolveStatus};
+use yajilin_kit::solver::{run_all, SolveOptions, SolveStatus, HUMAN_DEEP_BUDGET};
 
 /// puzsq 較正 (2026-08-03) の手詰まりペナルティと★バンド閾値。
 /// tmp/npgen-puzsq-sudoku-fit.md 参照。値を変えたら必ず再較正すること。
@@ -251,6 +252,45 @@ struct YajilinClue {
     num: i32,
 }
 
+/// 手順の 1 手。線と線なしは、左のマス(横)または上のマス(縦)で表す。
+#[derive(Serialize)]
+struct YajilinStep {
+    /// 手筋の種類(yajilin-kit の STEP_*)
+    kind: u8,
+    /// その手筋の段階(1〜9)
+    level: u8,
+    /// 基本手筋の手かどうか(画面でまとめて進める)
+    basic: bool,
+    blacks: Vec<[i32; 2]>,
+    whites: Vec<[i32; 2]>,
+    hlines: Vec<[i32; 2]>,
+    vlines: Vec<[i32; 2]>,
+    hbars: Vec<[i32; 2]>,
+    vbars: Vec<[i32; 2]>,
+    /// キットが記録した理由(日本語の名前)
+    reasons: Vec<&'static str>,
+}
+
+fn yajilin_steps(steps: &[yajilin_kit::solver::SolveStep]) -> Vec<YajilinStep> {
+    let cells =
+        |cells: &[yajilin_kit::position::Position]| cells.iter().map(|p| [p.x, p.y]).collect();
+    steps
+        .iter()
+        .map(|step| YajilinStep {
+            kind: step.kind,
+            level: step.level,
+            basic: step.kind == yajilin_kit::solver::STEP_BASIC,
+            blacks: cells(&step.blacks),
+            whites: cells(&step.whites),
+            hlines: cells(&step.horizontal_lines),
+            vlines: cells(&step.vertical_lines),
+            hbars: cells(&step.horizontal_bars),
+            vbars: cells(&step.vertical_bars),
+            reasons: step.reasons.clone(),
+        })
+        .collect()
+}
+
 #[derive(Serialize)]
 struct YajilinResult {
     kind: &'static str,
@@ -268,10 +308,25 @@ struct YajilinResult {
     band: &'static str,
     /// puzsq 1〜5 スケールの推定 ×100(唯一解でないときは None)
     rating_hundredths: Option<i32>,
-    /// 解くのに要った読みの段階(1〜6)。難易度スコアの主軸。
+    /// 解くのに要ったいちばん上の手筋の段階(1〜10。10 は手筋では未完)。難易度を測っていないときは 0。
     level: u8,
-    /// 難易度モデルの版(yajilin-kit の DIFFICULTY_VERSION)
+    /// 1 段めの結果でだけ真。答えと解の数は出ていて、難易度を測っている。
+    rating_pending: bool,
+    /// 盤面が大きすぎて難易度を測らなかったとき真。
+    rating_skipped: bool,
+    /// 人間の手筋で解ききれたときの手順。1 段めの結果と、解ききれなかったときは None。
+    steps: Option<Vec<YajilinStep>>,
+    /// 難易度モデルの版(yajilin-kit の HUMAN_DIFFICULTY_VERSION)
     difficulty_version: u32,
+}
+
+/// 難易度を測る盤面の大きさの上限(マス数)。較正に使った盤面の範囲で、これより大きいと測定に何十分もかかる。
+const YJ_RATING_MAX_CELLS: i32 = 1300;
+
+thread_local! {
+    /// 1 段めの結果。続けて同じ入力で 2 段めが呼ばれたら、解き直さずにこれを使う。
+    static YAJILIN_COUNTED: std::cell::RefCell<Option<(String, YajilinResult)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[derive(Serialize)]
@@ -549,39 +604,11 @@ fn yajilin_answers(board: &Board, status: SolveStatus) -> &'static str {
     }
 }
 
-fn solve_yajilin(input: &str) -> Result<String, String> {
-    let board = yj_decode_url(input)?;
-    let outcome = run_all(
-        &board,
-        None,
-        SolveOptions {
-            no_trial: false,
-            max_passes: 0,
-        },
-    );
-    let solution = extract_solution(&outcome.answer);
-    let score = yj_difficulty(&outcome, &board);
-    let status = match outcome.status {
-        SolveStatus::Completed => "COMPLETED",
-        SolveStatus::Stopped => "STOPPED",
-        SolveStatus::Broken => "BROKEN",
-    };
-    let solutions = yajilin_answers(&board, outcome.status);
+/// 答えの黒マスと線を、画面に渡す形(黒マス、横の線、縦の線)に直す。
+type YajilinMarks = (Vec<[i32; 2]>, Vec<[i32; 2]>, Vec<[i32; 2]>);
 
-    let mut clues = Vec::new();
-    for y in 0..board.rows {
-        for x in 0..board.cols {
-            let cell = board.cell[(y * board.cols + x) as usize];
-            if cell.qnum != -1 {
-                clues.push(YajilinClue {
-                    x,
-                    y,
-                    dir: cell.qdir,
-                    num: cell.qnum,
-                });
-            }
-        }
-    }
+fn yajilin_marks(board: &Board, answer: &yajilin_kit::answer_model::AnswerModel) -> YajilinMarks {
+    let solution = extract_solution(answer);
     let mut blacks = Vec::new();
     let mut hlines = Vec::new();
     let mut vlines = Vec::new();
@@ -599,7 +626,51 @@ fn solve_yajilin(input: &str) -> Result<String, String> {
             }
         }
     }
-    let out = YajilinResult {
+    (blacks, hlines, vlines)
+}
+
+fn yajilin_status(status: SolveStatus) -> &'static str {
+    match status {
+        SolveStatus::Completed => "COMPLETED",
+        SolveStatus::Stopped => "STOPPED",
+        SolveStatus::Broken => "BROKEN",
+    }
+}
+
+/// 1 段め: 3 つの移植で共通の解き方で答えと解の数を出す。難易度はまだ測らない。
+fn count_yajilin(input: &str) -> Result<YajilinResult, String> {
+    let board = yj_decode_url(input)?;
+    let outcome = run_all(
+        &board,
+        None,
+        SolveOptions {
+            human: false,
+            no_trial: false,
+            max_passes: 0,
+            human_deep_budget: 0,
+        },
+    );
+    let solutions = yajilin_answers(&board, outcome.status);
+
+    let mut clues = Vec::new();
+    for y in 0..board.rows {
+        for x in 0..board.cols {
+            let cell = board.cell[(y * board.cols + x) as usize];
+            if cell.qnum != -1 {
+                clues.push(YajilinClue {
+                    x,
+                    y,
+                    dir: cell.qdir,
+                    num: cell.qnum,
+                });
+            }
+        }
+    }
+    let (blacks, hlines, vlines) = yajilin_marks(&board, &outcome.answer);
+    // 解の数を決めきれなかった盤面も、手筋で解ききれれば唯一解と分かるので、測定に回す。
+    let rateable = solutions == "1" || solutions == "?";
+    let skipped = rateable && board.cols * board.rows > YJ_RATING_MAX_CELLS;
+    Ok(YajilinResult {
         kind: "yajilin",
         cols: board.cols,
         rows: board.rows,
@@ -607,15 +678,95 @@ fn solve_yajilin(input: &str) -> Result<String, String> {
         blacks,
         hlines,
         vlines,
-        status,
+        status: yajilin_status(outcome.status),
         solutions,
-        dp: score,
-        band: yj_band(score),
-        rating_hundredths: (solutions == "1").then(|| puzsq_rating_hundredths(score)),
-        level: outcome.stats.level,
-        difficulty_version: DIFFICULTY_VERSION,
+        dp: 0,
+        band: "",
+        rating_hundredths: None,
+        level: 0,
+        rating_pending: rateable && !skipped,
+        rating_skipped: skipped,
+        steps: None,
+        difficulty_version: HUMAN_DIFFICULTY_VERSION,
+    })
+}
+
+/// 2 段め: 人間の手筋の段階で解き直して難易度を測る。1 段めが解ききれなかった盤面は、こちらの答えに差し替える。
+fn rate_yajilin(input: &str, mut out: YajilinResult) -> YajilinResult {
+    if !out.rating_pending {
+        return out;
+    }
+    out.rating_pending = false;
+    let Ok(board) = yj_decode_url(input) else {
+        return out;
     };
-    serde_json::to_string(&out).map_err(|e| e.to_string())
+    let outcome = run_all(
+        &board,
+        None,
+        SolveOptions {
+            human: true,
+            no_trial: false,
+            max_passes: 0,
+            human_deep_budget: HUMAN_DEEP_BUDGET,
+        },
+    );
+    match outcome.status {
+        SolveStatus::Broken => return out,
+        // 手筋で解ききれた盤面は唯一解。
+        SolveStatus::Completed => out.solutions = "1",
+        SolveStatus::Stopped => {}
+    }
+    if out.status != "COMPLETED" {
+        let (blacks, hlines, vlines) = yajilin_marks(&board, &outcome.answer);
+        out.blacks = blacks;
+        out.hlines = hlines;
+        out.vlines = vlines;
+        out.status = yajilin_status(outcome.status);
+    }
+    if out.solutions != "1" {
+        return out;
+    }
+    let score = yj_difficulty(&outcome, &board);
+    out.dp = score;
+    out.band = yj_band(score);
+    out.rating_hundredths = Some(yj_rating_hundredths(score));
+    out.level = outcome.stats.human_level;
+    if outcome.status == SolveStatus::Completed {
+        out.steps = Some(yajilin_steps(&outcome.steps));
+    }
+    out
+}
+
+fn solve_yajilin(input: &str) -> Result<String, String> {
+    let out = count_yajilin(input)?;
+    serde_json::to_string(&rate_yajilin(input, out)).map_err(|e| e.to_string())
+}
+
+fn solve_yajilin_first(input: &str) -> Result<String, String> {
+    let mut out = count_yajilin(input)?;
+    // 先に返すのは、唯一解で解答図ができあがっているときだけ。途中までの図は、測り終えてからまとめて返す。
+    if out.rating_pending && !(out.solutions == "1" && out.status == "COMPLETED") {
+        out = rate_yajilin(input, out);
+    }
+    let json = serde_json::to_string(&out).map_err(|e| e.to_string())?;
+    YAJILIN_COUNTED.with(|slot| {
+        *slot.borrow_mut() = out.rating_pending.then(|| (input.to_string(), out));
+    });
+    Ok(json)
+}
+
+fn solve_yajilin_rating(input: &str) -> Result<String, String> {
+    let kept = YAJILIN_COUNTED.with(|slot| slot.borrow_mut().take());
+    let out = match kept {
+        Some((kept_input, out)) if kept_input == input => out,
+        _ => count_yajilin(input)?,
+    };
+    serde_json::to_string(&rate_yajilin(input, out)).map_err(|e| e.to_string())
+}
+
+fn is_yajilin(query: &str) -> bool {
+    // バリアント(yajilin/b/... など)は数字でない区分が挟まる
+    query.starts_with("yajilin/")
 }
 
 #[derive(Serialize)]
@@ -1530,12 +1681,14 @@ fn is_heyawake(query: &str) -> bool {
     query.starts_with("heyawake/") || query.starts_with("heyawacky/")
 }
 
-/// 2 段に分けて解くときの 1 段め。難易度の測定に時間がかかる種類(へやわけ・橋をかけろ・スターバトル・ぬりみさき)は、答えと解の数までを返す
+/// 2 段に分けて解くときの 1 段め。難易度の測定に時間がかかる種類(ヤジリン・へやわけ・橋をかけろ・スターバトル・ぬりみさき)は、答えと解の数までを返す
 /// (`rating_pending` が真)。続けて同じ入力で `solve_url_rating` を呼ぶと、難易度まで入った結果が返る。
 /// ほかの種類は `solve_url` と同じ結果を返す。
 #[wasm_bindgen]
 pub fn solve_url_first(input: &str) -> Result<String, JsError> {
-    if is_heyawake(strip_query(input)) {
+    if is_yajilin(strip_query(input)) {
+        solve_yajilin_first(input).map_err(|message| JsError::new(&message))
+    } else if is_heyawake(strip_query(input)) {
         solve_heyawake_first(input).map_err(|message| JsError::new(&message))
     } else if is_hashi(strip_query(input)) {
         solve_hashi_first(input).map_err(|message| JsError::new(&message))
@@ -1551,7 +1704,9 @@ pub fn solve_url_first(input: &str) -> Result<String, JsError> {
 /// `solve_url_first` の続き。結果は `solve_url` と同じ。
 #[wasm_bindgen]
 pub fn solve_url_rating(input: &str) -> Result<String, JsError> {
-    if is_heyawake(strip_query(input)) {
+    if is_yajilin(strip_query(input)) {
+        solve_yajilin_rating(input).map_err(|message| JsError::new(&message))
+    } else if is_heyawake(strip_query(input)) {
         solve_heyawake_rating(input).map_err(|message| JsError::new(&message))
     } else if is_hashi(strip_query(input)) {
         solve_hashi_rating(input).map_err(|message| JsError::new(&message))
@@ -1581,8 +1736,7 @@ pub fn solve_url(input: &str) -> Result<String, JsError> {
     let query = strip_query(input);
     let result = if query.starts_with("sudoku/") {
         solve_sudoku(query)
-    } else if query.starts_with("yajilin/") {
-        // バリアント(yajilin/b/... など)は数字でない区分が挟まる
+    } else if is_yajilin(query) {
         solve_yajilin(input)
     } else if query.starts_with("slither/") {
         solve_slitherlink(input)
@@ -1625,6 +1779,53 @@ mod tests {
         let json = solve_yajilin("yajilin/10/10/r31d32k22b31d23b31k33r12c40c13n").unwrap();
         assert!(json.contains("\"kind\":\"yajilin\""));
         assert!(json.contains("\"status\":\"COMPLETED\""));
+        assert!(json.contains("\"difficulty_version\":6"));
+    }
+
+    #[test]
+    fn yajilin_two_stages_match_one_call() {
+        let input = "yajilin/10/10/r31d32k22b31d23b31k33r12c40c13n";
+        let whole: serde_json::Value =
+            serde_json::from_str(&solve_yajilin(input).unwrap()).unwrap();
+        let first: serde_json::Value =
+            serde_json::from_str(&solve_yajilin_first(input).unwrap()).unwrap();
+        assert_eq!(first["rating_pending"], true);
+        assert!(first["rating_hundredths"].is_null());
+        assert_eq!(first["blacks"], whole["blacks"]);
+        assert!(YAJILIN_COUNTED.with(|slot| slot.borrow().is_some()));
+        let second: serde_json::Value =
+            serde_json::from_str(&solve_yajilin_rating(input).unwrap()).unwrap();
+        assert!(YAJILIN_COUNTED.with(|slot| slot.borrow().is_none()));
+        assert_eq!(second, whole);
+        assert_eq!(whole["rating_pending"], false);
+        assert_eq!(whole["solutions"], "1");
+        assert!((1..=9).contains(&whole["level"].as_u64().unwrap()));
+        assert!((50..=549).contains(&whole["rating_hundredths"].as_i64().unwrap()));
+        // 手順は測り終えた結果にだけ入る。黒マスを足し合わせると答えの黒マスになる。
+        assert!(first["steps"].is_null());
+        let steps = whole["steps"].as_array().unwrap();
+        let mut blacks: Vec<_> =
+            steps.iter().flat_map(|step| step["blacks"].as_array().unwrap().clone()).collect();
+        let mut answer = whole["blacks"].as_array().unwrap().clone();
+        let key = |cell: &serde_json::Value| (cell[1].as_i64(), cell[0].as_i64());
+        blacks.sort_by_key(key);
+        answer.sort_by_key(key);
+        assert_eq!(blacks, answer);
+        assert!(steps.iter().any(|step| step["basic"] == true));
+        // 1 段めを経ずに 2 段めだけ呼んでも同じ結果になる。
+        let alone: serde_json::Value =
+            serde_json::from_str(&solve_yajilin_rating(input).unwrap()).unwrap();
+        assert_eq!(alone, whole);
+    }
+
+    #[test]
+    fn yajilin_without_a_unique_answer_is_not_rated() {
+        // ヒントのない盤面は答えがいくつもある。
+        let json: serde_json::Value =
+            serde_json::from_str(&solve_yajilin_first("yajilin/4/4/p").unwrap()).unwrap();
+        assert_eq!(json["solutions"], "2+");
+        assert_eq!(json["rating_pending"], false);
+        assert!(json["rating_hundredths"].is_null());
     }
 
     #[test]

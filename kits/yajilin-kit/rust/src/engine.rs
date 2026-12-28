@@ -141,11 +141,7 @@ pub fn create_engine(board: &Board) -> Engine {
         ];
         let nei = [
             if y > 0 { i as i32 - cols } else { -1 },
-            if y < rows - 1 {
-                i as i32 + cols
-            } else {
-                -1
-            },
+            if y < rows - 1 { i as i32 + cols } else { -1 },
             if x > 0 { i as i32 - 1 } else { -1 },
             if x < cols - 1 { i as i32 + 1 } else { -1 },
         ];
@@ -317,8 +313,7 @@ fn unite(e: &mut Engine, a: i32, b: i32) {
     };
     e.trail
         .extend([TRAIL_PARENT, small, e.parent[small as usize]]);
-    e.trail
-        .extend([TRAIL_SIZE, large, e.size[large as usize]]);
+    e.trail.extend([TRAIL_SIZE, large, e.size[large as usize]]);
     e.parent[small as usize] = large;
     e.size[large as usize] += e.size[small as usize];
 }
@@ -355,16 +350,10 @@ pub fn set_edge(e: &mut Engine, edge: i32, value: i8) {
             unite(e, a, b);
         }
     } else {
-        e.trail.extend([
-            TRAIL_BLANK_COUNT,
-            a,
-            e.blank_count[a as usize] as i32,
-        ]);
-        e.trail.extend([
-            TRAIL_BLANK_COUNT,
-            b,
-            e.blank_count[b as usize] as i32,
-        ]);
+        e.trail
+            .extend([TRAIL_BLANK_COUNT, a, e.blank_count[a as usize] as i32]);
+        e.trail
+            .extend([TRAIL_BLANK_COUNT, b, e.blank_count[b as usize] as i32]);
         e.blank_count[a as usize] += 1;
         e.blank_count[b as usize] += 1;
     }
@@ -632,7 +621,11 @@ fn propagate_parity(e: &mut Engine) {
                 return;
             }
         } else if unknown_count == 1 {
-            let value = if lines % 2 == 1 { EDGE_LINE } else { EDGE_BLANK };
+            let value = if lines % 2 == 1 {
+                EDGE_LINE
+            } else {
+                EDGE_BLANK
+            };
             set_edge(e, unknown, value);
             if e.contradiction {
                 return;
@@ -773,4 +766,3 @@ pub fn to_solution(e: &Engine) -> Solution {
     }
     solution
 }
-

@@ -101,10 +101,6 @@ impl<V> OrderedMap<V> {
         self.order.is_empty()
     }
     pub fn iter(&self) -> impl Iterator<Item = (i64, &V)> {
-        self.order
-            .iter()
-            .copied()
-            .zip(self.values.iter())
+        self.order.iter().copied().zip(self.values.iter())
     }
 }
-

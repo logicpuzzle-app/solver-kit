@@ -3,10 +3,7 @@ use crate::position::{around, Position};
 use crate::reasons::WHITE_AROUND_BLACK;
 use crate::status::Status;
 
-pub fn add_white_around_single_black(
-    answer: &mut AnswerMethods<'_>,
-    black: Position,
-) -> Status {
+pub fn add_white_around_single_black(answer: &mut AnswerMethods<'_>, black: Position) -> Status {
     let mut advanced = false;
     let mut broken = false;
     for (pos, _) in around(black) {
@@ -24,4 +21,3 @@ pub fn add_white_around_single_black(
         Status::Stopped
     }
 }
-
