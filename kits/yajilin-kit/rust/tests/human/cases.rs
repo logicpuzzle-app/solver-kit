@@ -136,7 +136,7 @@ fn cell_path_cases_reject_a_premature_loop() {
     let graph = Graph::new(&a);
     let parity = Parity::new(&a, &graph).unwrap();
     assert_eq!(
-        path_choices_at(&mut a, &graph, &parity, p(1, 1)),
+        path_choices_at(&mut a, &graph, &parity, p(1, 1), PATH_CASES, CASE_PASSES),
         Status::Advanced
     );
     assert!(model_bar(a.answer, p(1, 1), p(2, 1)));

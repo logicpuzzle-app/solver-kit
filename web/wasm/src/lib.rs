@@ -29,7 +29,9 @@ use yajilin_kit::difficulty::{
 use yajilin_kit::puzzlink::decode_url as yj_decode_url;
 use yajilin_kit::search::count_solutions;
 use yajilin_kit::solution::extract_solution;
-use yajilin_kit::solver::{run_all, SolveOptions, SolveStatus, HUMAN_DEEP_BUDGET};
+use yajilin_kit::solver::{
+    run_all, SolveOptions, SolveStatus, HUMAN_DEEP_BUDGET, HUMAN_RESORT_BUDGET,
+};
 
 /// puzsq 較正 (2026-08-03) の手詰まりペナルティと★バンド閾値。
 /// tmp/npgen-puzsq-sudoku-fit.md 参照。値を変えたら必ず再較正すること。
@@ -652,6 +654,7 @@ fn count_yajilin(input: &str) -> Result<YajilinResult, String> {
             no_trial: false,
             max_passes: 0,
             human_deep_budget: 0,
+            human_resort_budget: 0,
         },
     );
     let solutions = yajilin_answers(&board, outcome.status);
@@ -712,6 +715,7 @@ fn rate_yajilin(input: &str, mut out: YajilinResult) -> YajilinResult {
             no_trial: false,
             max_passes: 0,
             human_deep_budget: HUMAN_DEEP_BUDGET,
+            human_resort_budget: HUMAN_RESORT_BUDGET,
         },
     );
     match outcome.status {

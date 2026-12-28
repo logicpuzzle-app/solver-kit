@@ -43,6 +43,12 @@ pub struct TrialStats {
     pub human_triple_counts: u32,
     /// Deterministic F2 work units, accumulated across the solve.
     pub human_deep_work: u64,
+    /// Work units of the last resorts, counted like `human_deep_work` and held to the
+    /// same budget.
+    pub human_resort_work: u64,
+    /// The strength of reading the last resorts last got somewhere with. A weaker
+    /// reading finds nothing a stronger one misses, so the next round starts here.
+    pub human_resort_strength: u8,
     /// Recorder reason and propagation depth of the first committed F2 move.
     pub human_first_deep_reason: &'static str,
     pub human_first_deep_passes: i32,
@@ -79,12 +85,27 @@ pub const STEP_ARROW_PAIR_CHOICES: u8 = 20;
 pub const STEP_PATH_CHOICES: u8 = 21;
 pub const STEP_SHORT_TRIAL: u8 = 22;
 pub const STEP_DEEP_TRIAL: u8 = 23;
-pub const STEP_KINDS: usize = 24;
+/// The last resorts, tried only where every step above has nothing more to say, so that
+/// no solve the cascade already finished changes.
+pub const STEP_WIDE_ARROW_CHOICES: u8 = 24;
+pub const STEP_WIDE_PATH_CHOICES: u8 = 25;
+/// A wide case split or an assumption, read with more than the plain rules: counting
+/// pairs of arrows and bottlenecks, then forbidden shapes, then case splits inside it.
+pub const STEP_TRIAL_PAIRS: u8 = 26;
+pub const STEP_TRIAL_FORBIDDEN: u8 = 27;
+pub const STEP_TRIAL_CASES: u8 = 28;
+pub const STEP_KINDS: usize = 29;
 
 /// The `human_deep_budget` to rate a puzzle with: the smallest that loses no 10x10 solve in
 /// the calibration corpus. Larger boards can still run out, and then count as unfinished;
 /// without a limit a few of them take minutes for an answer nobody would call a technique.
 pub const HUMAN_DEEP_BUDGET: u64 = 8506;
+
+/// The `human_resort_budget` to rate a puzzle with. The last resorts are what is tried
+/// once everything else has stalled; without a limit they finish nearly every puzzle
+/// the cascade cannot, some after many minutes. This keeps the slowest about as slow
+/// as it was before them.
+pub const HUMAN_RESORT_BUDGET: u64 = 1000;
 
 impl TrialStats {
     /// Count one advancing pass of the human cascade.
@@ -488,6 +509,8 @@ pub struct SolveOptions {
     pub max_passes: i32,
     /// Maximum F2 work units; zero leaves deep lookahead unlimited.
     pub human_deep_budget: u64,
+    /// Maximum work units of the last resorts; zero leaves them unlimited.
+    pub human_resort_budget: u64,
 }
 
 pub fn run_all(board: &Board, initial: Option<AnswerModel>, options: SolveOptions) -> SolveOutcome {

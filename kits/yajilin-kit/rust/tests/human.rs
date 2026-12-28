@@ -50,15 +50,22 @@ fn steps_replay_to_the_answer() {
     use std::collections::BTreeSet;
     use yajilin_kit::answer_model::LINE_LINE;
     use yajilin_kit::puzzlink::decode_url;
-    use yajilin_kit::solver::{HUMAN_DEEP_BUDGET, STEP_KINDS};
+    use yajilin_kit::solver::{
+        HUMAN_DEEP_BUDGET, HUMAN_RESORT_BUDGET, STEP_KINDS, STEP_WIDE_ARROW_CHOICES,
+    };
 
-    for (code, finishes) in [
-        ("yajilin/10/10/r31d32k22b31d23b31k33r12c40c13n", true),
-        // One the cascade cannot finish: the steps stop where it stopped.
+    // One that stalls until the last resorts are tried.
+    const HARD: &str = "yajilin/10/10/g22e21c10c42n30c40zb30d1111d30a11g42d20d";
+    for (code, resort, finishes) in [
         (
-            "yajilin/10/10/g22e21c10c42n30c40zb30d1111d30a11g42d20d",
-            false,
+            "yajilin/10/10/r31d32k22b31d23b31k33r12c40c13n",
+            HUMAN_RESORT_BUDGET,
+            true,
         ),
+        (HARD, HUMAN_RESORT_BUDGET, true),
+        // With next to no work allowed for them it cannot be finished: the steps stop
+        // where the solve stopped.
+        (HARD, 1, false),
     ] {
         let board = decode_url(code).expect("decodes");
         let result = run_all(
@@ -67,11 +74,19 @@ fn steps_replay_to_the_answer() {
             SolveOptions {
                 human: true,
                 human_deep_budget: HUMAN_DEEP_BUDGET,
+                human_resort_budget: resort,
                 ..Default::default()
             },
         );
         assert_eq!(result.status == SolveStatus::Completed, finishes, "{code}");
         assert!(!result.steps.is_empty());
+        let resorted = result
+            .steps
+            .iter()
+            .any(|step| step.kind >= STEP_WIDE_ARROW_CHOICES);
+        assert_eq!(resorted, code == HARD, "{code}");
+        // Without the last resorts the solve is what it always was.
+        assert_eq!(result.stats.human_resort_work == 0, code != HARD, "{code}");
 
         let mut blacks = BTreeSet::new();
         let mut horizontal = BTreeSet::new();

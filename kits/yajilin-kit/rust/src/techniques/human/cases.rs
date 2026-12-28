@@ -2,7 +2,7 @@
 //! inside a branch; no engine, nested case split, or recursive lookahead.
 use super::{
     arrows::{case_pair_placements, case_placements, open, PairCache},
-    deduce_pure, finish_loop,
+    deduce_pure, deduce_to, finish_loop,
     graph::{set_edge, Graph},
     parity::Parity,
     positions, undecided, white,
@@ -64,6 +64,40 @@ pub(super) struct Branch {
     g2_used: bool,
 }
 
+thread_local! {
+    // How much of the cascade an assumption is read with: 0 the plain rules, 1 with pairs
+    // of arrows and bottlenecks every pass, 2 up to forbidden shapes, 3 with case splits.
+    static STRENGTH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    // Assumptions inside an assumption are always read with the plain rules.
+    static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+thread_local! {
+    // Work the last resorts have done and may do: one unit for each assumption read
+    // with more than the plain rules. Zero for the limit means no limit.
+    static RESORT: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+pub(super) fn set_resort_work(used: u64, limit: u64) {
+    RESORT.set((used, limit));
+}
+
+pub(super) fn resort_work() -> u64 {
+    RESORT.get().0
+}
+
+fn resort_exhausted() -> bool {
+    let (used, limit) = RESORT.get();
+    STRENGTH.get() != 0 && limit != 0 && used >= limit
+}
+
+pub(super) fn with_strength<T>(strength: u8, f: impl FnOnce() -> T) -> T {
+    let before = STRENGTH.replace(strength);
+    let result = f();
+    STRENGTH.set(before);
+    result
+}
+
 pub(super) fn propagate(a: &AnswerMethods<'_>, assumptions: &[Decision], limit: i32) -> Branch {
     let mut model = a.answer.clone_for_trial();
     for decision in assumptions {
@@ -109,16 +143,31 @@ fn extend_branch(board: &Board, branch: Branch, limit: i32) -> Branch {
     let mut methods = AnswerMethods::new(board, &mut model, None);
     methods.black_candidates_horizontal = horizontal;
     methods.black_candidates_vertical = vertical;
+    let depth = DEPTH.get();
+    let strength = if depth == 0 { STRENGTH.get() } else { 0 };
+    if strength != 0 {
+        let (used, limit) = RESORT.get();
+        RESORT.set((used + 1, limit));
+    }
+    DEPTH.set(depth + 1);
+    let mut cache = PairCache::default();
+    let mut scratch = TrialStats::default();
     while passes < limit {
         if methods.answer.has_loop {
             break;
         }
-        status = deduce_pure(&mut methods, false, &mut g2_used, None).0;
+        status = match strength {
+            0 => deduce_pure(&mut methods, false, &mut g2_used, None).0,
+            1 => deduce_pure(&mut methods, true, &mut g2_used, None).0,
+            2 => deduce_to(&mut methods, &mut cache, &mut scratch, 6).0,
+            _ => deduce_to(&mut methods, &mut cache, &mut scratch, 7).0,
+        };
         passes += 1;
         if status != Status::Advanced {
             break;
         }
     }
+    DEPTH.set(depth);
     if status != Status::Broken && methods.answer.has_loop {
         status = if finish_loop(&mut methods) == Status::Broken {
             Status::Broken
@@ -265,10 +314,14 @@ fn split_cases(
     alternatives: impl IntoIterator<Item = Vec<Decision>>,
     reason_one: &'static str,
     reason_common: &'static str,
+    passes: i32,
 ) -> Status {
     let mut surviving = Vec::new();
     for assumptions in alternatives {
-        let branch = propagate(a, &assumptions, 4);
+        if resort_exhausted() {
+            return Status::Stopped;
+        }
+        let branch = propagate(a, &assumptions, passes);
         if branch.status != Status::Broken {
             surviving.push(branch.model);
         }
@@ -293,6 +346,7 @@ fn split_cases(
 fn black_placement_cases(
     a: &mut AnswerMethods<'_>,
     placements: Vec<(Vec<Position>, Vec<Vec<usize>>)>,
+    passes: i32,
 ) -> Status {
     for (cells, choices) in placements {
         let alternatives = choices.into_iter().map(|choice| {
@@ -305,7 +359,7 @@ fn black_placement_cases(
                 })
                 .collect()
         });
-        let status = split_cases(a, alternatives, ARROW_CASE_ONE, ARROW_CASE_COMMON);
+        let status = split_cases(a, alternatives, ARROW_CASE_ONE, ARROW_CASE_COMMON, passes);
         if status != Status::Stopped {
             return status;
         }
@@ -313,12 +367,27 @@ fn black_placement_cases(
     Status::Stopped
 }
 
+// The everyday case split: few enough alternatives to hold in the head, read a few
+// steps ahead.
+const CASES: usize = 6;
+const PATH_CASES: usize = 3;
+const CASE_PASSES: i32 = 4;
+// The last resort: every placement of one arrow, or every way through one cell, each
+// read well ahead.
+const WIDE_CASES: usize = 24;
+const WIDE_PATH_CASES: usize = 7;
+const WIDE_CASE_PASSES: i32 = 16;
+
 pub(super) fn arrow_choices(a: &mut AnswerMethods<'_>, cache: &mut PairCache) -> Status {
-    black_placement_cases(a, case_placements(a, cache))
+    black_placement_cases(a, case_placements(a, cache, CASES), CASE_PASSES)
+}
+
+pub(super) fn wide_arrow_choices(a: &mut AnswerMethods<'_>, cache: &mut PairCache) -> Status {
+    black_placement_cases(a, case_placements(a, cache, WIDE_CASES), WIDE_CASE_PASSES)
 }
 
 pub(super) fn arrow_pair_choices(a: &mut AnswerMethods<'_>, cache: &mut PairCache) -> Status {
-    black_placement_cases(a, case_pair_placements(a, cache))
+    black_placement_cases(a, case_pair_placements(a, cache), CASE_PASSES)
 }
 
 fn path_choices_at(
@@ -326,6 +395,8 @@ fn path_choices_at(
     graph: &Graph,
     parity: &Parity,
     p: Position,
+    most: usize,
+    passes: i32,
 ) -> Status {
     if !graph.playable[graph.index(p)] {
         return Status::Stopped;
@@ -364,20 +435,38 @@ fn path_choices_at(
     if alternatives.is_empty() {
         return Status::Broken;
     }
-    if alternatives.len() > 3 {
+    if alternatives.len() > most {
         return Status::Stopped;
     }
-    split_cases(a, alternatives, PATH_CASE_ONE, PATH_CASE_COMMON)
+    split_cases(a, alternatives, PATH_CASE_ONE, PATH_CASE_COMMON, passes)
 }
 
-pub(super) fn path_choices(a: &mut AnswerMethods<'_>, graph: &Graph, parity: &Parity) -> Status {
+fn path_choices_with(
+    a: &mut AnswerMethods<'_>,
+    graph: &Graph,
+    parity: &Parity,
+    most: usize,
+    passes: i32,
+) -> Status {
     for p in positions(a.board) {
-        let status = path_choices_at(a, graph, parity, p);
+        let status = path_choices_at(a, graph, parity, p, most, passes);
         if status != Status::Stopped {
             return status;
         }
     }
     Status::Stopped
+}
+
+pub(super) fn path_choices(a: &mut AnswerMethods<'_>, graph: &Graph, parity: &Parity) -> Status {
+    path_choices_with(a, graph, parity, PATH_CASES, CASE_PASSES)
+}
+
+pub(super) fn wide_path_choices(
+    a: &mut AnswerMethods<'_>,
+    graph: &Graph,
+    parity: &Parity,
+) -> Status {
+    path_choices_with(a, graph, parity, WIDE_PATH_CASES, WIDE_CASE_PASSES)
 }
 
 fn candidates(a: &AnswerMethods<'_>) -> Vec<Decision> {
@@ -539,6 +628,49 @@ pub(super) fn short_trial(
     } else {
         Status::Stopped
     }
+}
+
+// The deep assumption again, read with the strength `with_strength` has set. Shorter
+// readings are tried on every candidate before longer ones.
+pub(super) fn strong_trial(a: &mut AnswerMethods<'_>, stats: &mut TrialStats) -> Status {
+    let list = candidates(a);
+    for depth in [8, 100] {
+        let mut active = false;
+        for &decision in &list {
+            let mut branches = Vec::new();
+            for side in [decision, decision.opposite()] {
+                if resort_exhausted() {
+                    return Status::Stopped;
+                }
+                branches.push(propagate(a, &[side], depth));
+            }
+            let moves: Vec<(Decision, &'static str)> =
+                match (branches[0].status, branches[1].status) {
+                    (Status::Broken, Status::Broken) => return Status::Broken,
+                    (Status::Broken, _) => contradiction(decision, depth).moves,
+                    (_, Status::Broken) => contradiction(decision.opposite(), depth).moves,
+                    _ => common_decisions(a, &[&branches[0].model, &branches[1].model])
+                        .into_iter()
+                        .map(|d| (d, TRIAL_ANY_CASE))
+                        .collect(),
+                };
+            let mut count = 0;
+            for (decision, reason) in moves {
+                count += commit(a, &[decision], reason) as i32;
+            }
+            if count != 0 {
+                stats.deep_deductions += count;
+                stats.trial_deductions += count;
+                stats.max_trial_count = stats.max_trial_count.max(depth);
+                return Status::Advanced;
+            }
+            active |= branches.iter().any(|b| b.status == Status::Advanced);
+        }
+        if !active {
+            break;
+        }
+    }
+    Status::Stopped
 }
 
 struct DeepDeduction {

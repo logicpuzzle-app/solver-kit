@@ -19,7 +19,9 @@ use yajilin_kit::puzzlink::{decode_url, encode_code, encode_url};
 use yajilin_kit::random::Rng;
 use yajilin_kit::search::count_solutions;
 use yajilin_kit::solution::{describe_validation_error, extract_solution, validate_solution};
-use yajilin_kit::solver::{run_all, SolveOptions, SolveStatus, HUMAN_DEEP_BUDGET};
+use yajilin_kit::solver::{
+    run_all, SolveOptions, SolveStatus, HUMAN_DEEP_BUDGET, HUMAN_RESORT_BUDGET,
+};
 
 const USAGE: &str = r#"usage: yajilin <command> [options]
 
@@ -52,6 +54,7 @@ common options:
   --no-trial          solve without the lookahead
   --human             enable the human technique cascade and rate with its model
   --deep-budget N     with --human: work allowed for deep lookahead (default 8506, 0 = no limit)
+  --resort-budget N   with --human: work allowed for the last resorts (default 1000, 0 = no limit)
   --steps             with --human: list the solve step by step
   --format F          url|code|text|grid (default grid)
   --out FILE          write to a file instead of stdout
@@ -85,6 +88,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         "--anneal",
         "--black-bias",
         "--deep-budget",
+        "--resort-budget",
     ]
     .into_iter()
     .collect();
@@ -302,6 +306,12 @@ fn solve_command(options: &Options) -> Result<i32, String> {
                     .parse()
                     .map_err(|_| "--deep-budget must be a non-negative integer".to_string())?,
                 None => HUMAN_DEEP_BUDGET,
+            },
+            human_resort_budget: match options.values.get("--resort-budget") {
+                Some(raw) => raw
+                    .parse()
+                    .map_err(|_| "--resort-budget must be a non-negative integer".to_string())?,
+                None => HUMAN_RESORT_BUDGET,
             },
         },
     );

@@ -1,6 +1,6 @@
 //! コーパスの各盤面を手筋ソルバーで解き、1 行ずつ記録を出す。
 //!
-//! 使い方: cargo run --release --example evaluate -- <一覧.tsv> [--human] [--no-trial] [--max-cells N] [--deep-budget N]
+//! 使い方: cargo run --release --example evaluate -- <一覧.tsv> [--human] [--no-trial] [--max-cells N] [--deep-budget N] [--resort-budget N]
 //! 一覧は「番号 <TAB> 申告の星 <TAB> … <TAB> URL」（URL は最後の列）。
 //! 出力は「番号 申告 幅 高さ 状態 段階 パス数 仮置きの手数 仮置きの最大の深さ
 //! 手筋だけで残ったマス 点数 難易度(×100) ミリ秒 解の数(0・1・2・? は打ち切り) 手筋ごとの回数」。
@@ -57,6 +57,12 @@ fn main() {
                 no_trial,
                 max_passes: 0,
                 human_deep_budget,
+                human_resort_budget: args
+                    .iter()
+                    .position(|a| a == "--resort-budget")
+                    .and_then(|i| args.get(i + 1))
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0),
             },
         );
         let ms = start.elapsed().as_secs_f64() * 1000.0;

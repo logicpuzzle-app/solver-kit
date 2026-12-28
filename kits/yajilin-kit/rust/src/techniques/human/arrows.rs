@@ -937,13 +937,14 @@ fn pair_count(a: &mut AnswerMethods<'_>, mut cache: Option<&mut PairCache>) -> S
 pub(super) fn case_placements(
     a: &AnswerMethods<'_>,
     cache: &mut PairCache,
+    most: usize,
 ) -> Vec<(Vec<Position>, Vec<Placement>)> {
     let cheap = Exclusions::new(a);
     arrows(a)
         .into_iter()
         .filter_map(|arrow| {
             let choices = placements(a, &arrow, &cheap, Some(cache))?;
-            (2..=6)
+            (2..=most)
                 .contains(&choices.len())
                 .then_some((arrow.cells, choices.values.clone()))
         })

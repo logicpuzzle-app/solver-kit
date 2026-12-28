@@ -225,12 +225,26 @@ still climbs on v5. The cascade has not been ported to TypeScript or Python.
 | 6 | Counting with forbidden shapes, parity as an upper bound |
 | 7 | Case analysis |
 | 8 | Short assumptions |
-| 9 | Deep lookahead (bounded by `human_deep_budget`; ratings use `HUMAN_DEEP_BUDGET`) |
+| 9 | Deep lookahead (bounded by `human_deep_budget`; ratings use `HUMAN_DEEP_BUDGET`), last resorts |
 | 10 | Not solved |
 
-Of the 8,644 uniquely solvable puzzles in the puzsq corpus it finishes 8,584 (the default
-finishes 8,317), and 8,497 without deep lookahead (the default manages 2,687 without its
-lookahead). Checked against the unique solutions, it never made a wrong deduction.
+The last resorts are tried only where everything above has stalled, so a solve the cascade
+already finished keeps its steps and its rating.
+
+- Wide case splits: every placement of one arrow's shaded cells (up to 24) or every way
+  through one cell (up to 7), each read 16 passes ahead, keeping what holds in all of them.
+- Long readings: case splits and assumptions read with more of the cascade — pairs of arrows
+  and bottlenecks, then forbidden shapes, then case splits inside. A weaker reading finds
+  nothing a stronger one misses, so each round starts from the strength that last worked.
+
+Long readings are expensive, so `human_resort_budget` bounds them (ratings use
+`HUMAN_RESORT_BUDGET`; the CLI takes `--resort-budget N`, 0 for no limit).
+
+Of the 8,644 uniquely solvable puzzles in the puzsq corpus it finishes 8,627 within the
+rating budgets (8,581 without the last resorts; the default finishes 8,317). Without a limit
+it finishes nearly all of the rest, some after twenty minutes. Without deep lookahead it
+finishes 8,497 (the default manages 2,687 without its lookahead). Checked against the unique
+solutions, it never made a wrong deduction.
 
 The solve is kept step by step in `SolveOutcome::steps` (`solve --human --steps` prints it). A
 step is what one pass of one technique decided — shaded cells, loop cells, line segments and
@@ -254,6 +268,11 @@ from 0.502 to 0.393 and the correlation rises from 0.774 to 0.845; agreement wit
 declared star goes from 57.8% to 62.1%, and the correlation with solving time among puzzles
 of the same declared star from 0.356 to 0.570 (v5 first). The ends are more cautious than
 v5: fewer puzzles go unsolved, so fewer are called five stars.
+
+The last resorts share one weight, added afterwards: ninety basic steps. They appear only in
+puzzles that could not be solved before, so no other weight moved. It is the value at which
+the 43 newly solved puzzles sit level with the corrected rating (mean gap 0.41, against 0.64
+when they were scored as unsolved).
 
 ## Using it as a library
 

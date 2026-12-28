@@ -23,6 +23,12 @@ fn options(args: &[String]) -> SolveOptions {
         no_trial: args.iter().any(|a| a == "--no-trial"),
         max_passes: 0,
         human_deep_budget: 0,
+        human_resort_budget: args
+            .iter()
+            .position(|a| a == "--resort-budget")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
     }
 }
 

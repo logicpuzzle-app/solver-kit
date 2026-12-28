@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.27.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.28.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -352,7 +352,7 @@ try {
     // The steps, added up, are the answer: every shaded cell and every line segment exactly once.
     const yjSum = key => yj.raw.steps.flatMap(step => step[key]).map(String).sort();
     for (const key of ["blacks", "hlines", "vlines"]) assert.deepEqual(yjSum(key), yj.raw[key].map(String).sort(), key);
-    assert.ok(yj.raw.steps.every(step => step.kind >= 1 && step.kind <= 23 && step.level >= 1 && step.level <= yj.raw.level &&
+    assert.ok(yj.raw.steps.every(step => step.kind >= 1 && step.kind <= 28 && step.level >= 1 && step.level <= yj.raw.level &&
       step.basic === (step.kind === 1) && step.reasons.every(reason => typeof reason === "string")));
     const stagedYJ = await evaluate(`(async()=>{
       const parts=[];const final=await sdk.solve(${JSON.stringify(samples.yajilin)},{onPartial:r=>parts.push(r)});

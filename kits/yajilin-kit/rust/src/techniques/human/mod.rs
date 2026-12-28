@@ -22,7 +22,8 @@ use crate::solver::{
     STEP_ARTICULATION, STEP_BASIC, STEP_BOTTLENECK, STEP_CHECKERBOARD, STEP_CUT_PARITY,
     STEP_DEEP_TRIAL, STEP_FORBIDDEN, STEP_FORBIDDEN_TRIPLES, STEP_GLOBAL_LOOP, STEP_LINEAR_PARITY,
     STEP_LINE_COUNT, STEP_PARITY_FORBIDDEN, STEP_PARITY_FORBIDDEN_TRIPLES, STEP_PATH_CHOICES,
-    STEP_REGION_PARITY, STEP_ROW_COL, STEP_SHORT_TRIAL, STEP_TWO_CHOICES,
+    STEP_REGION_PARITY, STEP_ROW_COL, STEP_SHORT_TRIAL, STEP_TRIAL_CASES, STEP_TRIAL_FORBIDDEN,
+    STEP_TRIAL_PAIRS, STEP_TWO_CHOICES, STEP_WIDE_ARROW_CHOICES, STEP_WIDE_PATH_CHOICES,
 };
 use crate::status::Status;
 
@@ -161,6 +162,16 @@ fn deduce(
     cache: &mut arrows::PairCache,
     stats: &mut TrialStats,
 ) -> (Status, u8, u8, u8) {
+    deduce_to(a, cache, stats, 7)
+}
+
+// The cascade up to a stage: 6 stops before the case splits.
+fn deduce_to(
+    a: &mut AnswerMethods<'_>,
+    cache: &mut arrows::PairCache,
+    stats: &mut TrialStats,
+    stage: u8,
+) -> (Status, u8, u8, u8) {
     let mut saved = None;
     let pure = deduce_pure(a, true, &mut false, Some(&mut saved));
     if pure.0 != Status::Stopped {
@@ -196,6 +207,9 @@ fn deduce(
         }
         return (status, 6, 4, STEP_PARITY_FORBIDDEN_TRIPLES);
     }
+    if stage < 7 {
+        return (Status::Stopped, 0, 0, 0);
+    }
     let status = cases::two_choices(a);
     if status != Status::Stopped {
         return (status, 7, 4, STEP_TWO_CHOICES);
@@ -217,6 +231,66 @@ fn deduce(
         return (status, 7, 4, STEP_PATH_CHOICES);
     }
     (Status::Stopped, 0, 0, 0)
+}
+
+// What is left when every step above has stalled. Trying these only then keeps every
+// solve the cascade already finished exactly as it was.
+fn last_resort(
+    a: &mut AnswerMethods<'_>,
+    cache: &mut arrows::PairCache,
+    stats: &mut TrialStats,
+    budget: u64,
+) -> (Status, u8) {
+    let graph = graph::Analysis::new(a);
+    let Some(parity) = parity::Parity::new(a, &graph.graph) else {
+        return (Status::Broken, STEP_WIDE_PATH_CHOICES);
+    };
+    cases::set_resort_work(stats.human_resort_work, budget);
+    let mut found = (Status::Stopped, 0);
+    // Each round reads its assumptions with one more layer of the cascade.
+    for (strength, trial) in [
+        (0, 0),
+        (1, STEP_TRIAL_PAIRS),
+        (2, STEP_TRIAL_FORBIDDEN),
+        (3, STEP_TRIAL_CASES),
+    ] {
+        // A weaker reading finds nothing a stronger one misses, so do not repeat the
+        // ones that had already failed when the last step was found.
+        if strength != 0 && strength < stats.human_resort_strength {
+            continue;
+        }
+        found = cases::with_strength(strength, || {
+            let status = cases::wide_arrow_choices(a, cache);
+            if status != Status::Stopped {
+                return (
+                    status,
+                    if strength == 0 {
+                        STEP_WIDE_ARROW_CHOICES
+                    } else {
+                        trial
+                    },
+                );
+            }
+            let status = cases::wide_path_choices(a, &graph.graph, &parity);
+            if status != Status::Stopped || strength == 0 {
+                return (
+                    status,
+                    if strength == 0 {
+                        STEP_WIDE_PATH_CHOICES
+                    } else {
+                        trial
+                    },
+                );
+            }
+            (cases::strong_trial(a, stats), trial)
+        });
+        if found.0 != Status::Stopped {
+            stats.human_resort_strength = strength;
+            break;
+        }
+    }
+    stats.human_resort_work = cases::resort_work();
+    found
 }
 
 fn finish_loop(a: &mut AnswerMethods<'_>) -> Status {
@@ -328,6 +402,21 @@ pub(crate) fn run(
                         stats.level = 5;
                         stats.record_human_step(STEP_DEEP_TRIAL, remaining);
                         pending = Some((STEP_DEEP_TRIAL, 9));
+                    }
+                    if status == Status::Stopped {
+                        let (resort, kind) = last_resort(
+                            &mut a,
+                            &mut cache,
+                            &mut stats,
+                            options.human_resort_budget,
+                        );
+                        status = resort;
+                        if status == Status::Advanced {
+                            stats.human_level = 9;
+                            stats.level = 5;
+                            stats.record_human_step(kind, remaining);
+                            pending = Some((kind, 9));
+                        }
                     }
                 }
             }
