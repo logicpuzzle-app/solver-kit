@@ -54,7 +54,7 @@ common options:
   --no-trial          solve without the lookahead
   --human             enable the human technique cascade and rate with its model
   --deep-budget N     with --human: work allowed for deep lookahead (default 8506, 0 = no limit)
-  --resort-budget N   with --human: work allowed for the last resorts (default 1000, 0 = no limit)
+  --resort-budget N   with --human: work allowed for the last resorts (default 100000, 0 = no limit)
   --steps             with --human: list the solve step by step
   --format F          url|code|text|grid (default grid)
   --out FILE          write to a file instead of stdout

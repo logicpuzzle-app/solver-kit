@@ -208,6 +208,8 @@ export const I18N = {
   "yajilin_fix_white": {"ja": "線が通るマス {n}", "en": "loop cells: {n}"},
   "yajilin_fix_line": {"ja": "線 {n} 本", "en": "line segments: {n}"},
   "yajilin_fix_bar": {"ja": "線なし {n} か所", "en": "segments without a line: {n}"},
+  "news_yajilin_fast_title": {"ja": "ヤジリンの判定が速くなりました。", "en": "Yajilin is checked faster."},
+  "news_yajilin_fast": {"ja": "難易度と解く手順が、前より早く出ます。手筋で解ける問題も少し増えました。", "en": " The difficulty estimate and the step-by-step solution appear sooner, and a few more puzzles are solved by techniques."},
   "news_yajilin_resort_title": {"ja": "ヤジリンで、手筋で解ける問題が増えました。", "en": "Yajilin: more puzzles are solved by techniques."},
   "news_yajilin_resort": {"ja": "これまで手筋では解ききれなかった問題の多くで、難易度と解く手順を出せるようになりました。", "en": " Many puzzles the techniques could not finish now get a difficulty estimate and a step-by-step solution."},
   "news_yajilin_steps": {"ja": "解く手順を 1 手ずつ見られます。", "en": " The solution can be viewed one step at a time."},

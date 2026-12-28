@@ -23,7 +23,7 @@ use crate::solver::{
     STEP_DEEP_TRIAL, STEP_FORBIDDEN, STEP_FORBIDDEN_TRIPLES, STEP_GLOBAL_LOOP, STEP_LINEAR_PARITY,
     STEP_LINE_COUNT, STEP_PARITY_FORBIDDEN, STEP_PARITY_FORBIDDEN_TRIPLES, STEP_PATH_CHOICES,
     STEP_REGION_PARITY, STEP_ROW_COL, STEP_SHORT_TRIAL, STEP_TRIAL_CASES, STEP_TRIAL_FORBIDDEN,
-    STEP_TRIAL_PAIRS, STEP_TWO_CHOICES, STEP_WIDE_ARROW_CHOICES, STEP_WIDE_PATH_CHOICES,
+    STEP_TWO_CHOICES, STEP_WIDE_ARROW_CHOICES, STEP_WIDE_PATH_CHOICES,
 };
 use crate::status::Status;
 
@@ -185,6 +185,7 @@ fn deduce_to(
         return (status, 5, 4, STEP_ARROW_TRIPLES);
     }
     cache.begin_pass();
+    cache.track(a);
     let status = arrows::count_forbidden(a, cache);
     if status != Status::Stopped {
         return (status, 6, 4, STEP_FORBIDDEN);
@@ -246,49 +247,56 @@ fn last_resort(
         return (Status::Broken, STEP_WIDE_PATH_CHOICES);
     };
     cases::set_resort_work(stats.human_resort_work, budget);
+    // The pass that has just stalled left in `cache` what it found out about this
+    // board. Every assumption below starts from a copy of it.
+    cases::set_seed(Some(cache.for_assumptions(a)));
+    cases::begin_resort(a);
     let mut found = (Status::Stopped, 0);
-    // Each round reads its assumptions with one more layer of the cascade.
-    for (strength, trial) in [
-        (0, 0),
-        (1, STEP_TRIAL_PAIRS),
-        (2, STEP_TRIAL_FORBIDDEN),
-        (3, STEP_TRIAL_CASES),
-    ] {
+    // Each round reads its assumptions with one more layer of the cascade. A reading
+    // with only the pairs of arrows added finds too little for what it costs, so the
+    // first long one goes up to the forbidden shapes at once.
+    for (strength, trial) in [(0, 0), (2, STEP_TRIAL_FORBIDDEN), (3, STEP_TRIAL_CASES)] {
         // A weaker reading finds nothing a stronger one misses, so do not repeat the
         // ones that had already failed when the last step was found.
         if strength != 0 && strength < stats.human_resort_strength {
             continue;
         }
         found = cases::with_strength(strength, || {
-            let status = cases::wide_arrow_choices(a, cache);
-            if status != Status::Stopped {
-                return (
-                    status,
-                    if strength == 0 {
+            for round in 0..3 {
+                cases::begin_round(a, round);
+                let status = cases::wide_arrow_choices(a, cache);
+                if status != Status::Stopped {
+                    let kind = if strength == 0 {
                         STEP_WIDE_ARROW_CHOICES
                     } else {
                         trial
-                    },
-                );
-            }
-            let status = cases::wide_path_choices(a, &graph.graph, &parity);
-            if status != Status::Stopped || strength == 0 {
-                return (
-                    status,
-                    if strength == 0 {
+                    };
+                    return (status, kind);
+                }
+                let status = cases::wide_path_choices(a, &graph.graph, &parity);
+                if status != Status::Stopped {
+                    let kind = if strength == 0 {
                         STEP_WIDE_PATH_CHOICES
                     } else {
                         trial
-                    },
-                );
+                    };
+                    return (status, kind);
+                }
+                if strength != 0 {
+                    let status = cases::strong_trial(a, stats);
+                    if status != Status::Stopped {
+                        return (status, trial);
+                    }
+                }
             }
-            (cases::strong_trial(a, stats), trial)
+            (Status::Stopped, trial)
         });
         if found.0 != Status::Stopped {
             stats.human_resort_strength = strength;
             break;
         }
     }
+    cases::set_seed(None);
     stats.human_resort_work = cases::resort_work();
     found
 }
@@ -334,6 +342,7 @@ pub(crate) fn run(
     initial: Option<AnswerModel>,
     options: SolveOptions,
 ) -> SolveOutcome {
+    cases::reset_rounds();
     let mut answer = initial.unwrap_or_default();
     let mut recorder = Recorder::default();
     let mut stats = TrialStats::default();

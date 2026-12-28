@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use crate::ordered::IdMap;
 
 #[derive(Clone, Debug, Default)]
 pub struct UnionFind {
-    pub parents: HashMap<i64, i64>,
+    pub parents: IdMap<i64, i64>,
 }
 
 impl UnionFind {

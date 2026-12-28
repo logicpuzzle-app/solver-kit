@@ -84,7 +84,8 @@ fn steps_replay_to_the_answer() {
             .steps
             .iter()
             .any(|step| step.kind >= STEP_WIDE_ARROW_CHOICES);
-        assert_eq!(resorted, code == HARD, "{code}");
+        // The limit covers every last resort, the wide case splits too.
+        assert_eq!(resorted, code == HARD && finishes, "{code}");
         // Without the last resorts the solve is what it always was.
         assert_eq!(result.stats.human_resort_work == 0, code != HARD, "{code}");
 

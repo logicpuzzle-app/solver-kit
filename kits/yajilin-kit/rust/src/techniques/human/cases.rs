@@ -68,6 +68,8 @@ thread_local! {
     // How much of the cascade an assumption is read with: 0 the plain rules, 1 with pairs
     // of arrows and bottlenecks every pass, 2 up to forbidden shapes, 3 with case splits.
     static STRENGTH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    // Whether the last resorts are running: their work is counted and bounded.
+    static RESORTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // Assumptions inside an assumption are always read with the plain rules.
     static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
@@ -78,6 +80,23 @@ thread_local! {
     static RESORT: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
 }
 
+// What the work of the last resorts is counted in, for a board of a hundred cells or
+// more: one pass of the strong cascade in an assumption, one pass of the plain one (in
+// the wide case splits, and in a case split or a trial of two shaded cells inside an
+// assumption), and one trial of two shaded cells with the basic rules. On a 10x10 board
+// a unit is some tens of microseconds.
+pub(super) const PASS_COST: u64 = 10;
+const PLAIN_PASS_COST: u64 = 4;
+pub(super) const BASIC_TRIAL_COST: u64 = 2;
+
+thread_local! {
+    static SEED: std::cell::RefCell<Option<PairCache>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn set_seed(seed: Option<PairCache>) {
+    SEED.set(seed);
+}
+
 pub(super) fn set_resort_work(used: u64, limit: u64) {
     RESORT.set((used, limit));
 }
@@ -86,14 +105,27 @@ pub(super) fn resort_work() -> u64 {
     RESORT.get().0
 }
 
-fn resort_exhausted() -> bool {
+/// Count work done inside an assumption of the last resorts: `cost` on a board of a
+/// hundred cells or more, less on a smaller one. A pass is slower on a large board, and
+/// so is everything else the solver does there: the limit is a number of passes, so that
+/// the last resorts keep their share of a solve whatever its size.
+pub(super) fn spend_resort_work(a: &AnswerMethods<'_>, cost: u64) {
     let (used, limit) = RESORT.get();
-    STRENGTH.get() != 0 && limit != 0 && used >= limit
+    let cells = (a.board.cell.len() as u64).min(100);
+    RESORT.set((used + (cost * cells / 100).max(1), limit));
 }
 
+fn resort_exhausted() -> bool {
+    let (used, limit) = RESORT.get();
+    RESORTING.get() && limit != 0 && used >= limit
+}
+
+/// Run a round of the last resorts, its assumptions read with `strength`.
 pub(super) fn with_strength<T>(strength: u8, f: impl FnOnce() -> T) -> T {
     let before = STRENGTH.replace(strength);
+    RESORTING.set(true);
     let result = f();
+    RESORTING.set(false);
     STRENGTH.set(before);
     result
 }
@@ -145,20 +177,30 @@ fn extend_branch(board: &Board, branch: Branch, limit: i32) -> Branch {
     methods.black_candidates_vertical = vertical;
     let depth = DEPTH.get();
     let strength = if depth == 0 { STRENGTH.get() } else { 0 };
-    if strength != 0 {
-        let (used, limit) = RESORT.get();
-        RESORT.set((used + 1, limit));
-    }
+
     DEPTH.set(depth + 1);
-    let mut cache = PairCache::default();
+    let mut cache = if strength >= 2 {
+        SEED.with_borrow(|seed| seed.clone()).unwrap_or_default()
+    } else {
+        PairCache::default()
+    };
     let mut scratch = TrialStats::default();
     while passes < limit {
         if methods.answer.has_loop {
             break;
         }
+        // In the last resorts every pass counts, also those of an assumption made
+        // inside another.
+        if RESORTING.get() {
+            let cost = if strength != 0 {
+                PASS_COST
+            } else {
+                PLAIN_PASS_COST
+            };
+            spend_resort_work(&methods, cost);
+        }
         status = match strength {
             0 => deduce_pure(&mut methods, false, &mut g2_used, None).0,
-            1 => deduce_pure(&mut methods, true, &mut g2_used, None).0,
             2 => deduce_to(&mut methods, &mut cache, &mut scratch, 6).0,
             _ => deduce_to(&mut methods, &mut cache, &mut scratch, 7).0,
         };
@@ -324,6 +366,13 @@ fn split_cases(
         let branch = propagate(a, &assumptions, passes);
         if branch.status != Status::Broken {
             surviving.push(branch.model);
+            // Once the alternatives so far share nothing, the rest cannot add to it.
+            if surviving.len() >= 2 {
+                let models: Vec<_> = surviving.iter().collect();
+                if common_decisions(a, &models).is_empty() {
+                    return Status::Stopped;
+                }
+            }
         }
     }
     if surviving.is_empty() {
@@ -347,8 +396,17 @@ fn black_placement_cases(
     a: &mut AnswerMethods<'_>,
     placements: Vec<(Vec<Position>, Vec<Vec<usize>>)>,
     passes: i32,
+    rounds: bool,
 ) -> Status {
     for (cells, choices) in placements {
+        let key = (
+            cells.first().map_or(-1, |&p| to_id(p)),
+            cells.last().map_or(-1, |&p| to_id(p)),
+            cells.len(),
+        );
+        if rounds && !waiting(ITEM_ARROW, key) {
+            continue;
+        }
         let alternatives = choices.into_iter().map(|choice| {
             cells
                 .iter()
@@ -362,6 +420,9 @@ fn black_placement_cases(
         let status = split_cases(a, alternatives, ARROW_CASE_ONE, ARROW_CASE_COMMON, passes);
         if status != Status::Stopped {
             return status;
+        }
+        if rounds {
+            gave_nothing(ITEM_ARROW, key, &cells);
         }
     }
     Status::Stopped
@@ -379,15 +440,20 @@ const WIDE_PATH_CASES: usize = 7;
 const WIDE_CASE_PASSES: i32 = 16;
 
 pub(super) fn arrow_choices(a: &mut AnswerMethods<'_>, cache: &mut PairCache) -> Status {
-    black_placement_cases(a, case_placements(a, cache, CASES), CASE_PASSES)
+    black_placement_cases(a, case_placements(a, cache, CASES), CASE_PASSES, false)
 }
 
 pub(super) fn wide_arrow_choices(a: &mut AnswerMethods<'_>, cache: &mut PairCache) -> Status {
-    black_placement_cases(a, case_placements(a, cache, WIDE_CASES), WIDE_CASE_PASSES)
+    black_placement_cases(
+        a,
+        case_placements(a, cache, WIDE_CASES),
+        WIDE_CASE_PASSES,
+        true,
+    )
 }
 
 pub(super) fn arrow_pair_choices(a: &mut AnswerMethods<'_>, cache: &mut PairCache) -> Status {
-    black_placement_cases(a, case_pair_placements(a, cache), CASE_PASSES)
+    black_placement_cases(a, case_pair_placements(a, cache), CASE_PASSES, false)
 }
 
 fn path_choices_at(
@@ -447,18 +513,26 @@ fn path_choices_with(
     parity: &Parity,
     most: usize,
     passes: i32,
+    rounds: bool,
 ) -> Status {
     for p in positions(a.board) {
+        let key = (to_id(p), -1, 0);
+        if rounds && !waiting(ITEM_PATH, key) {
+            continue;
+        }
         let status = path_choices_at(a, graph, parity, p, most, passes);
         if status != Status::Stopped {
             return status;
+        }
+        if rounds {
+            gave_nothing(ITEM_PATH, key, &[p]);
         }
     }
     Status::Stopped
 }
 
 pub(super) fn path_choices(a: &mut AnswerMethods<'_>, graph: &Graph, parity: &Parity) -> Status {
-    path_choices_with(a, graph, parity, PATH_CASES, CASE_PASSES)
+    path_choices_with(a, graph, parity, PATH_CASES, CASE_PASSES, false)
 }
 
 pub(super) fn wide_path_choices(
@@ -466,7 +540,7 @@ pub(super) fn wide_path_choices(
     graph: &Graph,
     parity: &Parity,
 ) -> Status {
-    path_choices_with(a, graph, parity, WIDE_PATH_CASES, WIDE_CASE_PASSES)
+    path_choices_with(a, graph, parity, WIDE_PATH_CASES, WIDE_CASE_PASSES, true)
 }
 
 fn candidates(a: &AnswerMethods<'_>) -> Vec<Decision> {
@@ -632,11 +706,158 @@ pub(super) fn short_trial(
 
 // The deep assumption again, read with the strength `with_strength` has set. Shorter
 // readings are tried on every candidate before longer ones.
+// The last resorts above the plain one are long, and each deduction they find sends the
+// solver back to them. Starting over from the head of every list each time would read
+// the same assumptions again and again. So they are read in three rounds: first what
+// lies near the cells that have changed since it was last read, then what has not had
+// its turn yet, and only then the rest. The solver is stuck only when every item has
+// given nothing on the board as it stands.
+type Item = (u8, u8, i64, i64, usize);
+const ITEM_ARROW: u8 = 0;
+const ITEM_PATH: u8 = 1;
+const ITEM_SHORT: u8 = 2;
+const ITEM_LONG: u8 = 3;
+
+// How near a change has to be for an item to be read again at once.
+const NEAR: i32 = 3;
+
+#[derive(Default)]
+struct Rounds {
+    // Read, with nothing found, since its turn last came round: when, and where it lies.
+    tried: crate::ordered::IdMap<Item, (u32, [i32; 4])>,
+    // Of those, the ones near a later change.
+    near: crate::ordered::IdSet<Item>,
+    // The assumptions whose short reading ran its full length.
+    reached: crate::ordered::IdSet<Item>,
+    // The board as the last call saw it, and the call at which each cell last changed.
+    seen: Vec<u8>,
+    changed: Vec<u32>,
+    call: u32,
+    round: usize,
+}
+
+thread_local! {
+    static ROUNDS: std::cell::RefCell<Rounds> = std::cell::RefCell::new(Rounds::default());
+}
+
+pub(super) fn reset_rounds() {
+    ROUNDS.with_borrow_mut(|rounds| *rounds = Rounds::default());
+}
+
+/// Note what has changed on the board since the last call of the last resorts.
+pub(super) fn begin_resort(a: &AnswerMethods<'_>) {
+    let now = super::arrows::appearance(a);
+    ROUNDS.with_borrow_mut(|rounds| {
+        rounds.call += 1;
+        if rounds.seen.len() != now.len() {
+            rounds.changed = vec![0; now.len()];
+        } else {
+            for (i, (old, new)) in rounds.seen.iter().zip(&now).enumerate() {
+                if old != new {
+                    rounds.changed[i] = rounds.call;
+                }
+            }
+        }
+        rounds.seen = now;
+    });
+}
+
+/// Round 0 reads the items near a change, round 1 those whose turn has not come yet,
+/// round 2 the rest, so that everything has then been read on this board.
+pub(super) fn begin_round(a: &AnswerMethods<'_>, round: usize) {
+    let strength = STRENGTH.get();
+    let (cols, rows) = (a.board.cols, a.board.rows);
+    let near = NEAR;
+    ROUNDS.with_borrow_mut(|rounds| {
+        rounds.round = round;
+        let Rounds {
+            tried,
+            near: hot,
+            changed,
+            call,
+            ..
+        } = rounds;
+        match round {
+            0 => {
+                hot.clear();
+                for (item, &(stamp, [x0, y0, x1, y1])) in tried.iter() {
+                    if item.0 != strength {
+                        continue;
+                    }
+                    let touched = ((y0 - near).max(0)..=(y1 + near).min(rows - 1)).any(|y| {
+                        ((x0 - near).max(0)..=(x1 + near).min(cols - 1))
+                            .any(|x| changed[(y * cols + x) as usize] > stamp)
+                    });
+                    if touched {
+                        hot.insert(*item);
+                    }
+                }
+            }
+            1 => {}
+            _ => tried.retain(|item, (stamp, _)| item.0 != strength || *stamp == *call),
+        }
+    });
+}
+
+// The strength whose items go round: none outside the last resorts, none inside an
+// assumption.
+fn round_strength() -> Option<u8> {
+    (RESORTING.get() && DEPTH.get() == 0).then(|| STRENGTH.get())
+}
+
+fn waiting(kind: u8, key: (i64, i64, usize)) -> bool {
+    let Some(strength) = round_strength() else {
+        return true;
+    };
+    let item = (strength, kind, key.0, key.1, key.2);
+    ROUNDS.with_borrow(|rounds| match (rounds.round, rounds.tried.get(&item)) {
+        // Read in this call already.
+        (_, Some(&(stamp, _))) if stamp == rounds.call => false,
+        (0, Some(_)) => rounds.near.contains(&item),
+        (0, None) => false,
+        (_, tried) => tried.is_none(),
+    })
+}
+
+fn gave_nothing(kind: u8, key: (i64, i64, usize), cells: &[Position]) {
+    if let Some(strength) = round_strength() {
+        let item = (strength, kind, key.0, key.1, key.2);
+        let area = [
+            cells.iter().map(|p| p.x).min().unwrap_or(0),
+            cells.iter().map(|p| p.y).min().unwrap_or(0),
+            cells.iter().map(|p| p.x).max().unwrap_or(0),
+            cells.iter().map(|p| p.y).max().unwrap_or(0),
+        ];
+        ROUNDS.with_borrow_mut(|rounds| {
+            let call = rounds.call;
+            rounds.tried.insert(item, (call, area));
+        });
+    }
+}
+
+impl Decision {
+    fn key(self) -> (i64, i64, usize) {
+        match self {
+            Self::Cell { p, .. } => (to_id(p), -1, 0),
+            Self::Edge { pair, .. } => (to_id(pair[0]), to_id(pair[1]), 0),
+        }
+    }
+}
+
 pub(super) fn strong_trial(a: &mut AnswerMethods<'_>, stats: &mut TrialStats) -> Status {
     let list = candidates(a);
-    for depth in [8, 100] {
-        let mut active = false;
+    let strength = STRENGTH.get();
+    for (kind, depth) in [(ITEM_SHORT, 8), (ITEM_LONG, 100)] {
         for &decision in &list {
+            let key = decision.key();
+            let short = (strength, ITEM_SHORT, key.0, key.1, key.2);
+            // Only an assumption that ran the full short length can give more.
+            if kind == ITEM_LONG && !ROUNDS.with_borrow(|rounds| rounds.reached.contains(&short)) {
+                continue;
+            }
+            if !waiting(kind, key) {
+                continue;
+            }
             let mut branches = Vec::new();
             for side in [decision, decision.opposite()] {
                 if resort_exhausted() {
@@ -664,10 +885,21 @@ pub(super) fn strong_trial(a: &mut AnswerMethods<'_>, stats: &mut TrialStats) ->
                 stats.max_trial_count = stats.max_trial_count.max(depth);
                 return Status::Advanced;
             }
-            active |= branches.iter().any(|b| b.status == Status::Advanced);
-        }
-        if !active {
-            break;
+            let cells = match decision {
+                Decision::Cell { p, .. } => vec![p],
+                Decision::Edge { pair, .. } => pair.to_vec(),
+            };
+            gave_nothing(kind, key, &cells);
+            if kind == ITEM_SHORT {
+                let full = branches.iter().any(|b| b.status == Status::Advanced);
+                ROUNDS.with_borrow_mut(|rounds| {
+                    if full {
+                        rounds.reached.insert(short);
+                    } else {
+                        rounds.reached.remove(&short);
+                    }
+                });
+            }
         }
     }
     Status::Stopped

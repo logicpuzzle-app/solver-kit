@@ -233,16 +233,25 @@ already finished keeps its steps and its rating.
 
 - Wide case splits: every placement of one arrow's shaded cells (up to 24) or every way
   through one cell (up to 7), each read 16 passes ahead, keeping what holds in all of them.
-- Long readings: case splits and assumptions read with more of the cascade — pairs of arrows
-  and bottlenecks, then forbidden shapes, then case splits inside. A weaker reading finds
-  nothing a stronger one misses, so each round starts from the strength that last worked.
+- Long readings: case splits and assumptions read with more of the cascade — up to the
+  forbidden shapes (with the pairs of arrows and the bottlenecks), then with case splits
+  inside. A weaker reading finds nothing a stronger one misses, so each round starts from
+  the strength that last worked.
 
-Long readings are expensive, so `human_resort_budget` bounds them (ratings use
-`HUMAN_RESORT_BUDGET`; the CLI takes `--resort-budget N`, 0 for no limit).
+Every step the last resorts find sends the solver back to them, so they do not read
+everything again each time: first what lies near a cell that has changed since it was last
+read, then what has not had its turn yet, then the rest, and they give up only when all of
+it has found nothing on the board as it stands. Inside an assumption the table of forbidden
+shapes keeps what it knows about the pairs nothing has changed near.
 
-Of the 8,644 uniquely solvable puzzles in the puzsq corpus it finishes 8,627 within the
+The last resorts are expensive, so `human_resort_budget` bounds their work (ratings use
+`HUMAN_RESORT_BUDGET`; the CLI takes `--resort-budget N`, 0 for no limit). Work is counted
+per pass of the cascade inside an assumption: 10 for a strong pass, 4 for a plain one, 2 for
+a trial of two shaded cells, and proportionally less on boards under a hundred cells.
+
+Of the 8,644 uniquely solvable puzzles in the puzsq corpus it finishes 8,634 within the
 rating budgets (8,581 without the last resorts; the default finishes 8,317). Without a limit
-it finishes nearly all of the rest, some after twenty minutes. Without deep lookahead it
+it finishes nearly all of the rest, some after minutes. Without deep lookahead it
 finishes 8,497 (the default manages 2,687 without its lookahead). Checked against the unique
 solutions, it never made a wrong deduction.
 
@@ -271,8 +280,8 @@ v5: fewer puzzles go unsolved, so fewer are called five stars.
 
 The last resorts share one weight, added afterwards: ninety basic steps. They appear only in
 puzzles that could not be solved before, so no other weight moved. It is the value at which
-the 43 newly solved puzzles sit level with the corrected rating (mean gap 0.41, against 0.64
-when they were scored as unsolved).
+the 43 puzzles newly solved at the time sit level with the corrected rating (mean gap 0.41,
+against 0.64 when they were scored as unsolved; 0.43 against 0.68 over the 70 solved now).
 
 ## Using it as a library
 

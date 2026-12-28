@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::ordered::IdMap;
 
 use crate::answer_model::{AnswerModel, LINE_BLANK, LINE_LINE};
 use crate::board::{to_id, Board};
@@ -16,7 +16,7 @@ pub struct TraceEntry {
 #[derive(Clone, Debug, Default)]
 pub struct Recorder {
     pub entries: Vec<TraceEntry>,
-    pub counts: HashMap<&'static str, i32>,
+    pub counts: IdMap<&'static str, i32>,
 }
 
 impl Recorder {

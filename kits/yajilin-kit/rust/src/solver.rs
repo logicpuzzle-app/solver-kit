@@ -89,8 +89,10 @@ pub const STEP_DEEP_TRIAL: u8 = 23;
 /// no solve the cascade already finished changes.
 pub const STEP_WIDE_ARROW_CHOICES: u8 = 24;
 pub const STEP_WIDE_PATH_CHOICES: u8 = 25;
-/// A wide case split or an assumption, read with more than the plain rules: counting
-/// pairs of arrows and bottlenecks, then forbidden shapes, then case splits inside it.
+/// A wide case split or an assumption, read with more than the plain rules: up to the
+/// forbidden shapes, then with case splits inside it. `STEP_TRIAL_PAIRS`, a reading with
+/// only the pairs of arrows and the bottlenecks added, is no longer tried: it found too
+/// little for what it cost. Its number is kept so that the others stay where they are.
 pub const STEP_TRIAL_PAIRS: u8 = 26;
 pub const STEP_TRIAL_FORBIDDEN: u8 = 27;
 pub const STEP_TRIAL_CASES: u8 = 28;
@@ -103,9 +105,10 @@ pub const HUMAN_DEEP_BUDGET: u64 = 8506;
 
 /// The `human_resort_budget` to rate a puzzle with. The last resorts are what is tried
 /// once everything else has stalled; without a limit they finish nearly every puzzle
-/// the cascade cannot, some after many minutes. This keeps the slowest about as slow
-/// as it was before them.
-pub const HUMAN_RESORT_BUDGET: u64 = 1000;
+/// the cascade cannot, some after many minutes. The work is counted in passes of the
+/// cascade inside their assumptions, weighted by what a pass costs: a few seconds on a
+/// 10x10 board, more on a larger one as with everything else the solver does.
+pub const HUMAN_RESORT_BUDGET: u64 = 100_000;
 
 impl TrialStats {
     /// Count one advancing pass of the human cascade.

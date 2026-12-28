@@ -3,13 +3,13 @@ use super::{basic, finish_loop, playable, positions, undecided, white};
 use crate::answer_methods::AnswerMethods;
 use crate::answer_model::LINE_BAR;
 use crate::board::to_id;
+use crate::ordered::{IdMap, IdSet};
 use crate::position::{add, around, Position, DIRS};
 use crate::reasons::{
     ARROW_COUNT, EDGE_TECHNIQUE, FORBIDDEN_PATTERN, NN_TECHNIQUE, PARITY_LIMIT, SPLIT_FILL,
     WALL_TECHNIQUE,
 };
 use crate::status::Status;
-use std::collections::{HashMap, HashSet};
 use std::{cell::RefCell, rc::Rc};
 
 const LIMIT: usize = 20_000;
@@ -411,11 +411,65 @@ pub(super) fn count(a: &mut AnswerMethods<'_>) -> Status {
 // Negative A3 results belong only to an unchanged state. Proven exclusions
 // remain true as deductions strengthen the state. No trial can invoke
 // another A3 trial: the oracle uses only the basic pass.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct PairCache {
-    pairs: HashMap<(i64, i64), BasicTrial>,
-    parity_pairs: HashMap<(i64, i64), bool>,
+    pairs: IdMap<(i64, i64), (BasicTrial, u32)>,
+    parity_pairs: IdMap<(i64, i64), (bool, u32)>,
     parity_enabled: bool,
+    // Set in the assumptions of the last resorts, which are many and long: there a
+    // trial that found nothing is kept for as long as nothing has changed around its
+    // two cells, instead of being run again on every pass of every assumption.
+    nearby: Option<Nearby>,
+}
+
+// How far around a pair a change is taken to matter. A trial that found nothing may
+// find something once the board has changed farther away than this; keeping the old
+// answer then only misses a deduction, it never makes a wrong one.
+const NEARBY: i32 = 3;
+
+#[derive(Clone)]
+struct Nearby {
+    // What each cell looked like at the last pass: its colour and its two own edges.
+    seen: Vec<u8>,
+    // The latest pass at which anything within NEARBY of the cell changed.
+    changed: Vec<u32>,
+    pass: u32,
+}
+
+pub(super) fn appearance(a: &AnswerMethods<'_>) -> Vec<u8> {
+    let state = |p: Position, d: Position| -> u8 {
+        let q = Position {
+            x: p.x + d.x,
+            y: p.y + d.y,
+        };
+        if !a.board.in_board(q) {
+            return 0;
+        }
+        match a.get_line_state(p, q) {
+            None => 0,
+            Some(state) if state == crate::answer_model::LINE_LINE => 1,
+            Some(_) => 2,
+        }
+    };
+    let mut seen = Vec::with_capacity(a.board.cell.len());
+    for y in 0..a.board.rows {
+        for x in 0..a.board.cols {
+            let p = Position { x, y };
+            let colour = if a.has_black_cell(p) {
+                1
+            } else if super::white(a, p) {
+                2
+            } else {
+                0
+            };
+            seen.push(
+                colour
+                    + 3 * state(p, Position { x: 1, y: 0 })
+                    + 9 * state(p, Position { x: 0, y: 1 }),
+            );
+        }
+    }
+    seen
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -453,9 +507,62 @@ fn basic_black_trial(a: &AnswerMethods<'_>, x: Position, y: Position) -> BasicTr
 
 impl PairCache {
     pub(super) fn begin_pass(&mut self) {
-        self.pairs.retain(|_, result| *result == BasicTrial::Proven);
-        self.parity_pairs.retain(|_, result| *result);
         self.parity_enabled = false;
+        if self.nearby.is_some() {
+            return;
+        }
+        self.pairs
+            .retain(|_, (result, _)| *result == BasicTrial::Proven);
+        self.parity_pairs.retain(|_, (result, _)| *result);
+    }
+
+    /// A copy to start an assumption from: everything known about the board as it
+    /// stands, kept where the assumption changes nothing nearby.
+    pub(super) fn for_assumptions(&self, a: &AnswerMethods<'_>) -> Self {
+        let mut copy = self.clone();
+        copy.nearby = Some(Nearby {
+            seen: appearance(a),
+            changed: vec![0; a.board.cell.len()],
+            pass: 0,
+        });
+        copy
+    }
+
+    /// Note what has changed since the last pass. Only for copies made by
+    /// `for_assumptions`; elsewhere `begin_pass` has already dropped what could change.
+    pub(super) fn track(&mut self, a: &AnswerMethods<'_>) {
+        let Some(nearby) = &mut self.nearby else {
+            return;
+        };
+        let now = appearance(a);
+        nearby.pass += 1;
+        let near = NEARBY;
+        let (cols, rows) = (a.board.cols, a.board.rows);
+        for (i, (old, new)) in nearby.seen.iter().zip(&now).enumerate() {
+            if old == new {
+                continue;
+            }
+            let (x, y) = (i as i32 % cols, i as i32 / cols);
+            for v in (y - near).max(0)..=(y + near).min(rows - 1) {
+                for u in (x - near).max(0)..=(x + near).min(cols - 1) {
+                    nearby.changed[(v * cols + u) as usize] = nearby.pass;
+                }
+            }
+        }
+        nearby.seen = now;
+    }
+
+    // Whether a result found at `pass` still stands for the pair.
+    fn stands(&self, a: &AnswerMethods<'_>, x: Position, y: Position, pass: u32) -> bool {
+        let Some(nearby) = &self.nearby else {
+            return true;
+        };
+        let index = |p: Position| (p.y * a.board.cols + p.x) as usize;
+        nearby.changed[index(x)] <= pass && nearby.changed[index(y)] <= pass
+    }
+
+    fn pass(&self) -> u32 {
+        self.nearby.as_ref().map_or(0, |nearby| nearby.pass)
     }
     fn forbidden_pair(&mut self, a: &AnswerMethods<'_>, x: Position, y: Position) -> bool {
         if (x.x - y.x).abs().max((x.y - y.y).abs()) > 3 || x == y {
@@ -463,18 +570,29 @@ impl PairCache {
         }
         let (i, j) = (to_id(x), to_id(y));
         let key = (i.min(j), i.max(j));
-        let basic = *self
-            .pairs
-            .entry(key)
-            .or_insert_with(|| basic_black_trial(a, x, y));
+        let basic = match self.pairs.get(&key) {
+            Some(&(result, pass)) if result == BasicTrial::Proven || self.stands(a, x, y, pass) => {
+                result
+            }
+            _ => {
+                if self.nearby.is_some() {
+                    super::cases::spend_resort_work(a, super::cases::BASIC_TRIAL_COST);
+                }
+                let result = basic_black_trial(a, x, y);
+                self.pairs.insert(key, (result, self.pass()));
+                result
+            }
+        };
         if basic == BasicTrial::Proven {
             return true;
         }
         if !self.parity_enabled {
             return false;
         }
-        if let Some(&known) = self.parity_pairs.get(&key) {
-            return known;
+        if let Some(&(known, pass)) = self.parity_pairs.get(&key) {
+            if known || self.stands(a, x, y, pass) {
+                return known;
+            }
         }
         // If all three basic passes advanced, the pure cascade follows
         // exactly the same three passes and cannot reach a stronger rule.
@@ -482,7 +600,7 @@ impl PairCache {
             return false;
         }
         let result = super::cases::two_black_contradiction(a, x, y);
-        self.parity_pairs.insert(key, result);
+        self.parity_pairs.insert(key, (result, self.pass()));
         result
     }
 }
@@ -505,7 +623,7 @@ impl std::ops::Deref for ChoiceSet {
 type Choices = Rc<ChoiceSet>;
 #[derive(Default)]
 struct PlacementMemo {
-    choices: HashMap<(usize, Vec<usize>), Option<Choices>>,
+    choices: IdMap<(usize, Vec<usize>), Option<Choices>>,
     weight: usize,
     serial: u64,
 }
@@ -589,7 +707,7 @@ fn count_with_forbidden(
     let cheap = Exclusions::new(a);
     // With one black already fixed the hypothesis is simply X=black, so the
     // same X need only be propagated once regardless of the nearby black Y.
-    let mut tested = HashSet::new();
+    let mut tested = IdSet::default();
     let mut forced = Vec::new();
     for y in a.answer.black_positions() {
         for dy in -3..=3 {
@@ -655,7 +773,7 @@ fn interacting_pairs(a: &AnswerMethods<'_>, arrows: &[Arrow], cheap: &Exclusions
             membership[index(p)].push(i);
         }
     }
-    let mut pairs = HashSet::new();
+    let mut pairs = IdSet::default();
     let mut conflicts = Vec::new();
     // Shared cells must agree even if the two rays have no distinct
     // cross-conflicting candidates.
@@ -716,7 +834,7 @@ struct JointKey {
     incompatible: Vec<bool>,
 }
 thread_local! {
-    static JOINT_MEMO:RefCell<HashMap<JointKey,Option<JointCounts>>>=RefCell::new(HashMap::new());
+    static JOINT_MEMO:RefCell<IdMap<JointKey,Option<JointCounts>>>=RefCell::new(IdMap::default());
 }
 
 fn combine(
@@ -763,7 +881,7 @@ struct BStateKey {
     conflicts: Vec<(i64, i64)>,
 }
 thread_local! {
-    static B_STOPPED:RefCell<HashSet<BStateKey>>=RefCell::new(HashSet::new());
+    static B_STOPPED:RefCell<IdSet<BStateKey>>=RefCell::new(IdSet::default());
 }
 
 fn pair_count(a: &mut AnswerMethods<'_>, mut cache: Option<&mut PairCache>) -> Status {
@@ -790,7 +908,7 @@ fn pair_count(a: &mut AnswerMethods<'_>, mut cache: Option<&mut PairCache>) -> S
                 )
             })
             .collect();
-        let cells: HashSet<_> = arrows
+        let cells: IdSet<_> = arrows
             .iter()
             .flat_map(|(_, cells)| cells.iter().copied())
             .collect();
@@ -1073,7 +1191,7 @@ pub(super) fn count_triples(
         neighbors[i].push(j);
         neighbors[j].push(i);
     }
-    let mut triples = HashSet::new();
+    let mut triples = IdSet::default();
     for (b, adj) in neighbors.iter().enumerate() {
         for (i, &a) in adj.iter().enumerate() {
             for &c in &adj[i + 1..] {
