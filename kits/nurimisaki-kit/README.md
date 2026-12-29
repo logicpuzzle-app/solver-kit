@@ -144,6 +144,17 @@ cargo run --release --offline --example check -- ../testdata/own.tsv
 
 追加手筋で読みの手数が変わるため、標準の難易度式はこのモードでは未調整。`trace --patterns` は `rating` を `null` とし、標準式を当てた参考値を `experimental_rating` に出す。`rate` は従来通り標準手筋を使う。
 
+### 手筋ごとの★（試案）
+
+`tier` は手筋を試す順番。`technique_stars(id)` はその手筋を人が見つける難しさを返す。未設定のIDは `None`。
+
+- ★3 は `hole_two`, `white_bend`, `double_hit`, `number_wall`。
+- ★4 は `unavoidable_hit`, `number_diagonal`, `three_turn`。
+
+`trace --patterns` の `technique_difficulty.stars` は解答手順に実際に採用した設定済みのIDと★の対応表。同じ手筋を何回使っても1項目で、空振りや仮置きの内部だけで使った手筋は含めない。`peak` はその最大値で、対象がなければ `null`。未完解では途中までの手順を対象とする。別解法で回避できる手筋もあるので、問題全体の★に下限を設ける用途には使わない。
+
+Rust では `TechniqueDifficulty::from_trace(&solved, technique_stars)` で同じ結果が得られる。第2引数にIDから `Option<u8>` を返す関数を渡して、再求解せず独自の★を比較できる。1〜5以外は未設定扱い。
+
 ## 仮置き
 
 段階6では未定マスをすべて候補にする。丸に接する数、確定した隣の数の多い順、同じならマス番号順に、黒・白を試す。片方が矛盾した場合は逆の色、両方が生きている場合は共通して確定した色を1手として返す。空振りした候補ごとに仮定と枝で確定したマスを覚え、それらに関係する局所ルールが変わっていない候補を後回しにする。段階6および深さ2・3の走査で使い、後回しの候補も探索量の範囲内で試す。

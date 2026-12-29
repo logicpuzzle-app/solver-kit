@@ -140,6 +140,11 @@ fn run() -> Result<(), String> {
             let mut row = json!({"id":id,"w":p.w(),"h":p.h(),"state":s.state,"tier":s.tier,"steps":s.steps.len(),"summary":features,"rating":puzsq_rating(&features),"ms":elapsed});
             if patterns {
                 row["experimental_rating"] = row["rating"].take();
+                row["technique_difficulty"] =
+                    json!(nurimisaki_kit::TechniqueDifficulty::from_trace(
+                        &s,
+                        nurimisaki_kit::technique_stars
+                    ));
             }
             if steps {
                 row["step_list"] = json!(s.steps);

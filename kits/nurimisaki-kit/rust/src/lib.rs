@@ -1,6 +1,8 @@
 //! Nurimisaki. Cell indices are row-major, starting at zero.
 mod board;
 mod puzsq;
+mod stars;
+pub use stars::{technique_stars, TechniqueDifficulty};
 pub mod puzzlink;
 mod search;
 mod solution;
