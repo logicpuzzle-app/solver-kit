@@ -13,6 +13,7 @@ mod sight_cases;
 mod sight_chain;
 mod sight_overlap;
 mod square;
+pub(crate) mod three_square;
 pub(crate) mod trial;
 mod white_cut;
 pub(crate) mod white_extension;
@@ -265,6 +266,16 @@ const INFO: &[TechniqueInfo] = &[
         "壁沿いに伸びる③は終点から内側へ曲がります。他の出口でも2×2と行き止まりを避けるため同じ白が必要です。",
         "A three running along a wall turns inward at its end. Other exits require the same white cells to avoid squares and dead ends."
     ),
+    info!(
+        three_square, 2, "③の正方形", "Square of threes",
+        "③が4つ作る正方形の2通りに共通する色を取り、片方が消えれば残りを確定します。",
+        "Keep shared marks of the two orientations, or the surviving orientation."
+    ),
+    info!(
+        three_partial, 2, "③が3つの正方形", "Three threes and a cape",
+        "③が3つなら残る岬のすぐ外側が黒です。",
+        "With three threes, block the outward exit of the fourth cape."
+    ),
 ];
 
 pub fn techniques() -> &'static [TechniqueInfo] {
@@ -283,6 +294,7 @@ pub(crate) const LOCAL: &[(usize, Apply)] = &[
     (4, black_exists::apply),
     (hole::INDEX, hole::apply),
     (white_extension::INDEX, white_extension::apply),
+    (three_square::INDEX, three_square::apply),
     (5, sight_cases::apply),
     (6, run_end::apply),
     (7, closed_area::apply),

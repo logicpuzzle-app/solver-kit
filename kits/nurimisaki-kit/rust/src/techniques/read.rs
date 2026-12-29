@@ -8,6 +8,7 @@ pub(crate) enum Rule {
     DeadEnd(usize),
     Square(usize),
     Sight(usize),
+    ThreeSquare(usize),
 }
 
 pub(super) struct Conflict {
@@ -375,6 +376,35 @@ impl<'a, 'p> Reader<'a, 'p> {
                                 Vec::new()
                             },
                         });
+                    }
+                }
+                Rule::ThreeSquare(k) => {
+                    let shape = &g.three_squares[k];
+                    let (side, source) = match shape.excluded(cells) {
+                        [None, None] => continue,
+                        [Some(i), Some(j)] => {
+                            return Err(Conflict {
+                                end: End::Cape,
+                                reasons: shape.capes.into_iter().chain([i, j]).collect(),
+                                place: vec![i, j],
+                            })
+                        }
+                        [Some(i), None] => (1, i),
+                        [None, Some(i)] => (0, i),
+                    };
+                    if force {
+                        for &mark in &shape.sides[side] {
+                            if cells[mark.0] == OPEN {
+                                pending.push(Forced {
+                                    mark,
+                                    reasons: if self.track {
+                                        shape.capes.into_iter().chain([source]).collect()
+                                    } else {
+                                        Vec::new()
+                                    },
+                                });
+                            }
+                        }
                     }
                 }
                 Rule::Sight(a) => {

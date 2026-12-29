@@ -843,7 +843,9 @@ fn extra_patterns_keep_default_ids_and_obey_tier_limits() {
             ("unavoidable_hit", 1),
             ("number_wall", 2),
             ("number_diagonal", 2),
-            ("three_turn", 2)
+            ("three_turn", 2),
+            ("three_square", 2),
+            ("three_partial", 2)
         ]
     );
     let mut clues = vec![nurimisaki_kit::Clue::None; 81];

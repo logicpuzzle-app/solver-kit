@@ -8,6 +8,8 @@ pub fn technique_stars(id: &str) -> Option<u8> {
     match id {
         "hole_two" | "white_bend" | "double_hit" | "number_wall" => Some(3),
         "unavoidable_hit" | "number_diagonal" | "three_turn" => Some(4),
+        "three_square" => Some(5),
+        "three_partial" => Some(4),
         _ => None,
     }
 }

@@ -118,7 +118,12 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
 pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool) -> Solved {
     let total_work = limits.total_work_for(p.len());
     let trial_work = limits.trial_work_for(p.len());
-    let g = Geometry::with_patterns(p, patterns);
+    let mut g = Geometry::with_patterns(p, patterns);
+    let threes = if patterns {
+        techniques::three_square::install(&mut g)
+    } else {
+        Vec::new()
+    };
     let info = if patterns {
         techniques::all_techniques()
     } else {
@@ -141,10 +146,12 @@ pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool) -> Solved 
         limits.max_tier.min(8)
     };
     // These deductions depend only on clues. Resume after the last emitted step.
-    let mut shapes = patterns
-        .then(|| techniques::number_shape::deductions(&g))
-        .into_iter()
-        .flatten();
+    let mut shapes = threes.into_iter().chain(
+        patterns
+            .then(|| techniques::number_shape::deductions(&g))
+            .into_iter()
+            .flatten(),
+    );
     let state = 'solve: loop {
         if !cells.contains(&OPEN) {
             let black: Vec<_> = cells.iter().map(|&c| c == BLACK).collect();

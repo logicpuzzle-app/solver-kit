@@ -81,6 +81,11 @@ impl Hints {
                                 self.changed[k] = self.revision;
                             }
                         }
+                        Rule::ThreeSquare(j) => {
+                            for &(k, _) in g.three_squares[j].sides.iter().flatten() {
+                                self.changed[k] = self.revision;
+                            }
+                        }
                         Rule::Sight(j) => {
                             for &(k, _) in g.rays[j].iter().flatten() {
                                 self.changed[k] = self.revision;
