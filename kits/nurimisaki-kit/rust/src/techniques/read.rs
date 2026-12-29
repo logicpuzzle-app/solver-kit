@@ -51,11 +51,21 @@ pub(crate) fn affected_rules(g: &Geometry<'_>) -> Vec<Vec<Rule>> {
         }
     }
     for (s, square) in g.squares.iter().enumerate() {
-        for &i in square {
+        for (&i, &j) in square.iter().zip(square.iter().rev()) {
             affected[i].push(Rule::Square(s));
+            // A newly white diagonal can close both extensions of the opposite cell.
+            if !g.extensions.is_empty()
+                && g.p.clues()[i] == Clue::None
+                && g.p.clues()[j] == Clue::None
+            {
+                affected[i].push(Rule::DeadEnd(j));
+            }
         }
     }
     for (i, rules) in affected.iter_mut().enumerate() {
+        if !g.extensions.is_empty() {
+            rules.sort_unstable();
+        }
         rules.extend(g.rays_at[i].iter().copied().map(Rule::Sight));
     }
     affected
@@ -78,12 +88,57 @@ impl<'a, 'p> Reader<'a, 'p> {
                     .flatten()
                     .filter(|&j| base[j] != BLACK)
                     .count();
+                if let Some(corners) = g.extensions.get(i) {
+                    for c in corners {
+                        let mut free = c
+                            .outside
+                            .into_iter()
+                            .flatten()
+                            .filter(|&k| base[k] != BLACK);
+                        match (free.next(), free.next()) {
+                            (None, _) if base[i] == OPEN => {
+                                initial[c.diagonal][WHITE as usize] = true
+                            }
+                            (Some(k), None) if base[i] == OPEN && base[c.diagonal] == WHITE => {
+                                initial[k][BLACK as usize] = true
+                            }
+                            _ => {}
+                        }
+                        if g.p.clues()[c.diagonal] != Clue::None {
+                            if base[i] == WHITE {
+                                for k in c.outside.into_iter().flatten() {
+                                    initial[k][BLACK as usize] = true;
+                                }
+                            } else if c.outside.iter().any(|k| k.is_none_or(|j| base[j] == BLACK)) {
+                                initial[i][WHITE as usize] = true;
+                            }
+                        }
+                    }
+                }
                 if base[i] == OPEN && possible <= 2 {
                     initial[i][WHITE as usize] = true;
                 }
                 if possible <= if base[i] == WHITE { 3 } else { 2 } {
                     for j in g.neighbours[i].into_iter().flatten() {
                         initial[j][BLACK as usize] = true;
+                    }
+                }
+            }
+            // An open endpoint with three possible exits normally does not
+            // react to one black mark. It can still close a width-two pocket.
+            for (i, holes) in g.holes.iter().enumerate() {
+                if base[i] != OPEN {
+                    continue;
+                }
+                for hole in holes {
+                    if i >= hole.other || base[hole.other] != OPEN {
+                        continue;
+                    }
+                    let mut missing = hole.sides().filter(|&k| base[k] != BLACK);
+                    if let (Some(k), None) = (missing.next(), missing.next()) {
+                        if base[k] == OPEN {
+                            initial[k][BLACK as usize] = true;
+                        }
                     }
                 }
             }
@@ -223,6 +278,43 @@ impl<'a, 'p> Reader<'a, 'p> {
                     }
                     if !force {
                         continue;
+                    }
+                    if !g.holes.is_empty() && cells[i] == OPEN && must_connect && possible == 2 {
+                        for h in &g.holes[i] {
+                            if h.closed(cells) {
+                                for k in [i, h.other] {
+                                    let mut reasons = Vec::new();
+                                    if self.track {
+                                        reasons.extend(h.sides());
+                                        if g.circles.is_empty() {
+                                            reasons.extend(witness);
+                                        }
+                                    }
+                                    pending.push(Forced {
+                                        mark: (k, BLACK),
+                                        reasons,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    if !g.extensions.is_empty()
+                        && (possible <= 2 || (cells[i] == WHITE && possible == 3))
+                    {
+                        for corner in &g.extensions[i] {
+                            if let Some((_, marks)) = corner.deduction(cells, i) {
+                                for k in marks.into_iter().flatten() {
+                                    pending.push(Forced {
+                                        mark: (k, BLACK),
+                                        reasons: if self.track {
+                                            corner.reasons(cells, i)
+                                        } else {
+                                            vec![]
+                                        },
+                                    });
+                                }
+                            }
+                        }
                     }
                     if cells[i] == OPEN && invalid {
                         pending.push(Forced {

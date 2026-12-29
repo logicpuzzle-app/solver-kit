@@ -35,7 +35,7 @@
 - `solve(&puzzle, &Limits::default())` で手順を返す。状態は `Solved`、`Stuck`、`Broken`（JSON では小文字）。丸は初期状態で白になっている。手順の各手は新しいマスを1つ以上決める。
 - `techniques()` で手筋の ID、段階、日英の名称と説明を取得する。
 - `summary(&puzzle, &solved)` で状態、段階、手数、手筋別の手数・確定マス数（`techniques()` 順）、段階別の手数（段階1〜8）、読みの段数別の手数（1〜3段）、岬のペアを仮定にした手数、仮置きの回数、使った仮定の最大深さ、場合分けの手数と最大の葉数、探索量、盤面の寸法と丸の数、最初に段階1までで決まったマス数（丸を含む）を取得する。
-- `puzsq_rating(&summary)` は、パズルスクエアの申告難易度に合わせた難易度（1.00〜5.99。★n が n.00〜n.99）を返す。手筋で解ききれなかった盤面にも値を返す。`DIFFICULTY_VERSION` は 1。
+- `puzsq_rating(&summary)` は、パズルスクエアの申告難易度に合わせた難易度（1.00〜5.99。★n が n.00〜n.99）を返す。手筋で解ききれなかった盤面にも値を返す。`DIFFICULTY_VERSION` は 2。
 
 ```sh
 cd kits/nurimisaki-kit/rust
@@ -121,6 +121,28 @@ cargo run --release --offline --example check -- ../testdata/own.tsv
 `Summary.read_rounds` は1・2・3段の読みの手数。岬のペアも段数に応じて数える。 `Summary.tier_counts` は `[usize; 8]`。 `Summary.max_depth` は仮置きと場合分けで使った最大深さ（`u32`）、該当する手がなければ0。 `Summary.case_splits`（`usize`）は場合分けの手数、`Summary.max_cases`（`u32`）は1手の最大の葉数。 `Summary.pair_reads` は岬のペアを仮定にした手数（`cape_pair` と、`short_read` のうち岬のペアのもの）。
 
 小区画は2×3から4×4の長方形で未定9マス以下。周囲の2×2、岬の条件と、関係する丸の見通しを調べる。見通しの組も、単純な色の衝突に加えて周囲の2×2と岬の条件を検査する。
+
+## 追加の局所手筋（試験用）
+
+標準の22種に次の7種を加えるには、Rust では `patterns::solve`、手順の集計と一覧にはそれぞれ `patterns::summary`、`patterns::techniques` を使う。追加分の集計位置は標準の22種の後ろ。CLI では `show` と `trace` でのみ選べる。
+
+```sh
+./target/release/nurimisaki trace ../testdata/own.tsv --patterns --steps
+```
+
+| 段階 | ID | 判断の根拠 |
+|---|---|---|
+| 1 | `hole_two` | 幅2の穴で白が行き止まりになるのを防ぐ |
+| 1 | `white_bend` | 白が伸びる2方向と対角の白が白い2×2を作る |
+| 1 | `double_hit` | 白が伸びる2方向が同じ岬に当たる |
+| 1 | `unavoidable_hit` | 確定白が対角の岬に必ず当たるので他の出口を閉じる |
+| 2 | `number_wall` | ③以上と壁の間が1〜2マスの配置。④以上では追加の白も決まる |
+| 2 | `number_diagonal` | 3×3の対角に③以上があり、中央に岬がない配置 |
+| 2 | `three_turn` | 壁際の③から伸びる白の曲がり先 |
+
+段階1の追加手筋は仮置き中にも調べる。段階2の追加手筋は最初から決まっている数字と壁の配置を使い、結果を以降の仮置きに引き継ぐ。
+
+追加手筋で読みの手数が変わるため、標準の難易度式はこのモードでは未調整。`trace --patterns` は `rating` を `null` とし、標準式を当てた参考値を `experimental_rating` に出す。`rate` は従来通り標準手筋を使う。
 
 ## 仮置き
 

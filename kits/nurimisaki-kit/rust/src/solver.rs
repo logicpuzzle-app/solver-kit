@@ -112,9 +112,18 @@ impl Limits {
 }
 
 pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
+    solve_impl(p, limits, false)
+}
+
+pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool) -> Solved {
     let total_work = limits.total_work_for(p.len());
     let trial_work = limits.trial_work_for(p.len());
-    let g = Geometry::new(p);
+    let g = Geometry::with_patterns(p, patterns);
+    let info = if patterns {
+        techniques::all_techniques()
+    } else {
+        techniques::techniques()
+    };
     let mut cells = vec![OPEN; p.len()];
     for &i in &g.circles {
         cells[i] = WHITE;
@@ -131,6 +140,11 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
     } else {
         limits.max_tier.min(8)
     };
+    // These deductions depend only on clues. Resume after the last emitted step.
+    let mut shapes = patterns
+        .then(|| techniques::number_shape::deductions(&g))
+        .into_iter()
+        .flatten();
     let state = 'solve: loop {
         if !cells.contains(&OPEN) {
             let black: Vec<_> = cells.iter().map(|&c| c == BLACK).collect();
@@ -143,10 +157,25 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
         if tier > max_tier {
             break State::Stuck;
         }
+        if tier == 2 {
+            for (index, marks, focus) in shapes.by_ref() {
+                let mut ctx = Context::new(&mut cells, index);
+                if ctx.emit(&marks, &focus).is_err() {
+                    break 'solve State::Broken;
+                }
+                if let Some(step) = ctx.step {
+                    highest = highest.max(tier);
+                    cache.update(&step, steps.len() + 2);
+                    steps.push(step);
+                    tier = 1;
+                    continue 'solve;
+                }
+            }
+        }
         if tier <= 5 {
             for &(index, apply) in LOCAL
                 .iter()
-                .filter(|(i, _)| techniques::techniques()[*i].tier == tier)
+                .filter(|(i, _)| info.get(*i).is_some_and(|t| t.tier == tier))
             {
                 let mut ctx = Context::new(&mut cells, index);
                 ctx.cache = Some(&mut cache);
@@ -275,7 +304,14 @@ pub struct Summary {
 }
 
 pub fn summary(p: &Puzzle, solved: &Solved) -> Summary {
-    let info = techniques::techniques();
+    summarize(p, solved, techniques::techniques())
+}
+
+pub(crate) fn summarize(
+    p: &Puzzle,
+    solved: &Solved,
+    info: &[techniques::TechniqueInfo],
+) -> Summary {
     let mut result = Summary {
         state: solved.state,
         tier: solved.tier,
@@ -306,7 +342,13 @@ pub fn summary(p: &Puzzle, solved: &Solved) -> Summary {
     result.tier1_cells = result.circles;
     let mut initial = true;
     for step in &solved.steps {
-        let i = info.iter().position(|t| t.id == step.technique).unwrap();
+        let all = techniques::all_techniques();
+        let i = all.iter().position(|t| t.id == step.technique).unwrap();
+        // A caller may also pass a trace from patterns::solve to summary.
+        if i >= result.technique_counts.len() {
+            result.technique_counts.resize(all.len(), 0);
+            result.technique_cells.resize(all.len(), 0);
+        }
         result.technique_counts[i] += 1;
         let n = step.black.len() + step.white.len();
         result.technique_cells[i] += n;

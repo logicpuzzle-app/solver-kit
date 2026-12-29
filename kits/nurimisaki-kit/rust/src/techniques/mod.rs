@@ -2,8 +2,10 @@ mod area_square;
 mod black_exists;
 mod cape_exit;
 mod closed_area;
+pub(crate) mod hole;
 mod local_cases;
 mod not_cape;
+pub(crate) mod number_shape;
 pub(crate) mod read;
 mod run_end;
 mod sight;
@@ -13,6 +15,7 @@ mod sight_overlap;
 mod square;
 pub(crate) mod trial;
 mod white_cut;
+pub(crate) mod white_extension;
 
 use crate::{board::Geometry, solver::Step, Clue};
 
@@ -224,9 +227,51 @@ const INFO: &[TechniqueInfo] = &[
         "仮定した色から場合分けを繰り返し、すべての場合が矛盾するため反対の色に決まります。",
         "Split into cases under an assumption. If every case contradicts the rules, the opposite colour is forced."
     ),
+    info!(
+        hole_two,
+        1,
+        "幅2の穴埋め",
+        "Two-cell pocket",
+        "丸のない幅2の穴に白が入ると、行き止まりを避けるために白の2×2ができます。穴を2マスとも黒にします。",
+        "Either white cell would force both cells and both exits white, making a white 2×2. Fill the pocket black."
+    ),
+    info!(
+        white_bend, 1, "白の伸び先と白四角", "Forced white square",
+        "ここが白なら両側に伸びて対角の白と白い2×2を作るため、黒にします。",
+        "Both exits would be white and complete a white square. Mark the cell black."
+    ),
+    info!(
+        double_hit, 1, "岬への二重の当たり", "Two forced cape exits",
+        "ここが白なら両側に伸びて対角の岬に2方向から当たるため、黒にします。",
+        "Both exits would touch the same cape. Mark the cell black."
+    ),
+    info!(
+        unavoidable_hit, 1, "岬に必ず当たる白", "Unavoidable cape contact",
+        "この白は対角の岬の隣を避けて2方向には伸びられません。岬の出口を両者に共通する隣に絞り、それ以外を黒にします。",
+        "This white cell needs two exits. At least one touches the cape, ruling out all non-shared cape exits."
+    ),
+    info!(
+        number_wall, 2, "数字と壁の距離", "Number near a wall",
+        "壁との間が1マスなら③以上で壁沿いに黒が3つ並びます。間が2マスなら正面が白で、④以上では壁沿いに左右にも伸びます。",
+        "With one intervening cell, a clue of at least three forces three blacks on the wall. With two, the facing cell is white and extends both ways for four or more."
+    ),
+    info!(
+        number_diagonal, 2, "対角の③以上", "Diagonal numbers",
+        "3×3の対角に③以上があると、残りの角を黒にすれば中央から反対側へ白の2×2ができます。",
+        "With clues of at least three on opposite corners of a 3×3, black at either other corner forces a white square."
+    ),
+    info!(
+        three_turn, 2, "壁際の③の曲がり先", "Turn beside a three",
+        "壁沿いに伸びる③は終点から内側へ曲がります。他の出口でも2×2と行き止まりを避けるため同じ白が必要です。",
+        "A three running along a wall turns inward at its end. Other exits require the same white cells to avoid squares and dead ends."
+    ),
 ];
 
 pub fn techniques() -> &'static [TechniqueInfo] {
+    &INFO[..hole::INDEX]
+}
+
+pub(crate) fn all_techniques() -> &'static [TechniqueInfo] {
     INFO
 }
 
@@ -236,6 +281,8 @@ pub(crate) const LOCAL: &[(usize, Apply)] = &[
     (2, not_cape::apply),
     (3, sight::apply),
     (4, black_exists::apply),
+    (hole::INDEX, hole::apply),
+    (white_extension::INDEX, white_extension::apply),
     (5, sight_cases::apply),
     (6, run_end::apply),
     (7, closed_area::apply),

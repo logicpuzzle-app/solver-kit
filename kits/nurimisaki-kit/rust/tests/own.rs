@@ -91,6 +91,9 @@ fn own_puzzles() {
                 "{id}"
             );
         }
+        let extra = nurimisaki_kit::patterns::solve(&puzzle, &Limits::default());
+        assert_eq!(extra.state, State::Solved, "{id}");
+        verify(&puzzle, &extra, &answer);
         let s = solve(&puzzle, &Limits::default());
         assert_eq!(s.state, State::Solved, "{id}");
         verify(&puzzle, &s, &answer);
@@ -189,6 +192,9 @@ fn own_hard_puzzles() {
             expected,
             "{id}"
         );
+        let extra = nurimisaki_kit::patterns::solve(&puzzle, &Limits::default());
+        assert_eq!(extra.state, State::Solved, "{id}");
+        verify(&puzzle, &extra, &answer);
         let s = solve(&puzzle, &Limits::default());
         assert_eq!(s.state, State::Solved, "{id}");
         assert!(s.tier >= 3, "{id}");
@@ -817,4 +823,48 @@ fn technique_order_and_read_json() {
     assert_eq!(json["assumed"], serde_json::json!([[2, true], [10, true]]));
     assert_eq!(json["end"], "dead_end");
     assert_eq!(json["pivot"], 9);
+}
+
+#[test]
+fn extra_patterns_keep_default_ids_and_obey_tier_limits() {
+    use nurimisaki_kit::{patterns, techniques};
+    let info = patterns::techniques();
+    assert!(techniques()
+        .iter()
+        .map(|t| (t.id, t.tier))
+        .eq(info[..22].iter().map(|t| (t.id, t.tier))));
+    let extra: Vec<_> = info[22..].iter().map(|t| (t.id, t.tier)).collect();
+    assert_eq!(
+        extra,
+        [
+            ("hole_two", 1),
+            ("white_bend", 1),
+            ("double_hit", 1),
+            ("unavoidable_hit", 1),
+            ("number_wall", 2),
+            ("number_diagonal", 2),
+            ("three_turn", 2)
+        ]
+    );
+    let mut clues = vec![nurimisaki_kit::Clue::None; 81];
+    clues[22] = nurimisaki_kit::Clue::Number(3);
+    let p = Puzzle::new(9, 9, clues).unwrap();
+    for max_tier in [1, 2] {
+        let result = patterns::solve(
+            &p,
+            &Limits {
+                max_tier,
+                ..Limits::default()
+            },
+        );
+        assert!(result.steps.iter().all(|s| s.tier <= max_tier));
+        assert_eq!(
+            result.steps.iter().any(|s| s.technique == "number_wall"),
+            max_tier == 2
+        );
+        assert_eq!(
+            patterns::summary(&p, &result).technique_counts.len(),
+            info.len()
+        );
+    }
 }
