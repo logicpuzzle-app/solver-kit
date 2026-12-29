@@ -845,7 +845,13 @@ fn extra_patterns_keep_default_ids_and_obey_tier_limits() {
             ("number_diagonal", 2),
             ("three_turn", 2),
             ("three_square", 2),
-            ("three_partial", 2)
+            ("three_partial", 2),
+            ("corner_capes", 2),
+            ("corner_inset", 2),
+            ("corner_pair", 2),
+            ("corner_wall", 2),
+            ("corner_near", 2),
+            ("corner_diagonal", 2)
         ]
     );
     let mut clues = vec![nurimisaki_kit::Clue::None; 81];

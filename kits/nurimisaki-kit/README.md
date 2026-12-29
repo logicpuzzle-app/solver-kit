@@ -124,7 +124,7 @@ cargo run --release --offline --example check -- ../testdata/own.tsv
 
 ## 追加の局所手筋（試験用）
 
-標準の22種に次の9種を加えるには、Rust では `patterns::solve`、手順の集計と一覧にはそれぞれ `patterns::summary`、`patterns::techniques` を使う。追加分の集計位置は標準の22種の後ろ。CLI では `show` と `trace` でのみ選べる。
+標準の22種に次の15種を加えるには、Rust では `patterns::solve`、手順の集計と一覧にはそれぞれ `patterns::summary`、`patterns::techniques` を使う。追加分の集計位置は標準の22種の後ろ。CLI では `show` と `trace` でのみ選べる。
 
 ```sh
 ./target/release/nurimisaki trace ../testdata/own.tsv --patterns --steps
@@ -141,6 +141,11 @@ cargo run --release --offline --example check -- ../testdata/own.tsv
 | 2 | `three_turn` | 壁際の③から伸びる白の曲がり先 |
 | 2 | `three_square` | 6×6で③が正方形の4頂点にあるときの二択（★5） |
 | 2 | `three_partial` | 同じ配置で③が3つなら残る岬の外側が黒（★4案） |
+| 2 | `corner_wall`, `corner_near` | 角をA1としたC1またはB3の岬（★3案） |
+| 2 | `corner_inset`, `corner_pair` | B4の岬、またはD1とB2の岬（★4案） |
+| 2 | `corner_diagonal`, `corner_capes` | A1とC3、またはD1・E3・C4・A5の岬（★4案） |
+
+角の配置は回転・反転も調べる。指定位置以外にも岬があれば、各手筋に必要な通常マスを確認してから適用する。
 
 正方形は6×6の D1・F4・C6・A3 または左右反転で、中央4×4に岬がない場合に限る。4つとも③なら上の③から下または左に伸びる（反転時は下または右）。共通する色を取り、以降は仮置き中も片方が消えれば残る向きに絞る。単に③以上が対角に2つある `number_diagonal` とは別に集計する。
 

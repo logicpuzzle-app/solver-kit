@@ -2,6 +2,7 @@ mod area_square;
 mod black_exists;
 mod cape_exit;
 mod closed_area;
+pub(crate) mod corner_capes;
 pub(crate) mod hole;
 mod local_cases;
 mod not_cape;
@@ -275,6 +276,36 @@ const INFO: &[TechniqueInfo] = &[
         three_partial, 2, "③が3つの正方形", "Three threes and a cape",
         "③が3つなら残る岬のすぐ外側が黒です。",
         "With three threes, block the outward exit of the fourth cape."
+    ),
+    info!(
+        corner_capes, 2, "角の4岬", "Four capes around a corner",
+        "4つの岬が角の白の通り道を制限します。白の分断と行き止まり、同色の2×2を避けると黒3マスと白2マスが決まります。",
+        "Four capes restrict the paths out of the corner. Connectivity, degrees and the square rule force three black and two white cells."
+    ),
+    info!(
+        corner_inset, 2, "角の内側の岬", "Inset cape near a corner",
+        "角側の2方向を閉じると、行き止まりを避けた結果、角に黒の2×2ができます。外側の2方向を黒にします。",
+        "Closing both exits toward the corner forces a black square. Block the exits away from the corner."
+    ),
+    info!(
+        corner_pair, 2, "角を囲む2岬", "Two capes enclosing a corner",
+        "壁側に出ると2つの岬が角の白を分断します。隣の辺にも近くに岬があれば、その方向も閉じます。",
+        "An exit toward the wall traps white cells between the two capes. A nearby cape on the other wall can block a second exit."
+    ),
+    info!(
+        corner_wall, 2, "角から2マスの壁際の岬", "Wall cape two cells from a corner",
+        "壁沿いに角から離れると、角の行き止まりを避けられず同色の2×2ができます。",
+        "Following the wall away from the corner forces a monochromatic square."
+    ),
+    info!(
+        corner_near, 2, "角近くの内側の岬", "Inset cape one step from the corner square",
+        "角側の2方向を閉じると角に同色の2×2ができるため、外側の出口を閉じます。",
+        "Closing both exits toward the corner forces a monochromatic square. Block the outward exits."
+    ),
+    info!(
+        corner_diagonal, 2, "角から対角の2岬", "Diagonal capes at a corner",
+        "角の岬の出口がどちらでも、対角の岬は角側にしか出られません。",
+        "Either exit of the corner cape forces the diagonal cape to point toward the corner."
     ),
 ];
 

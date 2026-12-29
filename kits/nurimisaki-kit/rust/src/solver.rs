@@ -148,7 +148,10 @@ pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool) -> Solved 
     // These deductions depend only on clues. Resume after the last emitted step.
     let mut shapes = threes.into_iter().chain(
         patterns
-            .then(|| techniques::number_shape::deductions(&g))
+            .then(|| {
+                techniques::number_shape::deductions(&g)
+                    .chain(techniques::corner_capes::deductions(&g))
+            })
             .into_iter()
             .flatten(),
     );
