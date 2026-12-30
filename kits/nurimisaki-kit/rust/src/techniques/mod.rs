@@ -312,6 +312,10 @@ const INFO: &[TechniqueInfo] = &[
     "白地をつなぐために、この隙間を通ります。","This gap is required to connect the white regions."),
     info!(diagonal_gate, 5, "斜めの必須ゲート", "Required diagonal gate",
     "斜めの隙間を通る向きに共通する色を決めます。","Use marks common to all crossings of this diagonal gap."),
+    info!(gate_escape,8,"行き止まりの隣室","Exits near a dead end",
+    "行き止まりに接する部屋から出る経路に共通する色を決めます。","Keep colours shared by every possible exit near a dead end."),
+    info!(gate_route,8,"必須部屋の接続","Connecting required rooms",
+    "必須部屋をつなぐ経路に共通する色を決めます。","Keep colours shared by routes connecting the required rooms."),
 ];
 
 pub fn techniques() -> &'static [TechniqueInfo] {

@@ -92,7 +92,7 @@ impl Limits {
         }
     }
 
-    fn trial_work_for(&self, cells: usize) -> u64 {
+    pub(crate) fn trial_work_for(&self, cells: usize) -> u64 {
         if cells <= 400 {
             self.small_trial_work
                 .map_or(self.trial_work, |cap| cap.min(self.trial_work))
@@ -101,7 +101,7 @@ impl Limits {
         }
     }
 
-    fn total_work_for(&self, cells: usize) -> u64 {
+    pub(crate) fn total_work_for(&self, cells: usize) -> u64 {
         if cells > 400 {
             self.large_total_work
                 .map_or(self.total_work, |cap| cap.min(self.total_work))
@@ -122,6 +122,15 @@ fn gate_first(steps: &[Step]) -> bool {
 }
 
 pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool, gates: bool) -> Solved {
+    solve_from(p, limits, patterns, gates, vec![OPEN; p.len()])
+}
+pub(crate) fn solve_from(
+    p: &Puzzle,
+    limits: &Limits,
+    patterns: bool,
+    gates: bool,
+    mut cells: Vec<u8>,
+) -> Solved {
     let total_work = limits.total_work_for(p.len());
     let trial_work = limits.trial_work_for(p.len());
     let mut g = Geometry::with_patterns(p, patterns);
@@ -135,7 +144,6 @@ pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool, gates: boo
     } else {
         techniques::techniques()
     };
-    let mut cells = vec![OPEN; p.len()];
     for &i in &g.circles {
         cells[i] = WHITE;
     }
@@ -394,8 +402,13 @@ pub(crate) fn summarize(
         let i = all.iter().position(|t| t.id == step.technique).unwrap();
         // A caller may also pass a trace from patterns::solve to summary.
         if i >= result.technique_counts.len() {
-            result.technique_counts.resize(all.len(), 0);
-            result.technique_cells.resize(all.len(), 0);
+            let width = if i < techniques::gates::INDEX + 2 {
+                techniques::gates::INDEX + 2
+            } else {
+                all.len()
+            };
+            result.technique_counts.resize(width, 0);
+            result.technique_cells.resize(width, 0);
         }
         result.technique_counts[i] += 1;
         let n = step.black.len() + step.white.len();
@@ -408,7 +421,7 @@ pub(crate) fn summarize(
         result.max_depth = result.max_depth.max(step.depth.unwrap_or(0));
         result.trials += usize::from(step.tier == 6);
         result.nested_trials += usize::from(step.tier == 7);
-        result.case_splits += usize::from(step.tier == 8);
+        result.case_splits += usize::from(step.technique == "case_split");
         result.max_cases = result.max_cases.max(step.cases.unwrap_or(0));
         result.max_step_work = result.max_step_work.max(step.work);
         initial &= step.tier == 1;

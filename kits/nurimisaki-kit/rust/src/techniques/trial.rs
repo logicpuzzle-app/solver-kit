@@ -12,7 +12,7 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
-    fn charge(&mut self, amount: u64) -> bool {
+    pub(super) fn charge(&mut self, amount: u64) -> bool {
         if amount > self.limit - self.used {
             self.used = self.limit;
             return false;
@@ -1219,6 +1219,96 @@ fn ring_preserves_white_connectivity_and_cuts() {
             }
             (Ok(None), Ok(None)) | (Err(_), Err(_)) => {}
             _ => panic!("ring changed white connectivity"),
+        }
+    }
+}
+
+// The caller discards the entire pending deduction when the budget runs out.
+pub(super) fn gate_probe(
+    g: &Geometry<'_>,
+    cells: &[u8],
+    seeds: &[Mark],
+    budget: &mut Budget,
+) -> Option<Vec<u8>> {
+    let mut out = cells.to_vec();
+    for &(i, c) in seeds {
+        if out[i] == c {
+            continue;
+        }
+        if out[i] != OPEN {
+            return None;
+        }
+        if budget.used == budget.limit {
+            break;
+        }
+        let b = branch(
+            g,
+            &Reader::new(g, &out).without_history(),
+            &out,
+            (i, c),
+            budget,
+            (Mode { depth: 1, cap: 0 }, None),
+            None,
+        );
+        if b.conflict.is_some() {
+            return None;
+        }
+        out = b.cells;
+    }
+    Some(out)
+}
+
+// Test both colours against the same base. Rebuild the reader after progress.
+pub(super) fn gate_singles(
+    g: &Geometry<'_>,
+    mut cells: Vec<u8>,
+    budget: &mut Budget,
+) -> Option<Vec<u8>> {
+    loop {
+        let mut progress = false;
+        let mut base = Vec::new();
+        let mut reader = None;
+        for i in 0..cells.len() {
+            if cells[i] != OPEN {
+                continue;
+            }
+            if reader.is_none() {
+                base.clone_from(&cells);
+                reader = Some(Reader::new(g, &base).without_history());
+            }
+            let [a, b] = [WHITE, BLACK].map(|c| {
+                let r = branch(
+                    g,
+                    reader.as_ref().unwrap(),
+                    &cells,
+                    (i, c),
+                    budget,
+                    (Mode { depth: 1, cap: 0 }, None),
+                    None,
+                );
+                r.conflict.is_none().then_some(r.cells)
+            });
+            if budget.used == budget.limit {
+                return None;
+            }
+            match (a, b) {
+                (None, None) => return None,
+                (Some(x), None) | (None, Some(x)) => cells = x,
+                (Some(x), Some(y)) => {
+                    for j in 0..cells.len() {
+                        if x[j] == y[j] {
+                            cells[j] = x[j];
+                        }
+                    }
+                }
+            }
+            if cells != base {
+                progress = true;
+                reader = None;
+            }
+        }
+        if !progress {
+            return Some(cells);
         }
     }
 }

@@ -4,7 +4,7 @@
 //! a known white or a complete ordinary 2x2 must be reached. If removing
 //! all crossings of one gap separates required rooms, every solution uses
 //! that gap. Only marks common to all its possible crossings are forced.
-//! No branch propagation or route enumeration.
+//! An explicit extra budget enables the separate escape and route passes.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +32,14 @@ struct Route {
     ends: [usize; 2],
     marks: Vec<Mark>,
 }
+pub(crate) mod escape;
+mod routes;
+#[derive(Default)]
+struct Details {
+    internal: Vec<(usize, usize)>,
+    ports: Vec<[usize; 2]>,
+    core: Vec<Vec<usize>>,
+}
 struct Map {
     routes: Vec<Route>,
     terminals: Vec<usize>,
@@ -39,6 +47,10 @@ struct Map {
 }
 
 fn build(g: &Geometry<'_>, cells: &[u8]) -> Map {
+    build_map(g, cells, None)
+}
+
+fn build_map(g: &Geometry<'_>, cells: &[u8], mut detail: Option<&mut Details>) -> Map {
     let n = cells.len();
     let w = g.p.w();
     let ordinary = |i: usize| g.p.clues()[i] == Clue::None;
@@ -203,7 +215,11 @@ fn build(g: &Geometry<'_>, cells: &[u8]) -> Map {
     for i in (0..n).filter(|&i| live(i)) {
         for j in g.neighbours[i].into_iter().flatten() {
             if i < j && live(j) && !cuts.contains(&(i, j)) {
-                regions.join(port(i, j), port(j, i));
+                let edge = (port(i, j), port(j, i));
+                regions.join(edge.0, edge.1);
+                if let Some(d) = detail.as_mut() {
+                    d.internal.push(edge);
+                }
             }
         }
     }
@@ -214,7 +230,11 @@ fn build(g: &Geometry<'_>, cells: &[u8]) -> Map {
         *ids.entry(regions.root(i)).or_insert(len)
     };
     for r in &mut routes {
-        r.rooms = r.rooms.map(&mut id);
+        let ports = r.rooms;
+        r.rooms = ports.map(&mut id);
+        if let Some(d) = detail.as_mut().filter(|_| r.rooms[0] != r.rooms[1]) {
+            d.ports.push(ports);
+        }
     }
     routes.retain(|r| r.rooms[0] != r.rooms[1]);
     let core = |i: usize| live(i) && !middle[i];
@@ -228,6 +248,14 @@ fn build(g: &Geometry<'_>, cells: &[u8]) -> Map {
     for sq in &g.squares {
         if sq.iter().copied().all(core) {
             terminals.insert(id(sq[0]));
+        }
+    }
+    if let Some(d) = detail {
+        d.core.resize_with(ids.len(), Vec::new);
+        for i in (0..n).filter(|&i| core(i)) {
+            if let Some(&v) = ids.get(&regions.root(i)) {
+                d.core[v].push(i);
+            }
         }
     }
     Map {
@@ -366,6 +394,7 @@ fn required_gates_respect_four_by_four_solutions() {
                     }
                 })
                 .collect();
+            escape::tests::check_partial(&g, &cells, &black);
             let mut pending = None;
             let result = apply(&g, &mut cells, &mut pending)
                 .unwrap()
