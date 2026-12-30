@@ -23,13 +23,28 @@ pub mod patterns {
     use super::{Limits, Puzzle, Solved, Summary, TechniqueInfo};
 
     pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
-        super::solver::solve_impl(p, limits, true)
+        super::solver::solve_impl(p, limits, true, false)
     }
 
     pub fn techniques() -> &'static [TechniqueInfo] {
-        super::techniques::all_techniques()
+        &super::techniques::all_techniques()[..super::techniques::gates::INDEX]
     }
 
+    pub fn summary(p: &Puzzle, solved: &Solved) -> Summary {
+        super::solver::summarize(p, solved, techniques())
+    }
+}
+
+/// Optional required crossings, with or without the extra local deductions.
+pub mod gates {
+    use super::{Limits, Puzzle, Solved, Summary, TechniqueInfo};
+    pub fn solve(p: &Puzzle, limits: &Limits, patterns: bool) -> Solved {
+        super::solver::solve_impl(p, limits, patterns, true)
+    }
+    /// Keeps the pattern slots even when those techniques are disabled.
+    pub fn techniques() -> &'static [TechniqueInfo] {
+        super::techniques::all_techniques()
+    }
     pub fn summary(p: &Puzzle, solved: &Solved) -> Summary {
         super::solver::summarize(p, solved, techniques())
     }

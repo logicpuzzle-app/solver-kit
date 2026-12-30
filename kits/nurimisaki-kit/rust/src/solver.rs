@@ -112,10 +112,16 @@ impl Limits {
 }
 
 pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
-    solve_impl(p, limits, false)
+    solve_impl(p, limits, false, false)
 }
 
-pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool) -> Solved {
+fn gate_first(steps: &[Step]) -> bool {
+    steps
+        .iter()
+        .any(|s| s.tier >= 7 || crate::technique_stars(s.technique).is_some_and(|n| n >= 4))
+}
+
+pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool, gates: bool) -> Solved {
     let total_work = limits.total_work_for(p.len());
     let trial_work = limits.trial_work_for(p.len());
     let mut g = Geometry::with_patterns(p, patterns);
@@ -138,6 +144,7 @@ pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool) -> Solved 
     let mut hints = None;
     let mut work = 0;
     let mut step_work = 0;
+    let mut pending_gate = None;
     let mut highest = 0;
     let mut tier = 1;
     let max_tier = if trial_work == 0 || total_work == 0 {
@@ -200,6 +207,29 @@ pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool) -> Solved 
                     continue 'solve;
                 }
             }
+            if gates {
+                let result = if tier == 3 {
+                    techniques::gates::apply(&g, &mut cells, &mut pending_gate)
+                } else if tier == 5
+                    && pending_gate.is_some()
+                    && (max_tier == 5 || gate_first(&steps))
+                {
+                    pending_gate.take().unwrap().emit(&mut cells)
+                } else {
+                    Ok(None)
+                };
+                match result {
+                    Err(()) => break State::Broken,
+                    Ok(Some(step)) => {
+                        highest = highest.max(tier);
+                        cache.update(&step, steps.len() + 2);
+                        steps.push(step);
+                        tier = 1;
+                        continue 'solve;
+                    }
+                    Ok(None) => {}
+                }
+            }
         } else {
             // Keep some of this step's remaining allowance available for
             // the exhaustive case search once the shallow techniques stall.
@@ -232,6 +262,7 @@ pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool) -> Solved 
                 ))
             } else {
                 let hints = hints.get_or_insert_with(|| Hints::new(p.len()));
+                hints.light_only = tier == 6 && pending_gate.is_some();
                 let deduction = try_cells(
                     &g,
                     &cells,
@@ -247,6 +278,13 @@ pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool) -> Solved 
             };
             work += budget.used;
             step_work += budget.used;
+            // Charge the unsuccessful light probes to the gate, not to the next step.
+            let deduction = match (tier, deduction) {
+                (6, Ok(None)) if pending_gate.is_some() => {
+                    pending_gate.take().unwrap().emit(&mut cells)
+                }
+                (_, result) => result,
+            };
             match deduction {
                 Ok(Some(mut step)) => {
                     for &i in &step.black {
@@ -402,4 +440,27 @@ fn large_board_budget() {
     let long = Limits::extended();
     assert_eq!(long.trial_work_for(400), 5_000_000);
     assert_eq!(long.trial_work_for(401), 120_000_000);
+}
+
+#[test]
+fn gate_priority_uses_adopted_stars_and_not_local_tier() {
+    let p = crate::puzzlink::parse("nurimisaki/6/6/m.q.s.h").unwrap();
+    let s = solve(
+        &p,
+        &Limits {
+            max_tier: 4,
+            ..Limits::default()
+        },
+    );
+    assert_eq!(s.tier, 4);
+    assert!(!gate_first(&s.steps));
+    let mut steps = s.steps;
+    let last = steps.last_mut().unwrap();
+    last.technique = "unavoidable_hit";
+    last.tier = 1;
+    assert!(gate_first(&steps));
+    let last = steps.last_mut().unwrap();
+    last.technique = "nested_trial";
+    last.tier = 7;
+    assert!(gate_first(&steps));
 }

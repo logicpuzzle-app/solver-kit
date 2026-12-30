@@ -11,7 +11,7 @@ const LARGE_NODES: u64 = 100_000;
 fn node_limit(p: &Puzzle, requested: Option<u64>) -> u64 {
     requested.unwrap_or(if p.len() > 900 { LARGE_NODES } else { NODES })
 }
-const USAGE: &str = "nurimisaki rate|count|answer|show <URL> [--patterns (show only)] [--extended] [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--case-work N] [--nodes N]\nnurimisaki trace <TSV> [--patterns] [--extended] [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--case-work N] [--steps] [--count] [--nodes N]";
+const USAGE: &str = "nurimisaki rate|count|answer|show <URL> [--patterns (show only)] [--gates (show only)] [--extended] [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--case-work N] [--nodes N]\nnurimisaki trace <TSV> [--patterns] [--gates] [--extended] [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--case-work N] [--steps] [--count] [--nodes N]";
 
 fn label(c: &Count) -> &'static str {
     if c.solutions >= 2 {
@@ -71,6 +71,7 @@ fn run() -> Result<(), String> {
     let mut count = false;
     let mut no_trial = false;
     let mut patterns = false;
+    let mut gates = false;
     while let Some(flag) = args.next() {
         let mut value = || {
             args.next()
@@ -83,6 +84,7 @@ fn run() -> Result<(), String> {
                     return Err("invalid tier".into());
                 }
             }
+            "--gates" if ["show", "trace"].contains(&cmd.as_str()) => gates = true,
             "--patterns" if ["show", "trace"].contains(&cmd.as_str()) => patterns = true,
             "--extended" if ["rate", "show", "trace"].contains(&cmd.as_str()) => {}
             "--case-work" if ["rate", "show", "trace"].contains(&cmd.as_str()) => {
@@ -105,10 +107,14 @@ fn run() -> Result<(), String> {
             _ => return Err(format!("invalid argument: {flag}")),
         }
     }
-    let solve: fn(&Puzzle, &Limits) -> Solved = if patterns {
-        nurimisaki_kit::patterns::solve
-    } else {
-        solve
+    let solve = |p: &Puzzle, limits: &Limits| -> Solved {
+        if gates {
+            nurimisaki_kit::gates::solve(p, limits, patterns)
+        } else if patterns {
+            nurimisaki_kit::patterns::solve(p, limits)
+        } else {
+            solve(p, limits)
+        }
     };
     if no_trial {
         limits.trial_work = 0;
@@ -132,13 +138,15 @@ fn run() -> Result<(), String> {
             let start = Instant::now();
             let s = solve(&p, &limits);
             let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-            let features = if patterns {
+            let features = if gates {
+                nurimisaki_kit::gates::summary(&p, &s)
+            } else if patterns {
                 nurimisaki_kit::patterns::summary(&p, &s)
             } else {
                 summary(&p, &s)
             };
             let mut row = json!({"id":id,"w":p.w(),"h":p.h(),"state":s.state,"tier":s.tier,"steps":s.steps.len(),"summary":features,"rating":puzsq_rating(&features),"ms":elapsed});
-            if patterns {
+            if patterns || gates {
                 row["experimental_rating"] = row["rating"].take();
                 row["technique_difficulty"] =
                     json!(nurimisaki_kit::TechniqueDifficulty::from_trace(

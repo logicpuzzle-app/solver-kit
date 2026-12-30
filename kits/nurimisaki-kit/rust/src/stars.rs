@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 /// Provisional human difficulty. None means ungraded, never zero stars.
 pub fn technique_stars(id: &str) -> Option<u8> {
     match id {
+        "required_gate" => Some(2),
+        "diagonal_gate" => Some(4),
         "hole_two" | "white_bend" | "double_hit" | "number_wall" => Some(3),
         "unavoidable_hit" | "number_diagonal" | "three_turn" => Some(4),
         "three_square" => Some(5),

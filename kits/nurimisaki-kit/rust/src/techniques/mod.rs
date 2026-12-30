@@ -3,6 +3,7 @@ mod black_exists;
 mod cape_exit;
 mod closed_area;
 pub(crate) mod corner_capes;
+pub(crate) mod gates;
 pub(crate) mod hole;
 mod local_cases;
 mod not_cape;
@@ -307,6 +308,10 @@ const INFO: &[TechniqueInfo] = &[
         "角の岬の出口がどちらでも、対角の岬は角側にしか出られません。",
         "Either exit of the corner cape forces the diagonal cape to point toward the corner."
     ),
+    info!(required_gate, 3, "必須ゲート", "Required gate",
+    "白地をつなぐために、この隙間を通ります。","This gap is required to connect the white regions."),
+    info!(diagonal_gate, 5, "斜めの必須ゲート", "Required diagonal gate",
+    "斜めの隙間を通る向きに共通する色を決めます。","Use marks common to all crossings of this diagonal gap."),
 ];
 
 pub fn techniques() -> &'static [TechniqueInfo] {

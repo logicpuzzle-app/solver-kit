@@ -25,6 +25,7 @@ impl Budget {
 /// Conditional deductions for the current board, plus a persistent ordering
 /// heuristic based on the footprints of earlier unsuccessful probes.
 pub(crate) struct Hints {
+    pub light_only: bool,
     scores: Vec<usize>,
     reverse: Vec<Vec<Mark>>,
     shallow: Vec<Vec<Mark>>,
@@ -40,6 +41,7 @@ pub(crate) struct Hints {
 impl Hints {
     pub fn new(n: usize) -> Self {
         Self {
+            light_only: false,
             scores: vec![0; n],
             reverse: vec![Vec::new(); 2 * n],
             shallow: vec![Vec::new(); 2 * n],
@@ -155,6 +157,7 @@ enum Failure {
 }
 
 struct Branch {
+    waves: usize,
     cells: Vec<u8>,
     conflict: Option<Failure>,
     history: Vec<Forced>,
@@ -264,10 +267,12 @@ fn branch(
     assumed: Mark,
     budget: &mut Budget,
     mode: (Mode, Option<&Hints>),
+    mut at: Option<&mut [usize]>,
 ) -> Branch {
     let (mode, hints) = mode;
     let depth = mode.depth;
     let mut branch = Branch {
+        waves: 0,
         cells: cells.to_vec(),
         conflict: None,
         history: Vec::new(),
@@ -314,6 +319,12 @@ fn branch(
     }
     loop {
         while !changed.is_empty() {
+            if let Some(times) = at.as_deref_mut() {
+                for &(i, _) in &changed {
+                    times[i] = branch.waves;
+                }
+                branch.waves += 1;
+            }
             let dirty = reader.dirty(&changed);
             if !budget.charge(dirty.len() as u64) {
                 return branch;
@@ -650,6 +661,10 @@ fn scan_cells(
             i,
         )
     });
+    // Only track the first conclusion while a diagonal crossing is on hold.
+    let light = depth == 1 && focus.is_none() && hints.as_deref().is_some_and(|h| h.light_only);
+    let mut black_at = light.then(|| vec![0; cells.len()]);
+    let mut white_at = light.then(|| vec![0; cells.len()]);
     for i in targets {
         if budget.used >= budget.limit {
             break;
@@ -673,6 +688,11 @@ fn scan_cells(
                 (i, color),
                 &mut local,
                 (mode, if depth > 1 { hints.as_deref() } else { None }),
+                if color == BLACK {
+                    black_at.as_deref_mut()
+                } else {
+                    white_at.as_deref_mut()
+                },
             );
             budget.used += local.used;
             b
@@ -717,6 +737,19 @@ fn scan_cells(
         };
         if marks.is_empty() {
             continue;
+        }
+        if let (Some(black), Some(white)) = (&black_at, &white_at) {
+            let rounds = match &failed {
+                Some(b) => b.waves.saturating_sub(1),
+                None => marks
+                    .iter()
+                    .map(|&(j, _)| black[j].max(white[j]))
+                    .min()
+                    .unwrap(),
+            };
+            if rounds > 8 {
+                continue;
+            }
         }
         let mut end = None;
         let mut chain = Vec::new();
@@ -811,6 +844,7 @@ fn case_branch(
         mark,
         budget,
         (Mode { depth: 1, cap: 0 }, hints),
+        None,
     )
 }
 
