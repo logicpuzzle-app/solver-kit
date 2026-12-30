@@ -5,6 +5,8 @@
 //! 難易度較正の出どころ: 数独は tmp/npgen-puzsq-sudoku-fit.md(puzsq 211 問)、
 //! スリザーリンクとヤジリンは各 kit 側(1,585 問 / 8,814 問)。
 //! モデル版はパズル種ごとに独立で、結果 JSON の difficulty_version が示す。
+mod dbchoco;
+use dbchoco::{is_dbchoco, solve_dbchoco, solve_dbchoco_first, solve_dbchoco_rating};
 mod lits;
 use lits::{is_lits, solve_lits, solve_lits_first, solve_lits_rating};
 mod shakashaka;
@@ -1706,6 +1708,8 @@ pub fn solve_url_first(input: &str) -> Result<String, JsError> {
         solve_shakashaka_first(input).map_err(|message| JsError::new(&message))
     } else if is_lits(strip_query(input)) {
         solve_lits_first(input).map_err(|message| JsError::new(&message))
+    } else if is_dbchoco(strip_query(input)) {
+        solve_dbchoco_first(input).map_err(|message| JsError::new(&message))
     } else if is_nurimisaki(strip_query(input)) {
         solve_nurimisaki_first(input).map_err(|message| JsError::new(&message))
     } else {
@@ -1728,6 +1732,8 @@ pub fn solve_url_rating(input: &str) -> Result<String, JsError> {
         solve_shakashaka_rating(input).map_err(|message| JsError::new(&message))
     } else if is_lits(strip_query(input)) {
         solve_lits_rating(input).map_err(|message| JsError::new(&message))
+    } else if is_dbchoco(strip_query(input)) {
+        solve_dbchoco_rating(input).map_err(|message| JsError::new(&message))
     } else if is_nurimisaki(strip_query(input)) {
         solve_nurimisaki_rating(input).map_err(|message| JsError::new(&message))
     } else {
@@ -1772,6 +1778,8 @@ pub fn solve_url(input: &str) -> Result<String, JsError> {
         solve_shakashaka(input)
     } else if is_lits(query) {
         solve_lits(input)
+    } else if is_dbchoco(query) {
+        solve_dbchoco(input)
     } else if is_nurimisaki(query) {
         solve_nurimisaki(input)
     } else {

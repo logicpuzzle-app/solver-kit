@@ -290,3 +290,31 @@ footer a { color: inherit; }
   border: 2px solid var(--hw-step-recent-stroke);
   background: var(--hw-step-recent-stroke);
 }
+
+#hw-step-shapes:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem;
+  margin: 0 0 .75rem;
+}
+#hw-step-shapes svg { display: block; max-width: 100%; height: auto; }
+#hw-steps.dbchoco-steps .hw-legend-current::before,
+#hw-steps.dbchoco-steps .hw-legend-recent::before,
+#hw-steps.dbchoco-steps .hw-legend-assume::before,
+#hw-steps.dbchoco-steps .hw-legend-chain::before {
+  content: "×";
+  width: 1.2rem;
+  height: .8rem;
+  line-height: .8rem;
+  text-align: center;
+  font-weight: 700;
+  color: var(--hw-step-current-stroke, #2456d6);
+  background: none;
+  border: 0;
+  border-top: 3px solid currentColor;
+  border-radius: 0;
+}
+#hw-steps.dbchoco-steps .hw-legend-recent::before { color: var(--hw-step-recent-stroke, #8aa0bb); }
+#hw-steps.dbchoco-steps .hw-legend-assume::before { color: var(--hw-step-assume, #575079); border-top-style: dashed; }
+#hw-steps.dbchoco-steps .hw-legend-chain::before { color: var(--hw-step-assume, #575079); opacity: .35; }

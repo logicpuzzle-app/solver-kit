@@ -1,0 +1,15 @@
+mod board;
+mod moves;
+pub mod polyomino;
+pub use polyomino::ShapeInfo;
+mod puzsq;
+pub mod puzzlink;
+mod search;
+mod solution;
+mod solver;
+pub use board::{Clue, Puzzle};
+pub use puzsq::puzsq_rating;
+pub use search::{count_solutions, Count};
+pub use solution::{check_solution, RuleError};
+pub use solver::{solve, summary, techniques, Limits, Solved, State, Step, Summary, TechniqueInfo};
+pub const DIFFICULTY_VERSION: u32 = 1;

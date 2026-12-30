@@ -210,7 +210,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.30.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.31.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -448,6 +448,87 @@ try {
       }
     }
     console.log("PASS LITS count, rating, steps, partial and nonunique");
+    for (const key of ["easy", "hard"]) {
+      const url = sampleFixtures.dbchoco[key];
+      const run = await evaluate(`(async()=>{const parts=[];const result=await sdk.solve(${JSON.stringify(url)},{onPartial:r=>parts.push(r)});return {result,parts}})()`);
+      const { result, parts } = run;
+      contract(result, "dbchoco");
+      assert.equal(result.engine, "kit");
+      assert.equal(result.solutions, "1");
+      assert.equal(result.answerKind, "full");
+      assert.equal(result.raw.unsolved, 0);
+      assert.equal(result.difficultyVersion, 1);
+      assert.equal(result.raw.gray.length, result.raw.cols * result.raw.rows);
+      assert.equal(result.raw.clues.length, result.raw.gray.length);
+      assert.equal(result.raw.steps.length, result.raw.step_count);
+      assert.equal(parts.length, 1);
+      assert.equal(parts[0].ratingPending, true);
+      assert.equal(parts[0].raw.steps, null);
+      assert.deepEqual(parts[0].raw.walls, result.raw.walls);
+      assert.deepEqual(result.raw.steps.flatMap(s=>s.wall).sort((a,b)=>a-b), result.raw.walls);
+      assert.ok(result.raw.steps.every(s=>s.open.every(i=>!result.raw.walls.includes(i))));
+      if (key === "hard") {
+        assert.ok(result.raw.steps.some(s=>s.assumed.length));
+        assert.ok(result.raw.steps.some(s=>s.shapes.length));
+      }
+      assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(result)},{step:0}).querySelectorAll('.hw-step-wall,.hw-step-open').length`), 0);
+      assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(result)},{step:${result.raw.steps.length}}).querySelectorAll('.hw-step-wall').length`), result.raw.walls.length);
+      assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(result)},{step:${result.raw.steps.length}}).querySelectorAll('.hw-step-open').length`), result.raw.steps.flatMap(s=>s.open).length);
+    }
+    for (const [key, solutions] of [["multiple", "2+"], ["none", "0"]]) {
+      const result = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.dbchoco[key])})`);
+      contract(result, "dbchoco");
+      assert.equal(result.solutions, solutions);
+      assert.equal(result.rating, null);
+      if (key === "multiple") {
+        assert.equal(result.engine, "cspuz-fallback");
+        assert.equal(result.answerKind, "common");
+      }
+    }
+    const noWalls = await evaluate(`sdk.solve('p?dbchoco/2/1/8h')`);
+    contract(noWalls, "dbchoco");
+    assert.equal(noWalls.solutions, "1");
+    assert.equal(noWalls.answerKind, "full");
+    assert.deepEqual(noWalls.raw.walls, []);
+    assert.equal(noWalls.engine, "kit");
+    // Compare every self-authored answer with cspuz, using both green wall and cross marks.
+    const dbchocoUrls = (await Promise.all(["own.tsv", "own-extra.tsv"].map(async file =>
+      (await readFile(new URL(`../../kits/dbchoco-kit/testdata/${file}`, import.meta.url), "utf8"))
+        .trim().split(/\r?\n/).map(line => line.split("\t").at(-1))))).flat();
+    assert.equal(dbchocoUrls.length, 200);
+    await evaluate(`(async()=>{
+      window.dbWasm=await import(${JSON.stringify(base+"pkg/solver_wasm.js")}); await dbWasm.default();
+      window.dbCspuz=await (await import(${JSON.stringify(base+"numlin/cspuz_solver_backend.js")})).default();
+      window.dbCall=(await import(${JSON.stringify(base+"sdk/cspuz-api.js")})).callCspuz;
+      window.dbEdges=(await import(${JSON.stringify(base+"sdk/solver.js")})).dbchocoEdges;
+    })()`);
+    const firstTimes = [], ratingTimes = [];
+    for (const url of dbchocoUrls) {
+      const compared = await evaluate(`(()=>{
+        const url=${JSON.stringify(url)};
+        const start=performance.now(), first=JSON.parse(dbWasm.solve_url_first(url)), firstMs=performance.now()-start;
+        const ratingStart=performance.now(), raw=JSON.parse(dbWasm.solve_url_rating(url)), ratingMs=performance.now()-ratingStart;
+        const cspuz=dbCall(dbCspuz,'_solve_problem','https://puzz.link/p?'+url).description;
+        const walls=dbEdges(cspuz,'boldWall');
+        const total=(raw.cols-1)*raw.rows+(raw.rows-1)*raw.cols;
+        const crosses=dbEdges(cspuz,'cross');
+        return {firstMs,ratingMs,solutions:first.solutions,unique:cspuz.isUnique,rawWalls:raw.walls,walls,total,crosses,unsolved:raw.unsolved};
+      })()`);
+      assert.equal(compared.unique, true, url);
+      assert.equal(compared.unsolved, 0, url);
+      assert.deepEqual(compared.rawWalls, compared.walls, url);
+      assert.deepEqual([...compared.walls, ...compared.crosses].sort((a,b)=>a-b),
+        Array.from({length: compared.total}, (_, i) => i), url);
+      firstTimes.push(compared.firstMs);
+      ratingTimes.push(compared.ratingMs);
+      if (firstTimes.length % 25 === 0) console.log(`Double Choco: ${firstTimes.length}/200 answers compared`);
+    }
+    const timing = values => {
+      const sorted = values.slice().sort((a,b)=>a-b), n = sorted.length;
+      return `median ${((sorted[(n-1)>>1]+sorted[n>>1])/2).toFixed(2)} ms, max ${sorted.at(-1).toFixed(2)} ms`;
+    };
+    console.log(`PASS Double Choco: 200 cspuz answers match; first ${timing(firstTimes)}; rating ${timing(ratingTimes)}`);
+    console.log("PASS Double Choco count, rating, steps, partial and nonunique");
     const nm = await evaluate("renderResults.nurimisaki");
     const nmHard = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurimisaki.hard)})`);
     for (const result of [nm, nmHard]) {
@@ -962,9 +1043,13 @@ try {
     console.log("PASS cspuz abort, replacement, worker load failure/recovery and blob cleanup");
     const sk = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.shakashaka.hard)})`);
     const lt = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.lits.hard)})`);
-    for (const [kind, reason] of [["lits", "failed"], ["lits", "undetermined"], ["lits", "undetermined-stuck"], ["shakashaka", "failed"], ["shakashaka", "undetermined"], ["shakashaka", "undetermined-stuck"], ["akari", "undetermined"], ["hashi", "undetermined"], ["hashi", "failed"], ["star_battle", "undetermined"], ["star_battle", "failed"], ["nurimisaki", "failed"], ["nurimisaki", "undetermined"], ["nurimisaki", "undetermined-stuck"]]) {
-      const url = kind === "lits" ? sampleFixtures.lits.hard : kind === "shakashaka" ? sampleFixtures.shakashaka.hard : samples[kind];
-      const unknownRaw = kind === "shakashaka" ? {
+    const dc = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.dbchoco.hard)})`);
+    for (const [kind, reason] of [["dbchoco", "failed"], ["dbchoco", "undetermined"], ["dbchoco", "undetermined-stuck"], ["lits", "failed"], ["lits", "undetermined"], ["lits", "undetermined-stuck"], ["shakashaka", "failed"], ["shakashaka", "undetermined"], ["shakashaka", "undetermined-stuck"], ["akari", "undetermined"], ["hashi", "undetermined"], ["hashi", "failed"], ["star_battle", "undetermined"], ["star_battle", "failed"], ["nurimisaki", "failed"], ["nurimisaki", "undetermined"], ["nurimisaki", "undetermined-stuck"]]) {
+      const url = kind === "dbchoco" ? sampleFixtures.dbchoco.hard : kind === "lits" ? sampleFixtures.lits.hard : kind === "shakashaka" ? sampleFixtures.shakashaka.hard : samples[kind];
+      const unknownRaw = kind === "dbchoco" ? {
+        ...dc.raw, solutions: "?", status: "STOPPED", unknown: reason === "undetermined-stuck" ? 1 : 0,
+        ...(reason === "undetermined-stuck" ? { walls: [], steps: null, techniques: null, unsolved: 5 } : {}),
+      } : kind === "shakashaka" ? {
         ...sk.raw, solutions: "?", status: "STOPPED", unknown: reason === "undetermined-stuck" ? 1 : 0,
         ...(reason === "undetermined-stuck" ? { cells: [], steps: null, techniques: null, unsolved: 5 } : {}),
       } : ["nurimisaki", "lits"].includes(kind) ? {
@@ -989,7 +1074,13 @@ try {
       contract(fallbackResult,kind);
       assert.equal(fallbackResult.solutions,"1");
       assert.equal(fallbackResult.answerKind,"full");
-      if (kind === "shakashaka" && reason !== "failed") {
+      if (kind === "dbchoco" && reason !== "failed") {
+        assert.equal(fallbackResult.engine, "kit");
+        assert.deepEqual(fallbackResult.raw.walls, dc.raw.walls);
+        assert.equal(fallbackResult.rating, dc.rating);
+        assert.deepEqual(fallbackResult.raw.steps, unknownRaw.steps);
+        assert.equal(fallbackResult.raw.unsolved, unknownRaw.unsolved);
+      } else if (kind === "shakashaka" && reason !== "failed") {
         assert.equal(fallbackResult.engine, "kit");
         assert.equal(fallbackResult.rating, sk.rating);
         assert.deepEqual(fallbackResult.raw.cells, sk.raw.cells);
@@ -1299,6 +1390,30 @@ try {
     assert.ok(await evaluate(`['#board svg','#hw-step-range','.hw-step-buttons','#hw-step-types','#hw-steps'].every(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return r.left>=0&&r.right<=390&&e.scrollWidth<=e.clientWidth+1})`));
     await send("Emulation.clearDeviceMetricsOverride");
     console.log("PASS main page LITS: steps, English and 390px layout");
+    const dbMobile = await evaluate(`(async()=> (await (await import('./sdk/v1/index.js')).solve(${JSON.stringify(sampleFixtures.dbchoco.mobile)})).raw)()`);
+    const shapeStep = dbMobile.steps.findIndex(s=>s.shapes.length) + 1;
+    assert.ok(shapeStep > 0);
+    await evaluate(`document.querySelector('#url').value=${JSON.stringify(sampleFixtures.dbchoco.mobile)};document.querySelector('#form').requestSubmit()`);
+    await mainBoardReady();
+    assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden"));
+    await evaluate("document.querySelector('#hw-steps summary').click()");
+    await until("document.querySelector('.hw-step-board')");
+    await evaluate(`(()=>{const r=document.querySelector('#hw-step-range');r.value=${shapeStep};r.dispatchEvent(new Event('input'))})()`);
+    assert.match(await evaluate("document.querySelector('#detail').textContent"), /dbchoco-kit/);
+    assert.match(await evaluate("document.querySelector('#hw-step-description').textContent"), /Remaining shapes/);
+    assert.equal(await evaluate("document.querySelectorAll('#hw-step-shapes svg').length"), dbMobile.steps[shapeStep-1].shapes.length);
+    assert.equal(await evaluate("document.querySelectorAll('#hw-step-shapes rect').length"), dbMobile.steps[shapeStep-1].shapes.reduce((n,s)=>n+s.cells.length,0));
+    await evaluate("document.querySelector('[name=language][value=ja]').click()");
+    assert.match(await evaluate("document.querySelector('#hw-step-description').textContent"), /残っていた形/);
+    await evaluate("document.querySelector('[name=language][value=en]').click()");
+    await send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await until("innerWidth===390");
+    assert.ok(await evaluate(`['#board svg','#hw-step-range','.hw-step-buttons','#hw-step-types','#hw-steps','#hw-step-shapes'].every(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return r.left>=0&&r.right<=390&&e.scrollWidth<=e.clientWidth+1})`));
+    await send("Emulation.clearDeviceMetricsOverride");
+    await evaluate("document.querySelector('#hw-step-last').click()");
+    assert.equal(await evaluate("document.querySelectorAll('#board .hw-step-wall').length"), dbMobile.walls.length);
+    assert.equal(await evaluate("document.querySelectorAll('#board .hw-step-open').length"), dbMobile.steps.flatMap(s=>s.open).length);
+    console.log("PASS main page Double Choco: steps, shapes, Japanese/English and 390px layout");
     await evaluate(`document.querySelector('#url').value=${JSON.stringify(sampleFixtures.nurimisaki.wide)};document.querySelector('#form').requestSubmit()`);
     await mainBoardReady();
     assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden && !document.querySelector('#hw-steps').open"));

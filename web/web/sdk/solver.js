@@ -138,22 +138,47 @@ export function fallbackReason(result) {
   // Sudoku fills the remaining cells by assumptions, so its board is already complete.
   if (raw.kind === "sudoku") return Array.isArray(raw.solution) && raw.solution.every(Boolean) ? null : "incomplete";
   // Star Battle and Nurimisaki count the full answer before rating; unsolved describes only the technique pass.
-  return raw.unknown > 0 || (!["star_battle", "nurimisaki", "shakashaka", "lits"].includes(raw.kind) && raw.unsolved > 0) || raw.status === "STOPPED" ? "incomplete" : null;
+  return raw.unknown > 0 || (!["star_battle", "nurimisaki", "shakashaka", "lits", "dbchoco"].includes(raw.kind) && raw.unsolved > 0) || raw.status === "STOPPED" ? "incomplete" : null;
 }
 
 // Keep the cspuz example for Heyawake and the common marks for Hashiwokakero, Star Battle and Nurimisaki when the kit finds several answers.
 export function multipleReason(result, kind) {
-  return ["heyawake", "hashi", "star_battle", "nurimisaki", "shakashaka", "lits"].includes(kind) && result.status === "ok" && result.raw.solutions === "2+" ? "multiple" : null;
+  return ["heyawake", "hashi", "star_battle", "nurimisaki", "shakashaka", "lits", "dbchoco"].includes(kind) && result.status === "ok" && result.raw.solutions === "2+" ? "multiple" : null;
 }
 
 export function shouldFallback(result) {
   return fallbackReason(result) !== null;
 }
 
+// Convert cspuz's doubled coordinates to the kit's row-major edge numbering.
+export function dbchocoEdges(board, item) {
+  const { width, height } = board;
+  return board.data.filter(mark => mark.color === "green" && mark.item === item)
+    .map(({ x, y }) => x % 2 === 0
+      ? (y - 1) / 2 * (width - 1) + x / 2 - 1
+      : (width - 1) * height + (y / 2 - 1) * width + (x - 1) / 2)
+    .sort((a, b) => a - b);
+}
+
 // The kit result keeps its verdict and rating unless cspuz is needed for the verdict itself.
 export function mergeFallback(result, fallback, reason) {
   if (fallback.status !== "ok") return reason === "undetermined" ? { ...fallback, engine: "cspuz-fallback" } : result;
   if (reason === "failed") return { ...fallback, engine: "cspuz-fallback" };
+  if (["undetermined", "incomplete"].includes(reason) && result.raw.kind === "dbchoco") {
+    const raw = { ...result.raw, solutions: fallback.solutions, rating_pending: false };
+    const clearRating = () => Object.assign(raw, {
+      rating_hundredths: null, top_technique: null, tier: null, step_count: null,
+      unsolved: null, techniques: null, steps: null,
+    });
+    if (fallback.solutions === "1" && fallback.answerKind === "full") {
+      const walls = dbchocoEdges(fallback.raw.board, "boldWall");
+      if ((raw.unknown === 0 || raw.walls.length) && (raw.walls.length !== walls.length ||
+          raw.walls.some((edge, i) => edge !== walls[i]))) clearRating();
+      return { ...result, raw: { ...raw, walls, status: "COMPLETED", unknown: 0 } };
+    }
+    clearRating();
+    return { ...fallback, engine: "cspuz-fallback", raw: { ...raw, ...fallback.raw, walls: [], unknown: 1 } };
+  }
   if (["undetermined", "incomplete"].includes(reason) && result.raw.kind === "shakashaka") {
     const raw = { ...result.raw, solutions: fallback.solutions, rating_pending: false };
     if (fallback.solutions === "1" && fallback.answerKind === "full") {
