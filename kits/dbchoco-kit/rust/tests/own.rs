@@ -340,3 +340,40 @@ fn long_read_proof_and_limits() {
     );
     assert_eq!(disabled.state, State::Stuck);
 }
+
+// A board the hand solver finishes is reported as having one answer, so it
+// must never finish a board that has several answers or none.
+#[test]
+fn ambiguous_boards_are_not_finished() {
+    let (mut several, mut none) = (0, 0);
+    for (index, line) in include_str!("../../testdata/own.tsv").lines().enumerate() {
+        let (_, url) = line.split_once('\t').unwrap();
+        let p = puzzlink::parse(url).unwrap();
+        if p.len() > 36 {
+            continue;
+        }
+        // Drop every number, then also recolor one cell.
+        let cell = (index * 7 + 3) % p.len();
+        for recolor in [false, true] {
+            let mut gray = p.gray().to_vec();
+            if recolor {
+                gray[cell] = !gray[cell];
+            }
+            let Some(q) = Puzzle::new(p.w(), p.h(), gray, vec![Clue::None; p.len()]) else {
+                continue;
+            };
+            let c = count_solutions(&q, 2, 2_000_000);
+            if c.solutions == 1 || (c.solutions == 0 && c.exhausted) {
+                continue;
+            }
+            let solved = solve(&q, &Limits::default());
+            assert_ne!(solved.state, State::Solved, "board {index}");
+            if c.solutions >= 2 {
+                several += 1;
+            } else {
+                none += 1;
+            }
+        }
+    }
+    assert!(several >= 30 && none >= 30, "{several} {none}");
+}

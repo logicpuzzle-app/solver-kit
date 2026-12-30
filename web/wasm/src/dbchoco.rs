@@ -1,7 +1,8 @@
 use dbchoco_kit::{self as kit, Clue, Puzzle, State};
 use serde::Serialize;
 
-// Keep the uniqueness pass short; the SDK can ask cspuz if this budget is exhausted.
+// Keep the uniqueness pass short. If it stops, a board the hand solver finishes still has one answer;
+// the SDK asks cspuz only when that also stops.
 const DBCHOCO_SEARCH_NODES: u64 = 60_000;
 const DBCHOCO_RATING_MAX_CELLS: usize = 2500;
 
@@ -247,6 +248,19 @@ fn rate_dbchoco(puzzle: &Puzzle, mut out: DbchocoResult) -> DbchocoResult {
         if out.solutions == "1" && walls != out.walls {
             return out;
         }
+        if out.solutions == "?" {
+            // Every step holds in every answer, so a finished board that obeys the rules is the only one.
+            let full: Vec<bool> = solved
+                .walls
+                .iter()
+                .map(|wall| *wall == Some(true))
+                .collect();
+            if kit::check_solution(puzzle, &full).is_err() {
+                return out;
+            }
+            out.solutions = "1";
+            out.status = "COMPLETED";
+        }
         out.walls = walls;
         out.unknown = 0;
     }
@@ -426,5 +440,25 @@ mod tests {
         let rated = rate_dbchoco(&puzzle, out);
         assert!(!rated.rating_pending);
         assert!(rated.rating_hundredths.is_some());
+        // The finished board settles the count that the search left open.
+        let (_, counted) = count_dbchoco(HARD, DBCHOCO_SEARCH_NODES).unwrap();
+        assert_eq!(rated.solutions, "1");
+        assert_eq!(rated.status, "COMPLETED");
+        assert_eq!(rated.unknown, 0);
+        assert_eq!(rated.walls, counted.walls);
+        assert!(rated.steps.is_some());
+    }
+
+    #[test]
+    fn dbchoco_search_limit_stays_open() {
+        // Several answers: the hand solver stops, so the count stays open for cspuz.
+        let (puzzle, out) = count_dbchoco("dbchoco/2/2/cj", 1).unwrap();
+        assert_eq!(out.solutions, "?");
+        let rated = rate_dbchoco(&puzzle, out);
+        assert_eq!(rated.solutions, "?");
+        assert_eq!(rated.status, "STOPPED");
+        assert_eq!(rated.unknown, 1);
+        assert!(rated.walls.is_empty());
+        assert!(rated.steps.is_none());
     }
 }
