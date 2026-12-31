@@ -1,8 +1,9 @@
+use super::Pass;
 use serde::Serialize;
 use shakashaka_kit::{self as kit, Clue, Puzzle, State};
 
 const SHAKASHAKA_SEARCH_NODES: u64 = 2_000;
-const SHAKASHAKA_RATING_MAX_CELLS: usize = 2500;
+const SHAKASHAKA_RATING_MAX_CELLS: usize = 20_000;
 
 #[derive(Serialize)]
 struct ShakashakaTechnique {
@@ -68,6 +69,11 @@ struct ShakashakaResult {
     unknown: usize,
     rating_hundredths: Option<i32>,
     rating_pending: bool,
+    /// The default allowance left the board open; `solve_url_more` goes on without limits.
+    more_pending: bool,
+    /// The board without triangles meets every other rule: cspuz, which lacks pzpr's rule
+    /// that there is at least one, counts one answer more than this kit.
+    blank_fits: bool,
     top_technique: Option<ShakashakaTechnique>,
     tier: Option<u8>,
     step_count: Option<usize>,
@@ -117,6 +123,8 @@ fn count_shakashaka(input: &str, node_limit: u64) -> Result<(Puzzle, ShakashakaR
         solutions,
         unknown: usize::from(solutions != "1"),
         rating_hundredths: None,
+        more_pending: false,
+        blank_fits: kit::blank_fits(&puzzle),
         rating_pending: matches!(solutions, "1" | "?")
             && puzzle.len() <= SHAKASHAKA_RATING_MAX_CELLS,
         top_technique: None,
@@ -169,12 +177,30 @@ fn technique_infos() -> Vec<ShakashakaTechniqueInfo> {
         .collect()
 }
 
-fn rate_shakashaka(puzzle: &Puzzle, mut out: ShakashakaResult) -> ShakashakaResult {
+fn rate_shakashaka(puzzle: &Puzzle, mut out: ShakashakaResult, pass: Pass) -> ShakashakaResult {
     out.rating_pending = false;
     if !matches!(out.solutions, "1" | "?") || puzzle.len() > SHAKASHAKA_RATING_MAX_CELLS {
         return out;
     }
-    let solved = kit::solve(puzzle, &kit::Limits::default());
+    let mut solved = kit::solve(
+        puzzle,
+        &if pass == Pass::More {
+            kit::Limits::unlimited()
+        } else {
+            kit::Limits::default()
+        },
+    );
+    // The default allowance keeps the steps of the boards it finishes as they were.
+    // A board it leaves open goes on without limits: in a later call for the page,
+    // which runs cspuz beside it, or at once for a single call.
+    if solved.state == State::Stuck && pass == Pass::First {
+        out.more_pending = true;
+    } else if solved.state == State::Stuck && pass == Pass::Both {
+        let more = kit::solve(puzzle, &kit::Limits::unlimited());
+        if more.state == State::Solved {
+            solved = more;
+        }
+    }
     if solved.state == State::Broken {
         return out;
     }
@@ -186,6 +212,14 @@ fn rate_shakashaka(puzzle: &Puzzle, mut out: ShakashakaResult) -> ShakashakaResu
             .collect();
         if out.solutions == "1" && cells != out.cells {
             return out;
+        }
+        if out.solutions == "?" {
+            // Every step holds in every answer, so a finished board that obeys the rules is the only one.
+            if kit::check_solution(puzzle, &cells).is_err() {
+                return out;
+            }
+            out.solutions = "1";
+            out.status = "COMPLETED";
         }
         out.cells = cells;
         out.unknown = 0;
@@ -215,7 +249,13 @@ fn rate_shakashaka(puzzle: &Puzzle, mut out: ShakashakaResult) -> ShakashakaResu
 
 pub(super) fn solve_shakashaka(input: &str) -> Result<String, String> {
     let (puzzle, out) = count_shakashaka(input, SHAKASHAKA_SEARCH_NODES)?;
-    serde_json::to_string(&rate_shakashaka(&puzzle, out)).map_err(|e| e.to_string())
+    serde_json::to_string(&rate_shakashaka(&puzzle, out, Pass::Both)).map_err(|e| e.to_string())
+}
+
+/// The board again without limits, for a result that came back with `more_pending`.
+pub(super) fn solve_shakashaka_more(input: &str) -> Result<String, String> {
+    let (puzzle, out) = count_shakashaka(input, SHAKASHAKA_SEARCH_NODES)?;
+    serde_json::to_string(&rate_shakashaka(&puzzle, out, Pass::More)).map_err(|e| e.to_string())
 }
 
 pub(super) fn solve_shakashaka_first(input: &str) -> Result<String, String> {
@@ -233,7 +273,7 @@ pub(super) fn solve_shakashaka_rating(input: &str) -> Result<String, String> {
         Some((kept_input, puzzle, out)) if kept_input == input => (puzzle, out),
         _ => count_shakashaka(input, SHAKASHAKA_SEARCH_NODES)?,
     };
-    serde_json::to_string(&rate_shakashaka(&puzzle, out)).map_err(|e| e.to_string())
+    serde_json::to_string(&rate_shakashaka(&puzzle, out, Pass::First)).map_err(|e| e.to_string())
 }
 
 pub(super) fn is_shakashaka(query: &str) -> bool {
@@ -299,10 +339,109 @@ mod tests {
         assert_eq!(first.solutions, "?");
         assert!(first.rating_pending);
         assert!(first.cells.is_empty());
-        let rated = rate_shakashaka(&puzzle, first);
+        let rated = rate_shakashaka(&puzzle, first, Pass::Both);
         assert!(!rated.rating_pending);
         assert_eq!(rated.unknown, 0);
         assert!(rated.rating_hundredths.is_some());
+        // The finished board settles the count that the search left open.
+        let (_, counted) = count_shakashaka(HARD, SHAKASHAKA_SEARCH_NODES).unwrap();
+        assert_eq!(rated.solutions, "1");
+        assert_eq!(rated.status, "COMPLETED");
+        assert_eq!(rated.cells, counted.cells);
+        assert!(rated.steps.is_some());
         assert!(solve_shakashaka("shakashaka/broken").is_err());
+    }
+
+    #[test]
+    fn search_limit_stays_open() {
+        // Several answers: the hand solver stops, so the count stays open for cspuz.
+        let (puzzle, out) = count_shakashaka("shakashaka/3/2/gggggg", 1).unwrap();
+        assert_eq!(out.solutions, "?");
+        let rated = rate_shakashaka(&puzzle, out, Pass::Both);
+        assert_eq!(rated.solutions, "?");
+        assert_eq!(rated.status, "STOPPED");
+        assert_eq!(rated.unknown, 1);
+        assert!(rated.cells.is_empty());
+        assert!(rated.steps.is_none());
+    }
+
+    #[test]
+    fn shakashaka_passes() {
+        // The default pass reports a board it leaves open; the pass without limits takes it from there.
+        let (puzzle, out) = count_shakashaka("shakashaka/3/2/gggggg", 1).unwrap();
+        let first = rate_shakashaka(&puzzle, out, Pass::First);
+        assert!(first.more_pending);
+        assert_eq!(first.solutions, "?");
+        let (puzzle, out) = count_shakashaka("shakashaka/3/2/gggggg", 1).unwrap();
+        let more = rate_shakashaka(&puzzle, out, Pass::More);
+        assert!(!more.more_pending);
+        assert_eq!(more.solutions, "?");
+        assert!(more.steps.is_none());
+        let (puzzle, out) = count_shakashaka("shakashaka/3/2/gggggg", 1).unwrap();
+        assert!(!rate_shakashaka(&puzzle, out, Pass::Both).more_pending);
+        // A board the default pass finishes asks for nothing more, and gets the same answer either way.
+        for input in [EASY, HARD] {
+            let first: Value =
+                serde_json::from_str(&crate::solve_url_first(input).unwrap()).unwrap();
+            assert_eq!(first["more_pending"], false);
+            let rated: Value =
+                serde_json::from_str(&crate::solve_url_rating(input).unwrap()).unwrap();
+            assert_eq!(rated["more_pending"], false);
+            let more: Value = serde_json::from_str(&crate::solve_url_more(input).unwrap()).unwrap();
+            assert_eq!(more["more_pending"], false);
+            assert_eq!(more["solutions"], "1");
+            assert_eq!(more["cells"], rated["cells"]);
+            assert!(more["steps"].is_array());
+        }
+    }
+
+    #[test]
+    fn open_board_goes_on() {
+        // One board of the kit's own, ten by ten times, each copy walled off from the next:
+        // too much for the allowance a board over 900 cells gets by default, plain work without limits.
+        let small =
+            kit::puzzlink::parse("shakashaka/10/10/.1b11chccjcch22c..djdhchchbh2d3bncd.cb111.g..")
+                .unwrap();
+        let side = 10 * 11 - 1;
+        let clues = (0..side * side)
+            .map(|i| match (i % side % 11, i / side % 11) {
+                (x, y) if x < 10 && y < 10 => small.clues()[y * 10 + x],
+                _ => Clue::Unknown,
+            })
+            .collect();
+        let input = kit::puzzlink::to_puzzlink(&Puzzle::new(side, side, clues).unwrap());
+        let json = |text: String| serde_json::from_str::<Value>(&text).unwrap();
+        let first = json(crate::solve_url_first(&input).unwrap());
+        assert_eq!(first["solutions"], "1");
+        assert_eq!(first["more_pending"], false);
+        let rated = json(crate::solve_url_rating(&input).unwrap());
+        assert_eq!(rated["more_pending"], true);
+        assert_eq!(rated["solutions"], "1");
+        assert!(rated["steps"].is_null());
+        let more = json(crate::solve_url_more(&input).unwrap());
+        assert_eq!(more["more_pending"], false);
+        assert_eq!(more["solutions"], "1");
+        assert_eq!(more["unsolved"], 0);
+        assert_eq!(more["cells"], first["cells"]);
+        assert!(more["steps"].as_array().unwrap().len() > 1000);
+        // A single call runs both passes.
+        let whole = json(crate::solve_url(&input).unwrap());
+        assert_eq!(whole["more_pending"], false);
+        assert_eq!(whole["steps"], more["steps"]);
+        assert_eq!(whole["rating_hundredths"], more["rating_hundredths"]);
+    }
+
+    #[test]
+    fn blank_board_flag() {
+        // cspuz has no rule that asks for a triangle; the flag tells the page where that matters.
+        for (input, fits) in [
+            ("shakashaka/3/2/gggggg", true),
+            (EASY, false),
+            (HARD, false),
+        ] {
+            let first: Value =
+                serde_json::from_str(&crate::solve_url_first(input).unwrap()).unwrap();
+            assert_eq!(first["blank_fits"], fits, "{input}");
+        }
     }
 }

@@ -171,3 +171,80 @@ fn no_trial_and_work_cap() {
     assert!(s.work <= 10);
     assert_eq!(s.state, State::Stuck);
 }
+
+#[test]
+fn no_limits() {
+    // Without limits the own boards get the same answer.
+    for line in include_str!("../../testdata/own.tsv").lines() {
+        let (id, url) = line.split_once('\t').unwrap();
+        let p = puzzlink::parse(url).unwrap();
+        let more = solve(&p, &Limits::unlimited());
+        assert_eq!(more.state, State::Solved, "{id}");
+        assert_eq!(more.cells, solve(&p, &Limits::default()).cells, "{id}");
+    }
+    // Several answers: it still stops.
+    let p = puzzlink::parse("shakashaka/3/2/gggggg").unwrap();
+    assert_eq!(solve(&p, &Limits::unlimited()).state, State::Stuck);
+}
+
+#[test]
+fn small_boards_finish_only_with_one_answer() {
+    // Every board of six cells (white, black, 0, 1 or 2 in each): a finished board means
+    // exactly one answer, and a contradiction means none.
+    let kinds = [
+        Clue::None,
+        Clue::Unknown,
+        Clue::Number(0),
+        Clue::Number(1),
+        Clue::Number(2),
+    ];
+    let (mut finished, mut several) = (0, 0);
+    for (w, h) in [(2, 3), (3, 2)] {
+        for code in 0..5usize.pow(6) {
+            let clues = (0..6).map(|i| kinds[code / 5usize.pow(i) % 5]).collect();
+            let p = Puzzle::new(w, h, clues).unwrap();
+            let count = count_solutions(&p, 2, 1_000_000);
+            assert!(!count.exhausted, "{w}x{h} {code}");
+            let solved = solve(&p, &Limits::unlimited());
+            match solved.state {
+                State::Solved => {
+                    assert_eq!(count.solutions, 1, "{w}x{h} {code}");
+                    let cells: Vec<u8> = solved
+                        .cells
+                        .iter()
+                        .map(|m| m.trailing_zeros() as u8)
+                        .collect();
+                    assert_eq!(Some(cells), count.first, "{w}x{h} {code}");
+                    finished += 1;
+                }
+                State::Broken => assert_eq!(count.solutions, 0, "{w}x{h} {code}"),
+                State::Stuck => {}
+            }
+            several += usize::from(count.solutions == 2);
+        }
+    }
+    assert!(finished >= 10 && several >= 1, "{finished} {several}");
+}
+
+#[test]
+fn bare_board() {
+    // Where no clue forbids the board without triangles, only the rule that asks for one does.
+    for (url, fits) in [
+        ("shakashaka/2/2/gggg", true),
+        ("shakashaka/3/2/gggggg", true),
+        ("shakashaka/1/1/.", true),
+        // A wall of clues that want no triangle between two rows of white cells.
+        ("shakashaka/3/3/i0.0i", true),
+        ("shakashaka/3/3/i1.0i", false),
+        // Three white cells in an L are no rectangle.
+        ("shakashaka/2/2/.ggg", false),
+    ] {
+        let p = puzzlink::parse(url).unwrap();
+        assert_eq!(blank_fits(&p), fits, "{url}");
+        assert_eq!(
+            check_solution(&p, &vec![0; p.len()]),
+            Err(RuleError::NoTriangle),
+            "{url}"
+        );
+    }
+}

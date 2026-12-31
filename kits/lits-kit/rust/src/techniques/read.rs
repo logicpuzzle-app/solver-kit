@@ -23,9 +23,14 @@ pub(super) fn round(
     for (r, room) in p.rooms.iter().enumerate() {
         let d = super::read_shape::filter(p, c, r, &domains, focus)?;
         let colors = common(g, c, r, &d)?;
+        let mut noted = false;
         for &i in room {
             if colors[i] != c[i] {
-                focus.extend(room);
+                // Once per room: a large room that changes cell after cell would repeat itself.
+                if !noted {
+                    focus.extend(room);
+                    noted = true;
+                }
                 if next[i].is_some() && next[i] != colors[i] {
                     return Err(SQUARE);
                 }

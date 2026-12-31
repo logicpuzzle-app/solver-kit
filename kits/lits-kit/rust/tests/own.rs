@@ -1,4 +1,4 @@
-use lits_kit::{check_solution, count_solutions, puzzlink, solve, Limits, State};
+use lits_kit::{check_solution, count_solutions, puzzlink, solve, Limits, Puzzle, State};
 #[test]
 fn own() {
     let known: std::collections::HashMap<_, _> = include_str!("../../testdata/own-answers.tsv")
@@ -161,4 +161,78 @@ fn internal_border_separates_tetromino() {
     assert!(check_solution(&p, &[true, true, true, true, false, false]).is_err());
     // The original border remains in the serialized URL.
     assert_eq!(puzzlink::to_puzzlink(&p), "https://puzz.link/p?lits/3/2/g0");
+}
+
+#[test]
+fn no_limits() {
+    // Without limits the own boards get the same answer.
+    for line in include_str!("../../testdata/own.tsv").lines() {
+        let (id, url) = line.split_once('\t').unwrap();
+        let p = puzzlink::parse(url).unwrap();
+        let more = solve(&p, &Limits::unlimited());
+        assert_eq!(more.state, State::Solved, "{id}");
+        assert_eq!(more.black, solve(&p, &Limits::default()).black, "{id}");
+    }
+    // Several answers: it still stops.
+    let p = puzzlink::parse("lits/8/8/37aqai4742c0aq0m07sgtpng").unwrap();
+    assert_eq!(solve(&p, &Limits::unlimited()).state, State::Stuck);
+}
+
+#[test]
+fn large_board_is_attempted() {
+    // One room of 904 cells: nothing can be decided, but the solver looks.
+    let p = puzzlink::parse("lits/226/4/").unwrap();
+    assert_eq!(p.len(), 904);
+    assert_eq!(p.rooms().len(), 1);
+    let s = solve(&p, &Limits::default());
+    assert_eq!(s.state, State::Stuck);
+    assert!(s.work > 0);
+}
+
+#[test]
+fn narrow_board_keeps_the_piece_across_the_row_end() {
+    // Two columns: the S piece on cells 1, 2, 3, 4 runs over the end of a row and is no 2x2 block.
+    // The board has that answer and one more, so no technique may finish it.
+    let p = puzzlink::parse("lits/2/4/0j0").unwrap();
+    for answer in [[1, 2, 3, 4], [2, 4, 5, 7]] {
+        let black: Vec<bool> = (0..8).map(|i| answer.contains(&i)).collect();
+        assert!(check_solution(&p, &black).is_ok(), "{answer:?}");
+    }
+    assert_eq!(count_solutions(&p, 2, 100_000).solutions, 2);
+    for limits in [Limits::default(), Limits::unlimited()] {
+        assert_ne!(solve(&p, &limits).state, State::Solved);
+    }
+}
+
+#[test]
+fn small_boards_finish_only_with_one_answer() {
+    // Every way to draw the borders of a small board: a finished board means exactly one answer,
+    // and a contradiction means none. Narrow boards are where pieces wrap around a row end.
+    let (mut finished, mut several) = (0, 0);
+    for (w, h) in [(2, 3), (2, 4), (2, 5), (3, 3), (4, 2), (5, 2)] {
+        let (v, hz) = ((w - 1) * h, w * (h - 1));
+        for bits in 0u32..1 << (v + hz) {
+            let vertical = (0..v).map(|i| bits >> i & 1 == 1).collect();
+            let horizontal = (0..hz).map(|i| bits >> (v + i) & 1 == 1).collect();
+            let Some(p) = Puzzle::new(w, h, vertical, horizontal) else {
+                continue;
+            };
+            let count = count_solutions(&p, 2, 10_000_000);
+            assert!(!count.exhausted, "{w}x{h} {bits}");
+            let solved = solve(&p, &Limits::unlimited());
+            match solved.state {
+                State::Solved => {
+                    assert_eq!(count.solutions, 1, "{w}x{h} {bits}");
+                    let black: Vec<bool> = solved.black.iter().map(|c| *c == Some(true)).collect();
+                    assert_eq!(Some(black), count.first, "{w}x{h} {bits}");
+                    finished += 1;
+                }
+                State::Broken => assert_eq!(count.solutions, 0, "{w}x{h} {bits}"),
+                State::Stuck => {}
+            }
+            several += usize::from(count.solutions == 2);
+        }
+    }
+    // Few boards this small have one answer; most have several or none.
+    assert!(finished >= 1 && several > 1000, "{finished} {several}");
 }

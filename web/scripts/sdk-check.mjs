@@ -97,6 +97,23 @@ async function mainBoardReady() {
   assert.equal(await evaluate("document.querySelector('#error').hidden"), true,
     await evaluate("document.querySelector('#error').textContent"));
 }
+// One of the Shakashaka kit's own boards, ten by ten times, each copy walled off from the next. The count
+// finds the only answer, the default limits for a board over 900 cells stop short of the steps, and a run
+// without limits finishes it.
+function tiledShakashaka() {
+  const small = [];
+  for (const ch of ".1b11chccjcch22c..djdhchchbh2d3bncd.cb111.g..") {
+    const value = parseInt(ch, 16);
+    if (ch === ".") small.push(".");
+    else if (value < 15) small.push(String(value % 5), ..."g".repeat(Math.floor(value / 5)));
+    else small.push(..."g".repeat(ch.charCodeAt(0) - 102));
+  }
+  while (small.length < 100) small.push("g");
+  let body = "";
+  for (let y = 0; y < 109; y++) for (let x = 0; x < 109; x++) body += x % 11 < 10 && y % 11 < 10 ? small[y % 11 * 10 + x % 11] : ".";
+  return `p?shakashaka/109/109/${body}`;
+}
+
 function contract(r, kind) {
   assert.equal(r.kind, kind);
   assert.equal(r.status, "ok", JSON.stringify(r));
@@ -210,7 +227,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.32.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.34.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -529,6 +546,94 @@ try {
     };
     console.log(`PASS Double Choco: 200 cspuz answers match; first ${timing(firstTimes)}; rating ${timing(ratingTimes)}`);
     console.log("PASS Double Choco count, rating, steps, partial and nonunique");
+    for (const key of ["easy", "hard", "unknown"]) {
+      const url = sampleFixtures.shikaku[key];
+      const { result, parts } = await evaluate(`(async()=>{const parts=[];const result=await sdk.solve(${JSON.stringify(url)},{onPartial:r=>parts.push(r)});return {result,parts}})()`);
+      contract(result, "shikaku");
+      assert.equal(result.engine, "kit");
+      assert.equal(result.solutions, "1");
+      assert.equal(result.answerKind, "full");
+      assert.equal(result.raw.unsolved, 0);
+      assert.equal(result.difficultyVersion, 1);
+      assert.equal(parts.length, 1);
+      assert.equal(parts[0].ratingPending, true);
+      assert.equal(parts[0].raw.steps, null);
+      assert.deepEqual(parts[0].raw.walls, result.raw.walls);
+      assert.deepEqual(parts[0].raw.rects, result.raw.rects);
+      const raw = result.raw;
+      assert.equal(raw.steps.length, raw.step_count);
+      if (key === "hard") assert.ok(raw.steps.some(s=>s.tier>=4 && s.assumed.length));
+      if (key === "unknown") assert.ok(raw.clues.includes(-2));
+      assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(result)},{step:0}).querySelectorAll('circle').length`), raw.numbers.length);
+      assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(result)},{step:${raw.steps.length}}).querySelectorAll('.hw-step-wall').length`), raw.walls.length);
+      assert.equal(await evaluate(`sdk.renderAnswer(${JSON.stringify(result)},{step:${raw.steps.length}}).querySelectorAll('.hw-step-open').length`), 0);
+    }
+    for (const [key, solutions] of [["multiple", "2+"], ["none", "0"]]) {
+      const result = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.shikaku[key])})`);
+      contract(result, "shikaku");
+      assert.equal(result.solutions, solutions);
+      assert.equal(result.rating, null);
+      if (key === "multiple") {
+        assert.equal(result.engine, "cspuz-fallback");
+        assert.equal(result.answerKind, "common");
+      }
+    }
+    console.log("PASS Shikaku count, rating, steps, partial, unknown clues and nonunique");
+    const shikakuUrls = (await Promise.all(["own.tsv", "own-extra.tsv"].map(async file =>
+      (await readFile(new URL(`../../kits/shikaku-kit/testdata/${file}`, import.meta.url), "utf8"))
+        .trim().split(/\r?\n/).map(line => line.split("\t").at(-1))))).flat();
+    assert.equal(shikakuUrls.length, 127);
+    const shFirst = [], shRating = [];
+    for (const url of shikakuUrls) {
+      const compared = await evaluate(`(()=>{
+        const url=${JSON.stringify(url)};
+        const start=performance.now(),first=JSON.parse(dbWasm.solve_url_first(url)),firstMs=performance.now()-start;
+        const ratingStart=performance.now(),raw=JSON.parse(dbWasm.solve_url_rating(url)),ratingMs=performance.now()-ratingStart;
+        const cspuz=dbCall(dbCspuz,'_solve_problem','https://puzz.link/p?'+url).description;
+        return {firstMs,ratingMs,first,raw,unique:cspuz.isUnique,walls:dbEdges(cspuz,'boldWall'),crosses:dbEdges(cspuz,'cross')};
+      })()`);
+      const {raw, first, walls, crosses} = compared;
+      assert.equal(first.solutions, "1", url);
+      assert.equal(compared.unique, true, url);
+      assert.equal(raw.unsolved, 0, url);
+      assert.deepEqual(first.walls, walls, url);
+      assert.deepEqual(raw.walls, walls, url);
+      assert.deepEqual(first.rects, raw.rects, url);
+      const edges = [];
+      for (let i=0;i<raw.clues.length;i++) if (i%raw.cols+1<raw.cols) edges.push([i,i+1]);
+      for (let i=0;i<raw.clues.length-raw.cols;i++) edges.push([i,i+raw.cols]);
+      assert.deepEqual([...walls,...crosses].sort((a,b)=>a-b), edges.map((_, i)=>i), url);
+      const owner = Array(raw.clues.length).fill(-1);
+      raw.numbers.forEach((cell,id)=>owner[cell]=id);
+      const fixed = new Set();
+      const knownWalls = new Set();
+      for (const step of raw.steps) {
+        for (const [cell,id] of step.cells) {
+          assert.equal(owner[cell],-1,url);
+          owner[cell]=id;
+        }
+        for (const id of step.rects) { assert.ok(!fixed.has(id),url); fixed.add(id); }
+        for (const edge of step.wall) { assert.ok(!knownWalls.has(edge),url); knownWalls.add(edge); }
+        assert.ok(step.open.every(i=>crosses.includes(i)), url);
+      }
+      const startOwner = new Map(raw.numbers.map((cell,id)=>[cell,id]));
+      // The kit's initial singleton rectangles and adjacent clues already have walls.
+      edges.forEach(([a,b],edge)=>{
+        if (startOwner.has(a)&&startOwner.has(b) ||
+          [a,b].some(cell=>startOwner.has(cell)&&!fixed.has(startOwner.get(cell)))) knownWalls.add(edge);
+      });
+      assert.deepEqual([...knownWalls].sort((a,b)=>a-b),walls,url);
+      raw.rects.forEach(([x,y,w,h],id)=>{
+        assert.ok(w>0&&h>0,url);
+        for(let j=y;j<y+h;j++) for(let i=x;i<x+w;i++) assert.equal(owner[j*raw.cols+i],id,url);
+        assert.equal(owner.filter(n=>n===id).length,w*h,url);
+      });
+      assert.ok(owner.every(id=>id>=0),url);
+      assert.deepEqual(edges.flatMap(([a,b],i)=>owner[a]!==owner[b]?[i]:[]),walls,url);
+      shFirst.push(compared.firstMs);
+      shRating.push(compared.ratingMs);
+    }
+    console.log(`PASS Shikaku: 127 cspuz answers match; first ${timing(shFirst)}; rating ${timing(shRating)}`);
     const nm = await evaluate("renderResults.nurimisaki");
     const nmHard = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurimisaki.hard)})`);
     for (const result of [nm, nmHard]) {
@@ -1043,10 +1148,14 @@ try {
     console.log("PASS cspuz abort, replacement, worker load failure/recovery and blob cleanup");
     const sk = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.shakashaka.hard)})`);
     const lt = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.lits.hard)})`);
+    const sh = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.shikaku.hard)})`);
     const dc = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.dbchoco.hard)})`);
-    for (const [kind, reason] of [["dbchoco", "failed"], ["dbchoco", "undetermined"], ["dbchoco", "undetermined-stuck"], ["lits", "failed"], ["lits", "undetermined"], ["lits", "undetermined-stuck"], ["shakashaka", "failed"], ["shakashaka", "undetermined"], ["shakashaka", "undetermined-stuck"], ["akari", "undetermined"], ["hashi", "undetermined"], ["hashi", "failed"], ["star_battle", "undetermined"], ["star_battle", "failed"], ["nurimisaki", "failed"], ["nurimisaki", "undetermined"], ["nurimisaki", "undetermined-stuck"]]) {
-      const url = kind === "dbchoco" ? sampleFixtures.dbchoco.hard : kind === "lits" ? sampleFixtures.lits.hard : kind === "shakashaka" ? sampleFixtures.shakashaka.hard : samples[kind];
-      const unknownRaw = kind === "dbchoco" ? {
+    for (const [kind, reason] of [["shikaku", "failed"], ["shikaku", "undetermined"], ["shikaku", "undetermined-stuck"], ["dbchoco", "failed"], ["dbchoco", "undetermined"], ["dbchoco", "undetermined-stuck"], ["lits", "failed"], ["lits", "undetermined"], ["lits", "undetermined-stuck"], ["shakashaka", "failed"], ["shakashaka", "undetermined"], ["shakashaka", "undetermined-stuck"], ["akari", "undetermined"], ["hashi", "undetermined"], ["hashi", "failed"], ["star_battle", "undetermined"], ["star_battle", "failed"], ["nurimisaki", "failed"], ["nurimisaki", "undetermined"], ["nurimisaki", "undetermined-stuck"]]) {
+      const url = kind === "shikaku" ? sampleFixtures.shikaku.hard : kind === "dbchoco" ? sampleFixtures.dbchoco.hard : kind === "lits" ? sampleFixtures.lits.hard : kind === "shakashaka" ? sampleFixtures.shakashaka.hard : samples[kind];
+      const unknownRaw = kind === "shikaku" ? {
+        ...sh.raw, solutions: "?", status: "STOPPED", unknown: reason === "undetermined-stuck" ? 1 : 0,
+        ...(reason === "undetermined-stuck" ? {walls: [], rects: [], steps: null, techniques: null, unsolved: 5} : {}),
+      } : kind === "dbchoco" ? {
         ...dc.raw, solutions: "?", status: "STOPPED", unknown: reason === "undetermined-stuck" ? 1 : 0,
         ...(reason === "undetermined-stuck" ? { walls: [], steps: null, techniques: null, unsolved: 5 } : {}),
       } : kind === "shakashaka" ? {
@@ -1074,7 +1183,13 @@ try {
       contract(fallbackResult,kind);
       assert.equal(fallbackResult.solutions,"1");
       assert.equal(fallbackResult.answerKind,"full");
-      if (kind === "dbchoco" && reason !== "failed") {
+      if (kind === "shikaku" && reason !== "failed") {
+        assert.equal(fallbackResult.engine, "kit");
+        assert.deepEqual(fallbackResult.raw.walls, sh.raw.walls);
+        assert.deepEqual(fallbackResult.raw.rects, sh.raw.rects);
+        assert.equal(fallbackResult.rating, sh.rating);
+        assert.deepEqual(fallbackResult.raw.steps, unknownRaw.steps);
+      } else if (kind === "dbchoco" && reason !== "failed") {
         assert.equal(fallbackResult.engine, "kit");
         assert.deepEqual(fallbackResult.raw.walls, dc.raw.walls);
         assert.equal(fallbackResult.rating, dc.rating);
@@ -1153,6 +1268,168 @@ try {
       await evaluate(`(async()=>{const c=new AbortController();const p=sdk.solve(${JSON.stringify(samples.nurimisaki)},{signal:c.signal});c.abort();await p})()`);
     }
     console.log("PASS Nurimisaki steps stage: rating first, steps from the longer run, off unless asked, failure kept apart");
+    // A board the default limits leave open, solved with { unlimited: true }: the kit goes on without limits
+    // and cspuz runs beside it. The kit worker is mocked so each order of arrival can be played; cspuz is real.
+    const openRun = (url, firstRaw, moreRaw, when, options) => evaluate(`(async()=>{
+      const c=new AbortController();const pending=sdk.solve(${JSON.stringify(url)},{signal:c.signal});c.abort();await pending;
+      const NativeWorker=window.Worker;
+      let mockCreated=false,sendMore=null,stopped=0;const asked=[];
+      window.Worker=class extends EventTarget {
+        constructor(url,options){super();if(mockCreated)return new NativeWorker(url,options);mockCreated=true}
+        postMessage({id,more}){
+          asked.push(more===true);
+          const send=raw=>{const data={id,ok:true,json:JSON.stringify(raw)};this.dispatchEvent(new MessageEvent('message',{data}));this.onmessage?.({data})};
+          if(!more)queueMicrotask(()=>send(${JSON.stringify(firstRaw)}));
+          else if(${JSON.stringify(when)}==='first')queueMicrotask(()=>send(${JSON.stringify(moreRaw)}));
+          else if(${JSON.stringify(when)}==='last')sendMore=()=>send(${JSON.stringify(moreRaw)});
+        }
+        terminate(){stopped++}
+      };
+      const parts=[];const stop=new AbortController();
+      try{
+        // "last": the kit answers only once cspuz has shown the answer. "abort": the caller stops there instead.
+        const final=await sdk.solve(${JSON.stringify(url)},{...${JSON.stringify(options)},signal:stop.signal,onPartial:r=>{
+          parts.push(r);if(${JSON.stringify(when)}==='abort')stop.abort();else sendMore?.()}});
+        return {final,parts,asked,stopped};
+      }finally{window.Worker=NativeWorker}
+    })()`);
+    for (const [kind, real, answer] of [["lits", lt, "black"], ["shakashaka", sk, "cells"], ["dbchoco", dc, "walls"], ["shikaku", sh, "walls"]]) {
+      const url = sampleFixtures[kind].hard;
+      const open = { ...real.raw, solutions: "?", status: "STOPPED", unknown: 1, [answer]: [], steps: null,
+        techniques: null, unsolved: 5, more_pending: true, ...(kind === "shikaku" ? {rects: []} : {}) };
+      const solved = { ...real.raw, more_pending: false };
+      for (const [ask, when, found] of [[true, "first", true], [true, "last", true], [true, "first", false], [true, "last", false], [false, "first", true]]) {
+        const run = await openRun(url, open, found ? solved : { ...open, more_pending: false }, when, { unlimited: ask });
+        contract(run.final, kind);
+        assert.equal(run.final.engine, "kit"); assert.equal(run.final.solutions, "1"); assert.equal(run.final.answerKind, "full");
+        assert.equal(run.final.raw.more_pending, false); assert.equal(run.final.ratingPending, false);
+        assert.deepEqual(run.final.raw[answer], real.raw[answer]); assert.equal(run.final.rating, real.rating);
+        assert.deepEqual(run.asked, ask ? [false, true] : [false]);
+        if (ask && when === "last") {
+          // cspuz came first: the answer is shown while the kit is still measuring.
+          assert.equal(run.parts.length, 1);
+          assert.equal(run.parts[0].ratingPending, true); assert.equal(run.parts[0].solutions, "1");
+          assert.equal(run.parts[0].answerKind, "full"); assert.equal(run.parts[0].rating, null);
+          assert.equal(run.parts[0].raw.steps, null); assert.deepEqual(run.parts[0].raw[answer], real.raw[answer]);
+        } else assert.equal(run.parts.length, 0);
+        if (ask && found) { assert.deepEqual(run.final.raw.steps, real.raw.steps); assert.equal(run.final.raw.unsolved, 0); }
+        else { assert.equal(run.final.raw.steps, null); assert.equal(run.final.raw.unsolved, 5); }
+        // The kit finished first: cspuz is no longer needed and is stopped.
+        assert.equal(await evaluate("blobs.size"), 0);
+      }
+      // Several answers: cspuz settles it, and the kit, which could never finish, is stopped.
+      const many = await openRun(sampleFixtures[kind].multiple, open, null, "never", { unlimited: true });
+      assert.equal(many.final.status, "ok"); assert.equal(many.final.solutions, "2+");
+      assert.equal(many.final.engine, "cspuz-fallback"); assert.equal(many.final.rating, null);
+      assert.equal(many.parts.length, 0); assert.equal(many.stopped, 1);
+      // Stopping while the kit is still at work leaves nothing running.
+      const halted = await openRun(url, open, null, "abort", { unlimited: true });
+      assert.equal(halted.final.status, "aborted"); assert.equal(halted.parts.length, 1); assert.equal(halted.stopped, 1);
+      assert.equal(await evaluate("blobs.size"), 0);
+      await evaluate(`(async()=>{const c=new AbortController();const p=sdk.solve(${JSON.stringify(url)},{signal:c.signal});c.abort();await p})()`);
+    }
+    console.log("PASS open boards with unlimited: kit first, cspuz first, kit stuck, several answers, abort, off unless asked");
+    // Both workers mocked, to play the answers cspuz does not give for the fixtures: no verdict, a broken
+    // board, a failure, and a count that differs from the kit's. Each reply comes after its own delay.
+    const bothRun = (url, firstRaw, kitMore, cspuz, options = { unlimited: true }) => evaluate(`(async()=>{
+      const drop=async()=>{for(const u of [${JSON.stringify(url)},${JSON.stringify(cspuzUrl)}]){
+        const c=new AbortController();const p=sdk.solve(u,{signal:c.signal});c.abort();await p}};
+      await drop();
+      const NativeWorker=window.Worker;
+      let made=0;const stopped=[0,0];
+      window.Worker=class extends EventTarget {
+        constructor(){super();this.n=made++}
+        postMessage(message){
+          const send=(body,delay)=>setTimeout(()=>{if(this.dead)return;const data={id:message.id,...body};
+            this.dispatchEvent(new MessageEvent('message',{data}));this.onmessage?.({data})},delay);
+          const kitMore=${JSON.stringify(kitMore)},cspuz=${JSON.stringify(cspuz)};
+          if(this.n>0)send(cspuz.body,cspuz.delay);
+          else if(!message.more)send({ok:true,json:JSON.stringify(${JSON.stringify(firstRaw)})},0);
+          else if(kitMore)send(kitMore.body,kitMore.delay);
+        }
+        terminate(){this.dead=true;stopped[this.n]++}
+      };
+      const parts=[];
+      try{const final=await sdk.solve(${JSON.stringify(url)},{...${JSON.stringify(options)},onPartial:r=>parts.push(r)});return {final,parts,stopped:[...stopped],made}}
+      finally{window.Worker=NativeWorker;await drop()}
+    })()`);
+    const kitReply = (raw, delay) => ({ delay, body: { ok: true, json: JSON.stringify(raw) } });
+    const cspuzReply = (board, delay) => ({ delay, body: { ok: true, solve: { status: "ok", description: { width: 5, height: 5, data: [], ...board } } } });
+    {
+      const url = sampleFixtures.lits.hard;
+      const open = { ...lt.raw, solutions: "?", status: "STOPPED", unknown: 1, black: [], steps: null,
+        techniques: null, unsolved: 5, more_pending: true };
+      const solved = { ...lt.raw, more_pending: false };
+      // cspuz finds an answer and cannot say whether it is the only one: the kit goes on and settles it.
+      let run = await bothRun(url, open, kitReply(solved, 300), cspuzReply({ hasAnswer: true }, 0));
+      assert.equal(run.final.solutions, "1"); assert.equal(run.final.engine, "kit");
+      assert.deepEqual(run.final.raw.steps, lt.raw.steps); assert.deepEqual(run.stopped, [0, 0]); assert.equal(run.parts.length, 0);
+      run = await bothRun(url, open, kitReply({ ...open, more_pending: false }, 300), cspuzReply({ hasAnswer: true }, 0));
+      assert.equal(run.final.status, "ok"); assert.equal(run.final.solutions, "?"); assert.deepEqual(run.stopped, [0, 0]);
+      // No answer at all: the kit stops.
+      run = await bothRun(url, open, null, cspuzReply({ hasAnswer: false }, 0));
+      assert.equal(run.final.solutions, "0"); assert.deepEqual(run.stopped, [1, 0]);
+      // cspuz fails: the kit's own run still counts.
+      run = await bothRun(url, open, kitReply(solved, 300), { delay: 0, body: { ok: false, error: "x", errorKey: "solver_failed" } });
+      assert.equal(run.final.solutions, "1"); assert.equal(run.final.engine, "kit"); assert.deepEqual(run.final.raw.steps, lt.raw.steps);
+      // The kit's run breaks down (a Wasm trap): its worker is thrown away and cspuz decides.
+      run = await bothRun(url, open, { delay: 0, body: { ok: false, error: "unreachable", errorKey: "solver_failed" } },
+        cspuzReply({ hasAnswer: true, isUnique: false }, 300));
+      assert.equal(run.final.status, "ok"); assert.equal(run.final.solutions, "2+"); assert.deepEqual(run.stopped, [1, 0]);
+      // A unique verdict without a board cannot be merged. That is cspuz failing: the kit's finished board
+      // stands, and the solve fails only if the kit stops short. Neither order leaves a worker at work.
+      const boardless = { hasAnswer: true, isUnique: true, data: undefined };
+      for (const [kitDelay, cspuzDelay] of [[300, 0], [0, 300]]) {
+        run = await bothRun(url, open, kitReply(solved, kitDelay), cspuzReply(boardless, cspuzDelay));
+        assert.equal(run.final.solutions, "1"); assert.equal(run.final.engine, "kit");
+        assert.deepEqual(run.final.raw.steps, lt.raw.steps); assert.equal(run.parts.length, 0);
+        assert.deepEqual(run.stopped, kitDelay ? [0, 0] : [0, 1]);
+        run = await bothRun(url, open, kitReply({ ...open, more_pending: false }, kitDelay), cspuzReply(boardless, cspuzDelay));
+        assert.equal(run.final.status, "error"); assert.deepEqual(run.stopped, [0, 0]); assert.equal(run.parts.length, 0);
+      }
+      assert.equal(run.made, 2);
+    }
+    {
+      // Shakashaka where the board without triangles fits every other rule: cspuz counts it and the kit,
+      // like pzpr, does not. Whichever comes first, the kit's finished board stands.
+      const url = sampleFixtures.shakashaka.hard;
+      const open = { ...sk.raw, solutions: "?", status: "STOPPED", unknown: 1, cells: [], steps: null,
+        techniques: null, unsolved: 5, more_pending: true, blank_fits: true };
+      const solved = { ...sk.raw, more_pending: false, blank_fits: true };
+      const several = { hasAnswer: true, isUnique: false, width: sk.raw.cols, height: sk.raw.rows };
+      for (const [kitDelay, cspuzDelay] of [[300, 0], [0, 300]]) {
+        const run = await bothRun(url, open, kitReply(solved, kitDelay), cspuzReply(several, cspuzDelay));
+        assert.equal(run.final.solutions, "1"); assert.equal(run.final.engine, "kit");
+        assert.deepEqual(run.final.raw.steps, sk.raw.steps); assert.equal(run.parts.length, 0);
+      }
+      // The kit stops short: only then does cspuz's verdict stand, as before.
+      let run = await bothRun(url, open, kitReply({ ...open, more_pending: false }, 300), cspuzReply(several, 0));
+      assert.equal(run.final.solutions, "2+"); assert.deepEqual(run.stopped, [0, 0]);
+      // Where the two agree on the rules, cspuz's "several" ends the kit's run at once.
+      run = await bothRun(url, { ...open, blank_fits: false }, kitReply(solved, 300), cspuzReply(several, 0));
+      assert.equal(run.final.solutions, "2+"); assert.deepEqual(run.stopped, [1, 0]);
+    }
+    assert.equal(await evaluate("blobs.size"), 0);
+    console.log("PASS open boards with unlimited: no verdict, no answer, failures on either side, a board that cannot be merged, differing rules");
+    // Two columns, where an S piece runs over a row end: the count stops at its limit, no technique may
+    // finish the board, and cspuz finds the second answer.
+    const narrow = "p?lits/2/150/mb5ipcmb5ipcmb5ipcmb5ipcmb5ipc1hoce33gos671hoce33gos671hoce33gos671hoce33gos671hoce33gos64";
+    for (const unlimited of [false, true]) {
+      const result = await evaluate(`sdk.solve(${JSON.stringify(narrow)},{unlimited:${unlimited}})`);
+      assert.equal(result.status, "ok"); assert.equal(result.solutions, "2+"); assert.equal(result.rating, null);
+    }
+    console.log("PASS LITS on two columns: several answers are not taken for one");
+    // The same with nothing mocked: the count knows the answer, and only the run without limits gives the steps.
+    const tiled = tiledShakashaka();
+    const tiledPlain = await evaluate(`sdk.solve(${JSON.stringify(tiled)}).then(r=>({...r,raw:{...r.raw,cells:r.raw.cells.length}}))`);
+    assert.equal(tiledPlain.status, "ok"); assert.equal(tiledPlain.solutions, "1"); assert.equal(tiledPlain.answerKind, "full");
+    assert.equal(tiledPlain.raw.steps, null); assert.equal(tiledPlain.raw.more_pending, false); assert.equal(tiledPlain.raw.cells, 109 * 109);
+    const tiledMore = await evaluate(`(async()=>{const parts=[];const r=await sdk.solve(${JSON.stringify(tiled)},{unlimited:true,onPartial:p=>parts.push(p.ratingPending)});
+      return {...r,parts,raw:{...r.raw,cells:r.raw.cells.length,steps:r.raw.steps?.length,techniques:null}}})()`);
+    assert.equal(tiledMore.status, "ok"); assert.equal(tiledMore.solutions, "1"); assert.equal(tiledMore.engine, "kit");
+    assert.ok(tiledMore.raw.steps > 1000); assert.equal(tiledMore.raw.unsolved, 0); assert.ok(tiledMore.stars >= 1);
+    assert.deepEqual(tiledMore.parts, [true]); assert.equal(tiledMore.raw.more_pending, false);
+    console.log("PASS Shakashaka board left open by the default limits: steps only with unlimited");
     for (const [kind,url] of Object.entries(cspuzFixtures.kitIncomplete)) {
       const r=await evaluate(`sdk.solve(${JSON.stringify(url)})`);
       contract(r,kind);
@@ -1377,6 +1654,12 @@ try {
     assert.ok(await evaluate(`['#board svg','#hw-step-range','.hw-step-buttons','#hw-step-types','#hw-steps'].every(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return r.left>=0&&r.right<=390&&e.scrollWidth<=e.clientWidth+1})`));
     await send("Emulation.clearDeviceMetricsOverride");
     console.log("PASS main page Shakashaka: steps, English and 390px layout");
+    // The page asks for a run without limits: a board the default limits leave open still gets its steps.
+    await evaluate(`document.querySelector('#url').value=${JSON.stringify(tiledShakashaka())};document.querySelector('#form').requestSubmit()`);
+    await mainBoardReady();
+    await until("!document.querySelector('#hw-steps').hidden&&document.querySelector('#solving').hidden");
+    assert.ok(await evaluate("Number(document.querySelector('#hw-step-range').max)>0"));
+    console.log("PASS main page Shakashaka: a board left open by the default limits is solved without limits");
     await evaluate(`document.querySelector('#url').value=${JSON.stringify(sampleFixtures.lits.hard)};document.querySelector('#form').requestSubmit()`);
     await mainBoardReady();
     assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden"));
@@ -1390,6 +1673,24 @@ try {
     assert.ok(await evaluate(`['#board svg','#hw-step-range','.hw-step-buttons','#hw-step-types','#hw-steps'].every(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return r.left>=0&&r.right<=390&&e.scrollWidth<=e.clientWidth+1})`));
     await send("Emulation.clearDeviceMetricsOverride");
     console.log("PASS main page LITS: steps, English and 390px layout");
+    const shMobile = await evaluate(`(async()=> (await (await import('./sdk/v1/index.js')).solve(${JSON.stringify(sampleFixtures.shikaku.mobile)})).raw)()`);
+    await evaluate(`document.querySelector('#url').value=${JSON.stringify(sampleFixtures.shikaku.mobile)};document.querySelector('#form').requestSubmit()`);
+    await mainBoardReady();
+    assert.ok(await evaluate("!document.querySelector('#hw-steps').hidden"));
+    await evaluate("document.querySelector('#hw-steps summary').click()");
+    await until("document.querySelector('.hw-step-board')");
+    await evaluate("document.querySelector('#hw-step-last').click()");
+    assert.match(await evaluate("document.querySelector('#detail').textContent"), /shikaku-kit/);
+    assert.match(await evaluate("document.querySelector('#hw-step-description').textContent"), /Fixes/);
+    assert.equal(await evaluate("document.querySelectorAll('#board .hw-step-wall').length"), shMobile.walls.length);
+    await evaluate("document.querySelector('[name=language][value=ja]').click()");
+    assert.match(await evaluate("document.querySelector('#hw-step-description').textContent"), /マスが決まる/);
+    await evaluate("document.querySelector('[name=language][value=en]').click()");
+    await send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await until("innerWidth===390");
+    assert.ok(await evaluate(`['#board svg','#hw-step-range','.hw-step-buttons','#hw-step-types','#hw-steps'].every(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return r.left>=0&&r.right<=390&&e.scrollWidth<=e.clientWidth+1})`));
+    await send("Emulation.clearDeviceMetricsOverride");
+    console.log("PASS main page Shikaku: steps, Japanese/English and 390px layout");
     const dbMobile = await evaluate(`(async()=> (await (await import('./sdk/v1/index.js')).solve(${JSON.stringify(sampleFixtures.dbchoco.mobile)})).raw)()`);
     const shapeStep = dbMobile.steps.findIndex(s=>s.shapes.length) + 1;
     assert.ok(shapeStep > 0);

@@ -165,6 +165,8 @@ async function solve(input) {
       signal: solveController.signal,
       // 既定の上限で解ききれなかった盤面は、難易度を出したあとで手順だけを求め直す
       steps: true,
+      // 上限で打ち切らない。既定の上限で止まった盤面は、使える手がなくなるまで解き続ける（中止ボタンで止められる）
+      unlimited: true,
       onProgress: p => {
         if (run !== solveSeq) return;
         lastProgress = p;
@@ -206,24 +208,26 @@ async function solve(input) {
 
 function render(r) {
   lastResult = r;
-  stepBox.hidden = !["yajilin", "heyawake", "hashi", "star_battle", "nurimisaki", "shakashaka", "lits", "dbchoco"].includes(r.kind) || r.solutions !== "1" || !r.steps?.length;
+  stepBox.hidden = !["yajilin", "heyawake", "hashi", "star_battle", "nurimisaki", "shakashaka", "lits", "dbchoco", "shikaku"].includes(r.kind) || r.solutions !== "1" || !r.steps?.length;
   if (!stepBox.hidden) {
     const hashi = r.kind === "hashi";
     const starbattle = r.kind === "star_battle";
-    const nurimisaki = ["nurimisaki", "shakashaka", "lits", "dbchoco"].includes(r.kind);
+    const nurimisaki = ["nurimisaki", "shakashaka", "lits", "dbchoco", "shikaku"].includes(r.kind);
     const yajilin = r.kind === "yajilin";
     stepBox.classList.toggle("yajilin-steps", yajilin);
     stepBox.classList.toggle("hashi-steps", hashi);
     stepBox.classList.toggle("starbattle-steps", starbattle);
     stepBox.classList.toggle("nurimisaki-steps", nurimisaki);
     stepBox.classList.toggle("dbchoco-steps", r.kind === "dbchoco");
+    stepBox.classList.toggle("shikaku-steps", r.kind === "shikaku");
     const chainLegend = stepBox.querySelector(".hw-legend-chain");
-    chainLegend.hidden = !nurimisaki;
+    chainLegend.hidden = !nurimisaki || r.kind === "shikaku";
     chainLegend.dataset.i18n = ["shakashaka", "lits", "dbchoco"].includes(r.kind) ? "shakashaka_step_chain" : "nurimisaki_step_chain";
     chainLegend.textContent = t(chainLegend.dataset.i18n);
     for (const key of ["current", "seed", "assume"]) {
       const item = stepBox.querySelector(`.hw-legend-${key}`);
       item.dataset.i18n = `${nurimisaki ? key === "current" ? "hw" : key === "assume" ? "nurimisaki" : "sb" : starbattle || yajilin ? "sb" : hashi && key !== "assume" ? "hashi" : "hw"}_step_${key}`;
+      if (r.kind === "shikaku") item.dataset.i18n = `shikaku_step_${key}`;
       if (r.kind === "dbchoco") item.dataset.i18n = `dbchoco_step_${key}`;
       if (r.kind === "lits" && key === "assume") item.dataset.i18n = "sb_step_assume";
       item.textContent = t(item.dataset.i18n);
@@ -244,6 +248,7 @@ function render(r) {
   else if (r.kind === "nurimisaki") renderNurimisaki(r);
   else if (r.kind === "lits") renderLits(r);
   else if (r.kind === "dbchoco") renderDbchoco(r);
+  else if (r.kind === "shikaku") renderShikaku(r);
   else if (r.kind === "shakashaka") renderShakashaka(r);
   else if (r.kind === "numlin") renderNumlin(r);
   else renderYajilin(r);
@@ -845,6 +850,8 @@ function renderLits(r) { renderNurimisaki(r); }
 
 function renderDbchoco(r) { renderNurimisaki(r); }
 
+function renderShikaku(r) { renderNurimisaki(r); }
+
 function renderShakashaka(r) { renderNurimisaki(r); }
 
 function renderNurimisaki(r) {
@@ -868,13 +875,13 @@ function renderNurimisaki(r) {
     rating = r.rating_hundredths != null ? shownRating(r.rating_hundredths) : null;
     label = rating != null ? `★${starsOf(rating)}(${rating.toFixed(2)})` : t("unrated");
     if (r.steps_pending) notes.push(t("steps_measuring"));
-    else if (r.unsolved > 0) notes.push(t(r.kind === "dbchoco" ? "dbchoco_remaining" : "nurimisaki_remaining", { n: r.unsolved }));
+    else if (r.unsolved > 0) notes.push(t(r.kind === "shikaku" ? "shikaku_remaining" : r.kind === "dbchoco" ? "dbchoco_remaining" : "nurimisaki_remaining", { n: r.unsolved }));
     else if (top) notes.push(hardestTechnique(top));
   }
   verdict({ starCount: rating != null ? starsOf(rating) : null, label, sub: notes.join(" / "), tone, rating });
   details([
     [t("board"), `${r.cols}×${r.rows}`],
-    [t(r.kind === "lits" ? "lits_rooms" : r.kind === "shakashaka" ? "shakashaka_clues" : r.kind === "dbchoco" ? "dbchoco_clues" : "nurimisaki_circle_count"), r.kind === "lits" ? new Set(r.rooms).size : r.clues.filter(clue => clue >= (r.kind === "shakashaka" ? -1 : 0)).length],
+    [t(r.kind === "lits" ? "lits_rooms" : r.kind === "shakashaka" ? "shakashaka_clues" : ["dbchoco", "shikaku"].includes(r.kind) ? "dbchoco_clues" : "nurimisaki_circle_count"), r.kind === "lits" ? new Set(r.rooms).size : r.kind === "shikaku" ? r.numbers.length : r.clues.filter(clue => clue >= (r.kind === "shakashaka" ? -1 : 0)).length],
     [t("hardest_technique_label"), top ?? "—"],
     [t("nurimisaki_tier"), r.tier ?? "—"],
     [t("sb_step_count"), r.step_count ?? "—"],
@@ -1029,7 +1036,7 @@ function nurimisakiStepDescription(step) {
 function renderStepTypes(steps, kind) {
   const hashi = kind === "hashi";
   const starbattle = kind === "star_battle";
-  const nurimisaki = ["nurimisaki", "shakashaka", "lits", "dbchoco"].includes(kind);
+  const nurimisaki = ["nurimisaki", "shakashaka", "lits", "dbchoco", "shikaku"].includes(kind);
   const yajilin = kind === "yajilin";
   const technique = yajilin ? yajilinStepName : nurimisaki ? nurimisakiTopTechnique : starbattle ? starbattleTopTechnique : hashi ? hashiTopTechnique : heyawakeTopTechnique;
   const level = step => yajilin ? step.kind : starbattle || nurimisaki ? step.rank : hashi ? step.stars_hundredths ?? 0 : step.level;
@@ -1064,14 +1071,14 @@ function renderStep() {
   }
   const steps = lastResult.steps;
   const step = steps[stepAt - 1];
-  const position = t(["star_battle", "nurimisaki", "shakashaka", "lits", "dbchoco"].includes(lastResult.kind) ? "sb_step_position" : "hw_step_position", { at: stepAt, total: steps.length });
+  const position = t(["star_battle", "nurimisaki", "shakashaka", "lits", "dbchoco", "shikaku"].includes(lastResult.kind) ? "sb_step_position" : "hw_step_position", { at: stepAt, total: steps.length });
   const hashi = lastResult.kind === "hashi";
   const starbattle = lastResult.kind === "star_battle";
-  const nurimisaki = ["nurimisaki", "shakashaka", "lits", "dbchoco"].includes(lastResult.kind);
+  const nurimisaki = ["nurimisaki", "shakashaka", "lits", "dbchoco", "shikaku"].includes(lastResult.kind);
   const yajilin = lastResult.kind === "yajilin";
   const name = step ? (yajilin ? yajilinStepName(step) : nurimisaki ? nurimisakiTopTechnique(step) : starbattle ? starbattleTopTechnique(step) : hashi ? hashiTopTechnique(step) : heyawakeTopTechnique(step)) : hashi || starbattle || nurimisaki || yajilin ? t("problem") : "";
   $("hw-step-heading").textContent = name ? `${position}　${name}` : position;
-  $("hw-step-description").textContent = yajilin ? yajilinStepDescription(step) : lastResult.kind === "lits" ? litsStepDescription(step) : lastResult.kind === "dbchoco" ? dbchocoStepDescription(step) : lastResult.kind === "shakashaka" ? shakashakaStepDescription(step) : nurimisaki ? nurimisakiStepDescription(step) : starbattle ? starbattleStepDescription(step) : hashi ? hashiStepDescription(step) : stepDescription(step);
+  $("hw-step-description").textContent = yajilin ? yajilinStepDescription(step) : lastResult.kind === "lits" ? litsStepDescription(step) : lastResult.kind === "shikaku" ? shikakuStepDescription(step) : lastResult.kind === "dbchoco" ? dbchocoStepDescription(step) : lastResult.kind === "shakashaka" ? shakashakaStepDescription(step) : nurimisaki ? nurimisakiStepDescription(step) : starbattle ? starbattleStepDescription(step) : hashi ? hashiStepDescription(step) : stepDescription(step);
   renderDbchocoShapes(lastResult.kind === "dbchoco" ? step?.shapes : null);
   stepRange.max = steps.length;
   stepRange.value = stepAt;
@@ -1196,6 +1203,18 @@ function litsStepDescription(step) {
   const parts = [info?.[`text_${currentLang()}`], t(key, { black, white })];
   if (step.rounds != null) parts.push(t("lits_read", { n: step.rounds, round: step.rounds === 1 ? "round" : "rounds" }));
   else if (step.assumed.length) parts.push(t("lits_trial"));
+  return parts.filter(Boolean).join(" ");
+}
+
+function shikakuStepDescription(step) {
+  if (!step) return t("shikaku_start");
+  const info = nurimisakiTechnique(step);
+  const parts = [info?.[`text_${currentLang()}`]];
+  const n = step.cells.length, m = step.rects.length;
+  if (n) parts.push(t(n === 1 ? "shikaku_fix_one" : "shikaku_fix", { n }));
+  if (m) parts.push(t(m === 1 ? "shikaku_rect_one" : "shikaku_rect", { m }));
+  if (step.rounds != null) parts.push(t("shikaku_read", { n: step.rounds, round: step.rounds === 1 ? "round" : "rounds" }));
+  else if (step.assumed.length) parts.push(t("shikaku_trial"));
   return parts.filter(Boolean).join(" ");
 }
 

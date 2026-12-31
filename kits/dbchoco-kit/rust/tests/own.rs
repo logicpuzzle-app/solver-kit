@@ -368,6 +368,11 @@ fn ambiguous_boards_are_not_finished() {
             }
             let solved = solve(&q, &Limits::default());
             assert_ne!(solved.state, State::Solved, "board {index}");
+            // Nor without limits, which the page uses once the default ones stop.
+            if solved.state == State::Stuck && p.len() <= 25 {
+                let more = solve(&q, &Limits::unlimited());
+                assert_ne!(more.state, State::Solved, "board {index}");
+            }
             if c.solutions >= 2 {
                 several += 1;
             } else {
@@ -376,4 +381,79 @@ fn ambiguous_boards_are_not_finished() {
         }
     }
     assert!(several >= 30 && none >= 30, "{several} {none}");
+}
+
+#[test]
+fn large_board() {
+    // One row of 1,000 cells, coloured in pairs (white gray, gray white, ...):
+    // every block is a white cell with the gray cell beside it.
+    let gray: Vec<bool> = (0..1000).map(|i| matches!(i % 4, 1 | 2)).collect();
+    let p = Puzzle::new(1000, 1, gray, vec![Clue::None; 1000]).unwrap();
+    let s = solve(&p, &Limits::default());
+    assert_eq!(s.state, State::Solved);
+    let walls: Vec<bool> = s.walls.iter().map(|wall| *wall == Some(true)).collect();
+    assert!(check_solution(&p, &walls).is_ok());
+    assert!(walls
+        .iter()
+        .enumerate()
+        .all(|(e, &wall)| wall == (e % 2 == 1)));
+    assert!(s.steps.iter().all(|step| step.technique != "long_read"));
+    let untouched = solve(
+        &p,
+        &Limits {
+            large_work: 0,
+            ..Limits::default()
+        },
+    );
+    assert_eq!(untouched.state, State::Stuck);
+    assert!(untouched.steps.is_empty());
+}
+
+#[test]
+fn no_limits() {
+    // Without limits the small own boards get the same answer.
+    for line in include_str!("../../testdata/own.tsv").lines() {
+        let (id, url) = line.split_once('\t').unwrap();
+        let p = puzzlink::parse(url).unwrap();
+        if p.len() > 36 {
+            continue;
+        }
+        let more = solve(&p, &Limits::unlimited());
+        assert_eq!(more.state, State::Solved, "{id}");
+        assert_eq!(more.walls, solve(&p, &Limits::default()).walls, "{id}");
+    }
+}
+
+#[test]
+fn small_boards_finish_only_with_one_answer() {
+    // Every colouring of a small board, bare or with one number in the first cell: a finished
+    // board means exactly one answer, and a contradiction means none.
+    let (mut finished, mut several) = (0, 0);
+    for (w, h) in [(2, 3), (3, 2), (2, 4), (4, 2), (3, 3)] {
+        let n = w * h;
+        for bits in 0u32..1 << n {
+            for first in 0..=n / 2 {
+                let gray = (0..n).map(|i| bits >> i & 1 == 1).collect();
+                let mut clues = vec![Clue::None; n];
+                if first > 0 {
+                    clues[0] = Clue::Number(first as u32);
+                }
+                let Some(p) = Puzzle::new(w, h, gray, clues) else {
+                    continue;
+                };
+                let count = count_solutions(&p, 2, 2_000_000);
+                assert!(!count.exhausted, "{w}x{h} {bits} {first}");
+                match solve(&p, &Limits::unlimited()).state {
+                    State::Solved => {
+                        assert_eq!(count.solutions, 1, "{w}x{h} {bits} {first}");
+                        finished += 1;
+                    }
+                    State::Broken => assert_eq!(count.solutions, 0, "{w}x{h} {bits} {first}"),
+                    State::Stuck => {}
+                }
+                several += usize::from(count.solutions == 2);
+            }
+        }
+    }
+    assert!(finished >= 10 && several >= 10, "{finished} {several}");
 }

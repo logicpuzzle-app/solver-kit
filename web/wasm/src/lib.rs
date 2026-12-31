@@ -5,12 +5,29 @@
 //! 難易度較正の出どころ: 数独は tmp/npgen-puzsq-sudoku-fit.md(puzsq 211 問)、
 //! スリザーリンクとヤジリンは各 kit 側(1,585 問 / 8,814 問)。
 //! モデル版はパズル種ごとに独立で、結果 JSON の difficulty_version が示す。
+mod shikaku;
+use shikaku::{is_shikaku, solve_shikaku, solve_shikaku_first, solve_shikaku_more, solve_shikaku_rating};
 mod dbchoco;
-use dbchoco::{is_dbchoco, solve_dbchoco, solve_dbchoco_first, solve_dbchoco_rating};
+use dbchoco::{is_dbchoco, solve_dbchoco, solve_dbchoco_first, solve_dbchoco_more, solve_dbchoco_rating};
 mod lits;
-use lits::{is_lits, solve_lits, solve_lits_first, solve_lits_rating};
+use lits::{is_lits, solve_lits, solve_lits_first, solve_lits_more, solve_lits_rating};
 mod shakashaka;
-use shakashaka::{is_shakashaka, solve_shakashaka, solve_shakashaka_first, solve_shakashaka_rating};
+use shakashaka::{
+    is_shakashaka, solve_shakashaka, solve_shakashaka_first, solve_shakashaka_more,
+    solve_shakashaka_rating,
+};
+
+/// 手筋ソルバーに渡す上限の選び方(シャカシャカ・LITS・ダブルチョコ)。
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    /// 既定の上限。解ききれなければ `more_pending` を立てて返す。
+    First,
+    /// 上限なし。既定の上限で解ききれなかった盤面に使う。
+    More,
+    /// 既定の上限で解き、解ききれなければ続けて上限なしで解く(1 回の呼び出しで済ませるとき)。
+    /// 上限なしでも解ききれなければ、既定の上限での結果を返す。
+    Both,
+}
 
 mod nurimisaki;
 use nurimisaki::{
@@ -1708,6 +1725,8 @@ pub fn solve_url_first(input: &str) -> Result<String, JsError> {
         solve_shakashaka_first(input).map_err(|message| JsError::new(&message))
     } else if is_lits(strip_query(input)) {
         solve_lits_first(input).map_err(|message| JsError::new(&message))
+    } else if is_shikaku(strip_query(input)) {
+        solve_shikaku_first(input).map_err(|message| JsError::new(&message))
     } else if is_dbchoco(strip_query(input)) {
         solve_dbchoco_first(input).map_err(|message| JsError::new(&message))
     } else if is_nurimisaki(strip_query(input)) {
@@ -1717,7 +1736,8 @@ pub fn solve_url_first(input: &str) -> Result<String, JsError> {
     }
 }
 
-/// `solve_url_first` の続き。結果は `solve_url` と同じ。
+/// `solve_url_first` の続き。結果は `solve_url` と同じ。ただしシャカシャカ・LITS・ダブルチョコで、手筋ソルバーが
+/// 既定の上限で解ききれなかったときは、そこまでの結果に `more_pending` を立てて返す(続きは `solve_url_more`)。
 #[wasm_bindgen]
 pub fn solve_url_rating(input: &str) -> Result<String, JsError> {
     if is_yajilin(strip_query(input)) {
@@ -1732,6 +1752,8 @@ pub fn solve_url_rating(input: &str) -> Result<String, JsError> {
         solve_shakashaka_rating(input).map_err(|message| JsError::new(&message))
     } else if is_lits(strip_query(input)) {
         solve_lits_rating(input).map_err(|message| JsError::new(&message))
+    } else if is_shikaku(strip_query(input)) {
+        solve_shikaku_rating(input).map_err(|message| JsError::new(&message))
     } else if is_dbchoco(strip_query(input)) {
         solve_dbchoco_rating(input).map_err(|message| JsError::new(&message))
     } else if is_nurimisaki(strip_query(input)) {
@@ -1749,6 +1771,27 @@ pub fn solve_url_steps(input: &str) -> Result<String, JsError> {
         solve_nurimisaki_steps(input).map_err(|message| JsError::new(&message))
     } else {
         Ok(r#"{"solved":false}"#.to_string())
+    }
+}
+
+/// `solve_url_rating` の結果で `more_pending` が真だった盤面(既定の上限で解ききれなかった
+/// シャカシャカ・LITS・ダブルチョコ)を、上限なしで解き直す。結果の形は `solve_url_rating` と同じ。
+/// 作業量の合計では止まらないので、待てないときは呼び出し側が Worker ごと止める。解ききれなければ、
+/// 既定の上限で止まったときと同じ形(手順なし)の結果を返す。
+/// ほかの種類は `solve_url` と同じ結果を返す。
+#[wasm_bindgen]
+pub fn solve_url_more(input: &str) -> Result<String, JsError> {
+    let query = strip_query(input);
+    if is_shakashaka(query) {
+        solve_shakashaka_more(input).map_err(|message| JsError::new(&message))
+    } else if is_lits(query) {
+        solve_lits_more(input).map_err(|message| JsError::new(&message))
+    } else if is_shikaku(query) {
+        solve_shikaku_more(input).map_err(|message| JsError::new(&message))
+    } else if is_dbchoco(query) {
+        solve_dbchoco_more(input).map_err(|message| JsError::new(&message))
+    } else {
+        solve_url(input)
     }
 }
 
@@ -1778,6 +1821,8 @@ pub fn solve_url(input: &str) -> Result<String, JsError> {
         solve_shakashaka(input)
     } else if is_lits(query) {
         solve_lits(input)
+    } else if is_shikaku(query) {
+        solve_shikaku(input)
     } else if is_dbchoco(query) {
         solve_dbchoco(input)
     } else if is_nurimisaki(query) {

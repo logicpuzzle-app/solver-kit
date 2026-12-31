@@ -1,3 +1,4 @@
+use super::Pass;
 use dbchoco_kit::{self as kit, Clue, Puzzle, State};
 use serde::Serialize;
 
@@ -92,6 +93,8 @@ struct DbchocoResult {
     unknown: usize,
     rating_hundredths: Option<i32>,
     rating_pending: bool,
+    /// The default allowance left the board open; `solve_url_more` goes on without limits.
+    more_pending: bool,
     top_technique: Option<DbchocoTechnique>,
     tier: Option<u8>,
     step_count: Option<usize>,
@@ -148,6 +151,7 @@ fn count_dbchoco(input: &str, node_limit: u64) -> Result<(Puzzle, DbchocoResult)
         solutions,
         unknown: usize::from(solutions != "1"),
         rating_hundredths: None,
+        more_pending: false,
         rating_pending: matches!(solutions, "1" | "?") && puzzle.len() <= DBCHOCO_RATING_MAX_CELLS,
         top_technique: None,
         tier: None,
@@ -234,12 +238,30 @@ fn wall_edges(solved: &kit::Solved) -> Vec<usize> {
         .collect()
 }
 
-fn rate_dbchoco(puzzle: &Puzzle, mut out: DbchocoResult) -> DbchocoResult {
+fn rate_dbchoco(puzzle: &Puzzle, mut out: DbchocoResult, pass: Pass) -> DbchocoResult {
     out.rating_pending = false;
     if !matches!(out.solutions, "1" | "?") || puzzle.len() > DBCHOCO_RATING_MAX_CELLS {
         return out;
     }
-    let solved = kit::solve(puzzle, &kit::Limits::default());
+    let mut solved = kit::solve(
+        puzzle,
+        &if pass == Pass::More {
+            kit::Limits::unlimited()
+        } else {
+            kit::Limits::default()
+        },
+    );
+    // The default allowance keeps the steps of the boards it finishes as they were.
+    // A board it leaves open goes on without limits: in a later call for the page,
+    // which runs cspuz beside it, or at once for a single call.
+    if solved.state == State::Stuck && pass == Pass::First {
+        out.more_pending = true;
+    } else if solved.state == State::Stuck && pass == Pass::Both {
+        let more = kit::solve(puzzle, &kit::Limits::unlimited());
+        if more.state == State::Solved {
+            solved = more;
+        }
+    }
     if solved.state == State::Broken {
         return out;
     }
@@ -283,7 +305,13 @@ fn rate_dbchoco(puzzle: &Puzzle, mut out: DbchocoResult) -> DbchocoResult {
 
 pub(super) fn solve_dbchoco(input: &str) -> Result<String, String> {
     let (puzzle, out) = count_dbchoco(input, DBCHOCO_SEARCH_NODES)?;
-    serde_json::to_string(&rate_dbchoco(&puzzle, out)).map_err(|e| e.to_string())
+    serde_json::to_string(&rate_dbchoco(&puzzle, out, Pass::Both)).map_err(|e| e.to_string())
+}
+
+/// The board again without limits, for a result that came back with `more_pending`.
+pub(super) fn solve_dbchoco_more(input: &str) -> Result<String, String> {
+    let (puzzle, out) = count_dbchoco(input, DBCHOCO_SEARCH_NODES)?;
+    serde_json::to_string(&rate_dbchoco(&puzzle, out, Pass::More)).map_err(|e| e.to_string())
 }
 
 pub(super) fn solve_dbchoco_first(input: &str) -> Result<String, String> {
@@ -301,7 +329,7 @@ pub(super) fn solve_dbchoco_rating(input: &str) -> Result<String, String> {
         Some((kept_input, puzzle, out)) if kept_input == input => (puzzle, out),
         _ => count_dbchoco(input, DBCHOCO_SEARCH_NODES)?,
     };
-    serde_json::to_string(&rate_dbchoco(&puzzle, out)).map_err(|e| e.to_string())
+    serde_json::to_string(&rate_dbchoco(&puzzle, out, Pass::First)).map_err(|e| e.to_string())
 }
 
 pub(super) fn is_dbchoco(query: &str) -> bool {
@@ -437,7 +465,7 @@ mod tests {
         assert_eq!(out.solutions, "?");
         assert!(out.rating_pending);
         assert!(out.walls.is_empty());
-        let rated = rate_dbchoco(&puzzle, out);
+        let rated = rate_dbchoco(&puzzle, out, Pass::Both);
         assert!(!rated.rating_pending);
         assert!(rated.rating_hundredths.is_some());
         // The finished board settles the count that the search left open.
@@ -454,11 +482,41 @@ mod tests {
         // Several answers: the hand solver stops, so the count stays open for cspuz.
         let (puzzle, out) = count_dbchoco("dbchoco/2/2/cj", 1).unwrap();
         assert_eq!(out.solutions, "?");
-        let rated = rate_dbchoco(&puzzle, out);
+        let rated = rate_dbchoco(&puzzle, out, Pass::Both);
         assert_eq!(rated.solutions, "?");
         assert_eq!(rated.status, "STOPPED");
         assert_eq!(rated.unknown, 1);
         assert!(rated.walls.is_empty());
         assert!(rated.steps.is_none());
+    }
+
+    #[test]
+    fn dbchoco_passes() {
+        // The default pass reports a board it leaves open; the pass without limits takes it from there.
+        let (puzzle, out) = count_dbchoco("dbchoco/2/2/cj", 1).unwrap();
+        let first = rate_dbchoco(&puzzle, out, Pass::First);
+        assert!(first.more_pending);
+        assert_eq!(first.solutions, "?");
+        let (puzzle, out) = count_dbchoco("dbchoco/2/2/cj", 1).unwrap();
+        let more = rate_dbchoco(&puzzle, out, Pass::More);
+        assert!(!more.more_pending);
+        assert_eq!(more.solutions, "?");
+        assert!(more.steps.is_none());
+        let (puzzle, out) = count_dbchoco("dbchoco/2/2/cj", 1).unwrap();
+        assert!(!rate_dbchoco(&puzzle, out, Pass::Both).more_pending);
+        // A board the default pass finishes asks for nothing more, and gets the same answer either way.
+        for input in [EASY, HARD] {
+            let first: Value =
+                serde_json::from_str(&crate::solve_url_first(input).unwrap()).unwrap();
+            assert_eq!(first["more_pending"], false);
+            let rated: Value =
+                serde_json::from_str(&crate::solve_url_rating(input).unwrap()).unwrap();
+            assert_eq!(rated["more_pending"], false);
+            let more: Value = serde_json::from_str(&crate::solve_url_more(input).unwrap()).unwrap();
+            assert_eq!(more["more_pending"], false);
+            assert_eq!(more["solutions"], "1");
+            assert_eq!(more["walls"], rated["walls"]);
+            assert!(more["steps"].is_array());
+        }
     }
 }

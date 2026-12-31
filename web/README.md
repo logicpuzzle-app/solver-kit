@@ -1,6 +1,6 @@
 # solver-web — LogicPuzzle Solver
 
-puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解くツール。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ は難易度も推定する。cspuz の141種は唯一性判定と解答に対応（上記13種を含む）。ナンバーリンクも解の有無・唯一性判定と解答図に対応。
+puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解くツール。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ・四角に切れ は難易度も推定する。cspuz の141種は唯一性判定と解答に対応（上記14種を含む）。ナンバーリンクも解の有無・唯一性判定と解答図に対応。
 
 - 本番: https://solver.logicpuzzle.app
   (App Hosting URL: https://solver--puzzle-square.asia-east1.hosted.app)
@@ -13,6 +13,7 @@ puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解く�
 - へやわけ: `kits/heyawake-kit`(難易度 v7)
 - 橋をかけろ: `kits/hashi-kit`(難易度 v3、[hashi-solver](https://github.com/mukki-kimukki/hashi-solver) by mukki の Rust 移植、MIT)
 - スターバトル: `kits/starbattle-kit`（難易度 v1）
+- 四角に切れ: `kits/shikaku-kit`（難易度 v1）
 - ダブルチョコ: `kits/dbchoco-kit`（難易度 v1）
 - LITS: `kits/lits-kit`（難易度 v1）
 - シャカシャカ: `kits/shakashaka-kit`（難易度 v2）
@@ -206,7 +207,9 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.32.0"`）。
+- `VERSION`: SDK のバージョン文字列（現在 `"1.34.0"`）。
+  1.34.0 で四角に切れが難易度・手順つきの `kit` になった。
+  1.33.0 で LITS・シャカシャカ・ダブルチョコは、独自ソルバーだけで判定できる盤面が増えた。LITS とシャカシャカは、手筋で盤面が埋まれば唯一解と判定する（ダブルチョコと同じ）。この 2 種は、難易度と手順を出す大きさの上限が 2,500 マスから 20,000 マスになった（ダブルチョコは 2,500 マスのまま）。LITS とダブルチョコは 900 マスを超える盤面も手筋で解く。このため、大きい盤面では `unlimited` を付けなくても結果が出るまでの時間が延びることがある（2,500 マスのダブルチョコで 1 分ほど）。LITS は、幅が 2 マスの盤面で手筋ソルバーが正しい置き方（行末をまたぐ S 字形）を候補から落としていた誤りを直した。複数解の盤面を唯一解としていた判定が正しくなり、幅 2 の唯一解の盤面では、答えは同じまま手順と難易度が変わることがある。`solve` に `unlimited` が加わり、手筋が既定の上限で止まった盤面を上限なしで解き続けられる（下の `solve` の説明。solver.logicpuzzle.app のページはこれを付けて呼ぶ）。この 3 種の `raw` に `more_pending` が加わった（`solve` の結果では常に `false`）。上限なしで解き直すのは既定の上限で解ききれなかった盤面だけなので、既定の上限で解けていた盤面の結果は変わらない（上の幅 2 の LITS を除く）。
   1.32.0 でダブルチョコは、解の数の探索が打ち切られても手筋で盤面が埋まれば唯一解と判定し、cspuz を呼ばなくなった。
   1.31.0 でダブルチョコが難易度・手順つきの `kit` になった。
   1.30.0 でヤジリンの判定が速くなり、最後の手段の読み方と上限の数え方が変わった（止まるまでの手順と難易度は同じ。最後の手段を使う盤面では `raw.steps` と `rating` が変わることがあり、`kind` 26 は出なくなった。引数と結果の形は同じ）。1.29.0 でシャカシャカの手順が形の定石の名前（0 の斜め・壁から 1 マスの黒マス・黒マス挟み など 25 手筋）で出るようになり、難易度が v2 になった。1.28.0 でヤジリンに、手筋が止まったあとの最後の手段（広い場合分けと、矢印の組の勘定・禁止形・場合分けを使う長い読み）が加わり、`raw.steps` の `kind` が 24〜28 まで増えた。1.27.0 で LITS が難易度・手順つきの `kit` になった。1.26.0 でシャカシャカが難易度・手順つきの `kit` になった。1.25.0 でましゅの仮置きが線の端と丸の通り方の場合分けになり、難易度がモデル v5 になった（`rating`・`stars`・`raw.level` の値が変わる。`difficultyVersion` は 5。引数と結果の形は同じ）。1.24.0 でヤジリンの難易度がモデル v6 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 6。`raw.level` は 1〜10 の手筋の段階、`raw.dp` は v6 の点数になり、`raw` に `rating_pending`・`rating_skipped`・`steps` が加わった）。ヤジリンでも `onPartial` が呼ばれる。1.23.0 で橋をかけろが hashi-solver の新しい版に合わせた判定になり、難易度がモデル v3 になった（`rating`・`stars`・手順の値が変わる。`difficultyVersion` は 3。`raw` に `hashi_solver_lookahead_stars` が加わった。引数と結果の形は同じ）。1.22.0 でぬりみさきの難易度がモデル v2 になり（`rating`・`stars` の値が変わる。`difficultyVersion` は 2）、`solve` に `steps` オプション、結果に `stepsPending` が加わった（下記）。1.21.0 でましゅの手筋が増え（通路・内と外・くびれ）、難易度がモデル v4 になった（`rating`・`stars`・`raw.level` の値が変わる。`difficultyVersion` は 4。引数と結果の形は同じ）。1.20.0 でぬりみさきが難易度・手順つきの `kit` になった。1.19.0 でましゅの難易度がモデル v3 になった（`rating`・`stars` の値が変わる。`difficultyVersion` は 3。引数と結果の形は同じ）。1.18.0 でスターバトルが難易度・手順つきの `kit` になった。
@@ -215,26 +218,36 @@ if (sdk.supportedKind(url)) {
   全サイズでハイブリッドになった（引数と結果の形は 1.3.0 と同じ。協調 SAT が解いたときは
   `raw.winner` が `"coop"` になる）。
 - `supportedKind(url)`: `sudoku` / `slitherlink` / `yajilin` / `nurikabe` / `akari` /
-  `masyu` / `heyawake` / `hashi` / `star_battle` / `nurimisaki` / `shakashaka` / `lits` / `dbchoco` / `numlin`、または生成一覧の `key`、未対応なら `null`。
+  `masyu` / `heyawake` / `hashi` / `star_battle` / `nurimisaki` / `shakashaka` / `lits` / `dbchoco` / `shikaku` / `numlin`、または生成一覧の `key`、未対応なら `null`。
   `key` は元ソースのモジュール名（例: `star_battle`、URL は `starbattle`）。
   種別の検出だけを行い、盤面のパース・解析は行わない。
   puzz.link URL と `p?kind/...`・クエリ部分を受け付ける。
   スリザーリンクの URL は `slither`、ましゅは `mashu` / `masyu` / `pearl`、橋をかけろは `hashi` / `hashikake` / `bridges` に対応する。
-- `solve(url, { signal, onProgress, onPartial, engine = "auto", threads = "auto", steps = false } = {})`:
+- `solve(url, { signal, onProgress, onPartial, engine = "auto", threads = "auto", steps = false, unlimited = false } = {})`:
   `Promise<SolveResult>`。`engine` は `auto` / `sat` / `dfs`、`threads` は `auto` または
   1〜64 の整数（DFS は同時実行最大8）。両オプションはナンバーリンクだけに適用する。
   自動選択は上記「ナンバーリンク」節と同じ。`onProgress` もナンバーリンクのみで、
   `{status, engine, done, total, percent, threads, wall_ms}`、DFS はさらに `stage, direction` を受け取る。
   `percent` は推定不能な間 `null`。コールバックの例外は解析に影響しない。
-  `onPartial` は、難易度の測定に時間がかかる種類（ヤジリン・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ）で、答えと解の数が決まった時点に
+  `onPartial` は、難易度の測定に時間がかかる種類（ヤジリン・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ・四角に切れ）で、答えと解の数が決まった時点に
   1 回だけ呼ばれる。引数は `SolveResult` と同じ形で、`ratingPending` が `true`、`rating`・`stars` は `null`。
-  唯一解で解答図が完成しているときだけ呼ばれる（複数解・解なし・cspuz での解き直しが要る盤面では呼ばれない）。
+  唯一解で解答図が完成しているときだけ呼ばれる（複数解・解なし・cspuz での解き直しが要る盤面では呼ばれない。`unlimited` を付けたときの例外は下）。
   このあと `solve` の Promise が難易度の入った結果で解決する。中止したときは `aborted` で解決する。
   `steps`（既定は `false`）を `true` にすると、ぬりみさきで、既定の上限では手筋で解ききれなかった唯一解の盤面について、
   難易度を出したあとに長い上限で手順（`raw.steps`）を求め直す（数秒〜数十秒かかることがある）。このとき `onPartial` が
   もう 1 回、`stepsPending` が `true`・`rating` 入りの結果で呼ばれ、そのあと Promise が解決する。求め直しても
   解ききれなかった場合は `raw.steps` が `null` のまま、`raw.steps_failed` が `true` になる。難易度（`rating`）は
   求め直しの前後で変わらない。`steps` を付けなければこの段は動かず、結果の出る速さは今までどおり。
+  `unlimited`（既定は `false`）を `true` にすると、シャカシャカ・LITS・ダブルチョコ・四角に切れで、手筋ソルバーが既定の上限で止まった盤面を、
+  作業量の合計に上限を置かずに解き続ける。LITS・シャカシャカ・四角に切れの深い仮置きと、ダブルチョコの長い読みは、1 手あたりの作業量の枠も外れる。
+  短い読みなど、手筋の定義にあたる個別の上限は残り、その範囲で使える手がなくなれば手詰まりで終わる。いつ終わるかは決まらないので、待てないときは `signal` で止める。
+  解の数がまだ決まっていない盤面では cspuz を並行して走らせ、先に決まったほうを採る。手筋が先に解ききれば cspuz を止めて
+  その結果を返す。cspuz が先に複数解・解なしと判定すれば手筋を止める。cspuz が先に唯一解と判定したときは、`onPartial` が
+  `ratingPending` が `true`・解答図入りの結果で呼ばれ、手筋が終わってから Promise が解決する（解ききれば難易度と手順が入り、
+  解ききれなければ、既定の上限で止まったときの `raw`（手順なし）に cspuz の解答図を合わせた結果になる）。
+  シャカシャカで `raw.blank_fits` が `true` の盤面（下のシャカシャカの説明）は、cspuz とキットで解の数え方が違うので、
+  cspuz が先に終わっても手筋の結果を待ち、手筋が解ききれなかったときだけ cspuz の判定を使う。
+  付けなければ、既定の上限で止まった盤面は今までどおり cspuz だけで判定する。
 - `renderAnswer(result, { doc = document, labels = {}, step } = {})`: `SVGSVGElement | null`。
   `solve()` の結果から解答盤面を生成する。解が表示できない場合は本体ページと同じ問題盤面・
   途中盤面を返す。`status !== "ok"`・`raw` がない・描画できない場合は `null`。
@@ -242,7 +255,7 @@ if (sdk.supportedKind(url)) {
   `doc` には生成先の Document を指定できる。SVG は白背景と描画属性を持ち、solver の CSS や
   i18n の読み込みは不要。`viewBox` と既存の上限幅を持つため、呼び出し側の CSS で
   `svg { max-width: 100%; height: auto; }` を指定して縮小できる。
-  へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ の `raw.steps` がある場合、`step` に 0 から `raw.steps.length` までの整数を指定すると、
+  へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ・四角に切れ の `raw.steps` がある場合、`step` に 0 から `raw.steps.length` までの整数を指定すると、
   その手までに確定した盤面を返す。0 は問題盤面で、最後の手では解答と同じマスの色・橋の本数・★・三角形・ブロックの境界線がそろう（スターバトルの手順図では ×、ぬりみさき・シャカシャカ・LITSでは白の点、ダブルチョコでは線なしの辺に × も表示）。
   手順図の `aria-label` は `labels.step` で指定できる（既定値は `"Solution steps"`）。
   `step` を省略した場合や有効な手順がない場合は通常の解答図を返す。
@@ -389,7 +402,7 @@ type SolveResult = {
 - `engine`: 既存6種は `kit`、ナンバーリンクは `numlin`、一般パズルは `cspuz`。
   既存6種の独自探索が `solutions: "?"` になった場合だけ cspuz で再判定し、
   `solutions` を置き換えて `cspuz-fallback` を返す。この場合も難易度は `null`。
-SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独自ソルバーを持つのは7種になった。SDK 1.16.0 で橋をかけろが加わり8種になった。SDK 1.18.0 でスターバトルが加わり9種になった。SDK 1.20.0 でぬりみさきが加わり10種になった。SDK 1.26.0 でシャカシャカが加わり11種になった。SDK 1.27.0 で LITS が加わり12種になった。SDK 1.31.0 でダブルチョコが加わり13種になった。
+SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独自ソルバーを持つのは7種になった。SDK 1.16.0 で橋をかけろが加わり8種になった。SDK 1.18.0 でスターバトルが加わり9種になった。SDK 1.20.0 でぬりみさきが加わり10種になった。SDK 1.26.0 でシャカシャカが加わり11種になった。SDK 1.27.0 で LITS が加わり12種になった。SDK 1.31.0 でダブルチョコが加わり13種になった。SDK 1.34.0 で四角に切れが加わり14種になった。
 
 ### SDK 1.3.0 の cspuz 再判定
 
@@ -399,14 +412,14 @@ SDK 1.5.0 でへやわけもこの「既存」の側（`kit`）に入り、独�
 |---|---|---|
 | `invalid` / `error`（読めない・動かない） | cspuz で解く | cspuz が `ok` なら `engine: "cspuz-fallback"` の cspuz 結果。失敗なら独自ソルバーの結果のまま |
 | `solutions: "?"`（唯一性探索が上限） | cspuz で再判定 | 1.2.0 と同じ（`cspuz-fallback`、難易度 `null`） |
-| 唯一解だが手筋で盤面が埋まらない（`unknown` / `unsolved` / `STOPPED`。数独・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ は唯一解の答えが得られていれば対象外） | cspuz で解答盤面を得る | `engine: "kit"` と推定難易度はそのまま。`raw.fallback = { engine: "cspuz", board }`、`answerKind: "full"`、`renderAnswer` は cspuz の盤面を描く |
+| 唯一解だが手筋で盤面が埋まらない（`unknown` / `unsolved` / `STOPPED`。数独・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ・四角に切れ は唯一解の答えが得られていれば対象外） | cspuz で解答盤面を得る | `engine: "kit"` と推定難易度はそのまま。`raw.fallback = { engine: "cspuz", board }`、`answerKind: "full"`、`renderAnswer` は cspuz の盤面を描く |
 
-へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ は、独自ソルバーが `solutions: "2+"` を返したときも cspuz を呼ぶ
+へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ・四角に切れ は、独自ソルバーが `solutions: "2+"` を返したときも cspuz を呼ぶ
 （`multipleReason`、`engine: "cspuz-fallback"`）。へやわけは解の一例（`answerKind: "example"`）、
-橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ はすべての解で共通する部分（`answerKind: "common"`）を表示する。
+橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ・四角に切れ はすべての解で共通する部分（`answerKind: "common"`）を表示する。
 
-ぬりみさき・シャカシャカ・LITS・ダブルチョコ の `solutions: "?"` では、cspuz が唯一解と確認できれば `engine: "kit"` として難易度・手順を保持し、
-cspuz の完全解で `black`（シャカシャカは `cells`、ダブルチョコは `walls`）を確認または補完する。複数解・解なし・失敗の場合は難易度を返さない。
+ぬりみさき・シャカシャカ・LITS・ダブルチョコ・四角に切れ の `solutions: "?"` では、cspuz が唯一解と確認できれば `engine: "kit"` として難易度・手順を保持し、
+cspuz の完全解で `black`（シャカシャカは `cells`、ダブルチョコ・四角に切れは `walls`）を確認または補完する。複数解・解なし・失敗の場合は難易度を返さない。
 
 cspuz を呼ぶときは、cspuz が知らない種類名（`pearl` など）を cspuz の key に置き換える。
 
@@ -491,7 +504,7 @@ SDK 1.2.0 では別オリジンでの cspuz 11種、複数解（例示/共通マ
 全 defaultStyle、Worker の中止・上書き・読込失敗と復帰、独自探索上限から実 cspuz への
 fallback、日英表示と対応一覧も検証する。テスト URL は `scripts/fixtures/cspuz-puzzles.json`
 に収録し、出典は cspuz_core のテスト。
-ダブルチョコでは `kits/dbchoco-kit/testdata/own.tsv`・`own-extra.tsv` の自前200問を追加で検証し、cspuz と境界線・線なしの辺を照合する。Wasm の二段階それぞれの時間も表示する。
+ダブルチョコでは `kits/dbchoco-kit/testdata/own.tsv`・`own-extra.tsv` の自前200問、四角に切れでは `kits/shikaku-kit/testdata/own.tsv`・`own-extra.tsv` の自前127問を検証し、cspuz と境界線・線なしの辺を照合する。Wasm の二段階それぞれの時間も表示する。
 8964 / 8965 が使用中なら空きポートを使い、既存サーバーには触れない。
 `SOLVER_PORT` / `SDK_HOST_PORT` で希望ポート、`CHROME` で Chrome 実行ファイルを指定できる。
 成功は exit 0、失敗は exit 1、Chrome がない・起動できない場合は理由を表示して exit 2。
@@ -509,16 +522,26 @@ fallback、日英表示と対応一覧も検証する。テスト URL は `scrip
 各 `steps` は `white`、`triangles`（マス番号と向き）、`shaded`（向き未定）、
 `focus`、`assumed`（cell と state）、`rounds`、`chain` を含む。
 `renderAnswer` の `step: 0` は問題盤面、最終手は三角形の位置と向きが解答に一致する。
+`blank_fits` は、三角形を 1 つも置かない盤面がほかの規則をすべて満たすとき `true`。pzpr は三角形が 1 つ以上あることを求めるので、キットはこの盤面を答えに数えないが、cspuz は数える（このとき cspuz の解の数はキットより 1 つ多い）。
+手筋ソルバーが既定の上限で止まった盤面は、`solve` に `unlimited: true` を付けると上限なし（`Limits::unlimited()`）で解き続ける（Wasm の結果では `more_pending` が `true` になり、続きは `solve_url_more` が返す）。解の数の探索（2,000 ノード）が打ち切られても、手筋ソルバーが盤面を最後まで埋め、その盤面がルールを満たせば `solutions` は `"1"` になる。探索が決まらず、手筋も既定の上限で止まったときは、cspuz に判定を頼む（`unlimited` を付けたときは、上限なしの手筋と並べて走らせる）。20,000 マスを超える場合は難易度測定を省く。
 
 LITS（`lits`）の `raw` は二段階で返る。 `rows`・`cols` は盤面サイズ、`rooms` は行優先の部屋番号、`black` は黒マス番号の配列。
 `status`、`solutions`、`unknown`、`rating_hundredths`、`rating_pending`、`top_technique`、`tier`、`step_count`、`unsolved`、`difficulty_version`（1）、`techniques`、`steps` はぬりみさきと同様。
 各手は `technique`、`tier`、`rank`、`basic`、`black`・`white`（確定マス）、`focus`（根拠のマス）、`rooms`（対象部屋）、`assumed`（cell と black）、`rounds`（読みの巡数）、`chain`（[マス番号, 色]、1 が黒）を持つ。
+手筋ソルバーが既定の上限で止まった盤面は、`solve` に `unlimited: true` を付けると上限なし（`Limits::unlimited()`）で解き続ける（Wasm の結果では `more_pending` が `true` になり、続きは `solve_url_more` が返す）。解の数の探索（150 ノード）が打ち切られても、手筋ソルバーが盤面を最後まで埋め、その盤面がルールを満たせば `solutions` は `"1"` になる。探索が決まらず、手筋も既定の上限で止まったときは、cspuz に判定を頼む（`unlimited` を付けたときは、上限なしの手筋と並べて走らせる）。20,000 マスを超える場合は難易度測定を省く。
 
 ダブルチョコ（`dbchoco`）の `raw` は、LITS と同じ二段階の難易度・手順情報を返す。
 `cols`・`rows` は盤面の幅と高さ。`gray` は行優先の色（0 = 白、1 = 灰色）、`clues` は行優先のヒント（-1 = なし、-2 = ?、0 以上 = 数字）。
 `walls` は確定した解の境界線の辺番号の配列。辺番号は左右に隣り合うマス間が `行 × (cols − 1) + 列`、次に上下に隣り合うマス間が `(cols − 1) × rows + 行 × cols + 列`。外枠は番号を持たない。
 `status`、`solutions`、`unknown`、`rating_hundredths`、`rating_pending`、`top_technique`、`tier`、`step_count`、`unsolved`、`difficulty_version`（1）、`techniques`、`steps` は LITS と同様。`unsolved` は手筋で残った未定辺数。
-解の数の探索（6 万ノード）が打ち切られても、手筋ソルバーが盤面を最後まで埋め、その盤面がルールを満たせば `solutions` は `"1"` になる（手筋はどれも、すべての解で成り立つことだけを決めるため）。探索も手筋も止まったときだけ cspuz に判定を頼む。
+解の数の探索（6 万ノード）が打ち切られても、手筋ソルバーが盤面を最後まで埋め、その盤面がルールを満たせば `solutions` は `"1"` になる（手筋はどれも、すべての解で成り立つことだけを決めるため）。探索が決まらず、手筋も既定の上限で止まったときは、cspuz に判定を頼む（`unlimited` を付けたときは、上限なしの手筋と並べて走らせる）。
+手筋ソルバーが既定の上限で止まった盤面は、`solve` に `unlimited: true` を付けると上限なし（`Limits::unlimited()`）で解き続ける（Wasm の結果では `more_pending` が `true` になり、続きは `solve_url_more` が返す）。900 マスを超える盤面は、作業量の上限をマス数の 2 乗に比例させ（`unlimited` では上限なし）、長い読みを使わずに解く。2,500 マスを超える場合は難易度測定を省く。
 
 各 `steps` は `technique`、`tier`、`rank`、`basic`、`wall`・`open`（確定した線あり・線なしの辺番号）、`focus`（マス番号）、`assumed`（edge と wall）、`rounds`（読みの巡数）、`chain`（[辺番号, 0 または 1]、1 が線あり）、`candidates`（置き方の数）、`shape_count`（形の種類数、該当しない手は null）、`shapes`（4 種類までの形。size、name_ja、name_en、cells は [列, 行] 座標）、`partial`（部分形）、`depth`（部分形の探索深さ）を持つ。長い読み（`long_read`）の手は `search_nodes`（その手で新しく調べた場合の数。調べていなければ null）、`proof_block`（ブロック 1 つの形をまとめて決めた手）、`proof_reused`（前の長い読みの結果を使った手）を持つ。
 `renderAnswer` の `step: 0` は問題盤面、最終手は境界線が解答と一致し、線なしの辺には × が残る。今回と直前の基本の手を色分けし、仮定を破線で表示する。
+
+四角に切れ（`shikaku`）の `raw` はダブルチョコと同じ二段階で返る。 `clues` は行順の数字（-1 は空白、-2 は不明の数字）、`numbers` は数字マスの番号を行順に並べた配列。
+`walls` は解答の境界辺、`rects` は数字番号順の長方形 `[x, y, w, h]`。唯一解が決まっていない場合は空配列。辺の番号はダブルチョコと同じ。
+`status`、`solutions`、`unknown`、`rating_hundredths`、`rating_pending`、`more_pending`、`top_technique`、`tier`、`step_count`、`difficulty_version`（1）、`techniques`、`steps` はダブルチョコと同様。 `unsolved` は未定の所属マス数。探索上限は20万ノード、難易度測定は4,096マスまで。探索が打ち切られても、手筋で完解してルール検証を通れば唯一解になる。手筋が既定の上限で止まれば `unlimited: true` で上限なしの手筋を実行できる。
+`steps` の各手は `technique`、`tier`、`rank`、`basic`、`cells`（マス番号と数字番号の組）、`rects`（確定した数字番号）、`wall`、`open`（新規確定辺）、`focus`、`assumed`（`{cell, number}`）、`rounds` を持つ。
+数字マス自身と初めから確定する境界線・長方形は手に含まれない。手順図は現在までの所属と境界を表示し、未確定長方形の所属マスを淡色でつなぐ。

@@ -46,6 +46,17 @@ impl Default for Limits {
         }
     }
 }
+impl Limits {
+    /// No allowance at all, for a board the default one leaves unfinished:
+    /// the solver stops only when no technique applies.
+    pub fn unlimited() -> Self {
+        Self {
+            max_tier: 7,
+            trial_work: u64::MAX,
+            total_work: u64::MAX,
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize)]
 pub struct TechniqueInfo {
     pub id: &'static str,
@@ -274,7 +285,13 @@ impl<'a> Geometry<'a> {
                     sets = next;
                 }
                 for a in sets {
-                    if a[1] == a[0] + 1 && a[2] == a[0] + p.w() && a[3] == a[2] + 1 {
+                    // A 2x2 block is no piece. Its first cell is not the last of a row: on a board
+                    // two cells wide the same numbers would be an S piece running over the row end.
+                    if a[0] % p.w() + 1 < p.w()
+                        && a[1] == a[0] + 1
+                        && a[2] == a[0] + p.w()
+                        && a[3] == a[2] + 1
+                    {
                         continue;
                     }
                     let mut exit: Vec<_> = a
@@ -454,15 +471,6 @@ fn deduct(g: &Geometry, c: &Cells, tier: u8, work: &mut u64, cap: u64) -> Result
     room_pair::apply(g, c, &mut domains, work, cap)
 }
 pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
-    if p.len() > 900 {
-        return Solved {
-            state: State::Stuck,
-            steps: vec![],
-            black: vec![None; p.len()],
-            tier: 0,
-            work: 0,
-        };
-    }
     let g = Geometry::new(p);
     let mut black = vec![None; p.len()];
     let mut steps = vec![];

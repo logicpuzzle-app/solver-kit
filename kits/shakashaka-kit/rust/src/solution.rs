@@ -17,6 +17,14 @@ fn open(state: u8, side: usize) -> bool {
     state == 0 || ((state as usize - 1 + 2) % 4 == side || (state as usize - 1 + 1) % 4 == side)
 }
 pub fn check_solution(p: &Puzzle, a: &[u8]) -> Result<(), RuleError> {
+    check(p, a, true)
+}
+/// True when the board with no triangle at all meets every other rule. pzpr wants at least
+/// one triangle, so that board is no answer here; a solver without that rule counts it as one.
+pub fn blank_fits(p: &Puzzle) -> bool {
+    check(p, &vec![0; p.len()], false).is_ok()
+}
+fn check(p: &Puzzle, a: &[u8], triangle: bool) -> Result<(), RuleError> {
     if a.len() != p.len()
         || a.iter()
             .zip(p.clues())
@@ -24,7 +32,7 @@ pub fn check_solution(p: &Puzzle, a: &[u8]) -> Result<(), RuleError> {
     {
         return Err(RuleError::Cells);
     }
-    if !a.iter().any(|&v| v != 0) {
+    if triangle && !a.iter().any(|&v| v != 0) {
         return Err(RuleError::NoTriangle);
     }
     for (i, &c) in p.clues().iter().enumerate() {

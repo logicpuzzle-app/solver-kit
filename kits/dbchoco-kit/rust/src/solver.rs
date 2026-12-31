@@ -61,6 +61,9 @@ pub struct Limits {
     pub total_work: u64,
     pub long_read_nodes: u64,
     pub long_read_work: u64,
+    /// Work allowed per squared cell on a board over 900 cells, instead of
+    /// `total_work`. Zero leaves such a board untouched.
+    pub large_work: u64,
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -70,10 +73,22 @@ impl Default for Limits {
             total_work: 390_000_000,
             long_read_nodes: 40_000_000,
             long_read_work: 40_000_000_000,
+            large_work: 4_000,
         }
     }
 }
 impl Limits {
+    /// No allowance on the total work or on the long reading, for a board the
+    /// default one leaves unfinished: the solver stops only when nothing applies.
+    pub fn unlimited() -> Self {
+        Self {
+            total_work: u64::MAX,
+            long_read_nodes: u64::MAX,
+            long_read_work: u64::MAX,
+            large_work: u64::MAX,
+            ..Self::default()
+        }
+    }
     /// A smaller deterministic allowance for interactive use.
     pub fn interactive() -> Self {
         Self {
@@ -783,12 +798,20 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
         long_read_catalog_checks: 0,
         long_read_branch_nodes: 0,
     };
-    if p.len() > 900 {
+    // One scan of the board costs in proportion to its cells, and so does the
+    // number of steps: a large board gets an allowance that grows with the
+    // square of the cells. The long reading is far too slow there.
+    let large = p.len() > 900;
+    if large && limits.large_work == 0 {
         return out;
     }
     let mut budget = Budget {
         work: 0,
-        limit: limits.total_work,
+        limit: if large {
+            (p.len() as u64).pow(2).saturating_mul(limits.large_work)
+        } else {
+            limits.total_work
+        },
     };
     let mut cache = shape_list::Cache::new(p);
     // A scan of a larger board costs more per reading round. Reserve
@@ -876,7 +899,8 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
             budget.work += trial_budget.work;
         }
         if matches!(result, Ok(None)) && ((!ordinary && (!light || tier == 2)) || tier == 7) {
-            if limits.max_tier < 7
+            if large
+                || limits.max_tier < 7
                 || trial_work == 0
                 || limits.long_read_nodes == 0
                 || limits.long_read_work == 0

@@ -318,3 +318,13 @@ footer a { color: inherit; }
 #hw-steps.dbchoco-steps .hw-legend-recent::before { color: var(--hw-step-recent-stroke, #8aa0bb); }
 #hw-steps.dbchoco-steps .hw-legend-assume::before { color: var(--hw-step-assume, #575079); border-top-style: dashed; }
 #hw-steps.dbchoco-steps .hw-legend-chain::before { color: var(--hw-step-assume, #575079); opacity: .35; }
+
+#hw-steps.shikaku-steps .hw-legend-recent::before {
+  border: 1px dotted var(--hw-step-recent-stroke, #8aa0bb);
+  background: var(--hw-step-recent-fill, #f2f6fd);
+}
+#hw-steps.shikaku-steps .hw-legend-seed::before {
+  border: 2px solid var(--hw-step-seed, #af6206);
+  border-radius: 50%;
+  background: var(--shikaku-wall, #111);
+}

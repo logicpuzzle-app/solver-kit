@@ -514,7 +514,38 @@ export function solve_url_first(input) {
 }
 
 /**
- * `solve_url_first` の続き。結果は `solve_url` と同じ。
+ * `solve_url_rating` の結果で `more_pending` が真だった盤面(既定の上限で解ききれなかった
+ * シャカシャカ・LITS・ダブルチョコ)を、上限なしで解き直す。結果の形は `solve_url_rating` と同じ。
+ * 作業量の合計では止まらないので、待てないときは呼び出し側が Worker ごと止める。解ききれなければ、
+ * 既定の上限で止まったときと同じ形(手順なし)の結果を返す。
+ * ほかの種類は `solve_url` と同じ結果を返す。
+ * @param {string} input
+ * @returns {string}
+ */
+export function solve_url_more(input) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const ptr0 = passStringToWasm0(input, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.solve_url_more(ptr0, len0);
+        var ptr2 = ret[0];
+        var len2 = ret[1];
+        if (ret[3]) {
+            ptr2 = 0; len2 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred3_0 = ptr2;
+        deferred3_1 = len2;
+        return getStringFromWasm0(ptr2, len2);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
+ * `solve_url_first` の続き。結果は `solve_url` と同じ。ただしシャカシャカ・LITS・ダブルチョコで、手筋ソルバーが
+ * 既定の上限で解ききれなかったときは、そこまでの結果に `more_pending` を立てて返す(続きは `solve_url_more`)。
  * @param {string} input
  * @returns {string}
  */

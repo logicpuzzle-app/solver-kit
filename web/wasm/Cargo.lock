@@ -163,6 +163,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "shikaku-kit"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "slitherlink-kit"
 version = "0.1.0"
 
@@ -182,6 +190,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shakashaka-kit",
+ "shikaku-kit",
  "slitherlink-kit",
  "starbattle-kit",
  "wasm-bindgen",

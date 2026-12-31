@@ -26,6 +26,7 @@ lits-kit = { path = "../../kits/lits-kit/rust" }
 nurimisaki-kit = { path = "../../kits/nurimisaki-kit/rust" }
 
 dbchoco-kit = { path = "../../kits/dbchoco-kit/rust" }
+shikaku-kit = { path = "../../kits/shikaku-kit/rust" }
 
 [profile.release]
 lto = true

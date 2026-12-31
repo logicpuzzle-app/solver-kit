@@ -53,6 +53,18 @@ impl Default for Limits {
         }
     }
 }
+impl Limits {
+    /// No allowance at all, for a board the default one leaves unfinished:
+    /// the solver stops only when no technique applies.
+    pub fn unlimited() -> Self {
+        Self {
+            max_tier: 7,
+            trial_work: u64::MAX,
+            total_work: u64::MAX,
+            large_total_work: None,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct TechniqueInfo {
     pub id: &'static str,

@@ -15,7 +15,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
   const renderers = {
     sudoku: sudokuSVG, slitherlink: slitherSVG, yajilin: yajilinSVG,
     nurikabe: nurikabeSVG, akari: akariSVG, masyu: masyuSVG, numlin: numlinSVG,
-    heyawake: heyawakeSVG, hashi: hashiSVG, star_battle: starbattleSVG, nurimisaki: nurimisakiSVG, shakashaka: shakashakaSVG, lits: litsSVG, dbchoco: dbchocoSVG,
+    heyawake: heyawakeSVG, hashi: hashiSVG, star_battle: starbattleSVG, nurimisaki: nurimisakiSVG, shakashaka: shakashakaSVG, lits: litsSVG, dbchoco: dbchocoSVG, shikaku: shikakuSVG,
   };
   const render = renderers[raw.kind];
   if (typeof render !== "function" || !Object.hasOwn(renderers, raw.kind)) return null;
@@ -27,7 +27,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
     yajilin: ["clues", "blacks", "hlines", "vlines"], nurikabe: ["clues", "blacks", "whites"],
     akari: ["cells", "lit", "empties", "lamps"], masyu: ["whites", "blacks", "hlines", "vlines"],
     numlin: ["clues"], heyawake: ["vborders", "hborders", "clues", "blacks", "whites"],
-    hashi: ["islands", "bridges"], star_battle: ["rooms", "stars"], nurimisaki: ["clues", "black"], shakashaka: ["clues", "cells"], lits: ["rooms", "black"], dbchoco: ["gray", "clues", "walls"],
+    hashi: ["islands", "bridges"], star_battle: ["rooms", "stars"], nurimisaki: ["clues", "black"], shakashaka: ["clues", "cells"], lits: ["rooms", "black"], dbchoco: ["gray", "clues", "walls"], shikaku: ["clues", "walls", "numbers"],
   };
   if (!arrays[raw.kind].every(key => Array.isArray(raw[key]))) return null;
   if (raw.kind === "numlin" && raw.answer &&
@@ -38,7 +38,7 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
     if (text != null) el.textContent = text;
     return el;
   };
-  const progressFor = { yajilin: yajilinProgress, heyawake: heyawakeProgress, hashi: hashiProgress, star_battle: starbattleProgress, nurimisaki: nurimisakiProgress, shakashaka: shakashakaProgress, lits: litsProgress, dbchoco: dbchocoProgress }[raw.kind];
+  const progressFor = { yajilin: yajilinProgress, heyawake: heyawakeProgress, hashi: hashiProgress, star_battle: starbattleProgress, nurimisaki: nurimisakiProgress, shakashaka: shakashakaProgress, lits: litsProgress, dbchoco: dbchocoProgress, shikaku: shikakuProgress }[raw.kind];
   const progress = progressFor && Array.isArray(raw.steps) &&
     Number.isInteger(step) && step >= 0 && step <= raw.steps.length
     ? progressFor(raw.steps, step, recentFrom) : null;
@@ -1035,6 +1035,92 @@ function dbchocoSVG(r, svgEl, _labels, _doc, progress) {
     markEdge(edge, wall, assume, "hw-step-assumption", {
       "stroke-dasharray": wall ? "5 4" : "3 2", "stroke-width": wall ? 3.5 : 2.5,
     }, 5, 6);
+  }
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "none", stroke: ink, "stroke-width": 3.5 }));
+  return svg;
+}
+
+function shikakuProgress(steps, at, recentFrom) {
+  const cells = new Map(), fixed = new Set(), marks = new Map();
+  for (let i = 0; i < at; i++) {
+    const step = steps[i];
+    const color = i === at - 1 ? "current" : i >= recentFrom && step.basic ? "recent" : null;
+    for (const [cell, number] of step.cells) cells.set(cell, { number, color });
+    for (const id of step.rects) fixed.add(id);
+    for (const edge of step.wall) marks.set(edge, { wall: true, color });
+    for (const edge of step.open) marks.set(edge, { wall: false, color });
+  }
+  return { cells, fixed, marks, current: steps[at - 1] };
+}
+
+function shikakuSVG(r, svgEl, _labels, _doc, progress) {
+  const w = r.cols * CELL, h = r.rows * CELL;
+  const svg = svgEl("svg", { viewBox: `-3 -3 ${w + 6} ${h + 6}`, width: Math.min(w, 480) });
+  const ink = "var(--shikaku-wall, #111)", white = "var(--shikaku-white, #fff)";
+  const stroke = {
+    current: "var(--hw-step-current-stroke, #2456d6)",
+    recent: "var(--hw-step-recent-stroke, #8aa0bb)",
+  };
+  const fill = {
+    current: "var(--hw-step-current-fill, #e3eeff)",
+    recent: "var(--hw-step-recent-fill, #f2f6fd)",
+  };
+  svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: white }));
+  const cells = progress?.cells ?? new Map(), fixed = progress?.fixed ?? new Set();
+  const marks = progress?.marks ?? new Map(r.walls.map(edge => [edge, { wall: true }]));
+  if (progress) {
+    svg.classList.add("hw-step-board");
+    const laterRects = new Set(r.steps.flatMap(step => step.rects));
+    const laterWalls = new Set(r.steps.flatMap(step => step.wall));
+    // Clue ownership, singleton rectangles and their boundaries precede the recorded moves.
+    r.numbers.forEach((cell, number) => {
+      cells.set(cell, { number });
+      if (!laterRects.has(number)) fixed.add(number);
+    });
+    for (const edge of r.walls) if (!laterWalls.has(edge)) marks.set(edge, { wall: true });
+    for (const [cell, { number, color }] of cells) {
+      if (!color && fixed.has(number)) continue;
+      svg.append(svgEl("rect", { x: cell % r.cols * CELL, y: Math.floor(cell / r.cols) * CELL,
+        width: CELL, height: CELL, fill: fill[color] ?? "var(--shikaku-owned, #eee)",
+        class: color ? `hw-step-${color}` : "shikaku-owned", "data-cell": cell }));
+    }
+  }
+  const grid = { stroke: "var(--shikaku-grid, #aaa)", "stroke-width": 1, "stroke-dasharray": "3 3" };
+  function edgeLine(edge, a, b, x1, y1, x2, y2) {
+    const mark = marks.get(edge);
+    if (mark?.wall) {
+      svg.append(svgEl("line", { x1, y1, x2, y2, stroke: stroke[mark.color] ?? ink, "stroke-width": 3.5,
+        class: `hw-step-wall${mark.color ? " hw-step-" + mark.color : ""}`, "data-edge": edge }));
+    } else if (!mark && !(cells.has(a) && cells.get(a).number === cells.get(b)?.number)) {
+      svg.append(svgEl("line", { x1, y1, x2, y2, ...grid }));
+    } else if (!progress) {
+      svg.append(svgEl("line", { x1, y1, x2, y2, ...grid }));
+    }
+  }
+  const verticalCount = (r.cols - 1) * r.rows;
+  for (let y = 0; y < r.rows; y++) {
+    for (let x = 0; x < r.cols; x++) {
+      const a = y * r.cols + x;
+      if (x + 1 < r.cols) edgeLine(y * (r.cols - 1) + x, a, a + 1, (x + 1) * CELL, y * CELL, (x + 1) * CELL, (y + 1) * CELL);
+      if (y + 1 < r.rows) edgeLine(verticalCount + a, a, a + r.cols, x * CELL, (y + 1) * CELL, (x + 1) * CELL, (y + 1) * CELL);
+    }
+  }
+  r.clues.forEach((clue, i) => {
+    if (clue === -1) return;
+    const cx = (i % r.cols + .5) * CELL, cy = (Math.floor(i / r.cols) + .5) * CELL;
+    svg.append(svgEl("circle", { cx, cy, r: 14, fill: ink }));
+    if (clue !== -2) svg.append(svgEl("text", { x: cx, y: cy, fill: white,
+      "text-anchor": "middle", "dominant-baseline": "central",
+      "font-size": Math.min(20, 40 / String(clue).length) }, clue));
+  });
+  for (const cell of new Set(progress?.current?.focus ?? [])) {
+    svg.append(svgEl("circle", { cx: (cell % r.cols + .5) * CELL, cy: (Math.floor(cell / r.cols) + .5) * CELL,
+      r: 17, fill: "none", stroke: "var(--hw-step-seed, #af6206)", "stroke-width": 2, class: "hw-step-seed" }));
+  }
+  for (const cell of new Set((progress?.current?.assumed ?? []).map(mark => mark.cell))) {
+    svg.append(svgEl("rect", { x: cell % r.cols * CELL + 3, y: Math.floor(cell / r.cols) * CELL + 3,
+      width: CELL - 6, height: CELL - 6, fill: "none", stroke: "var(--hw-step-assume, #575079)",
+      "stroke-width": 2.5, "stroke-dasharray": "4 3", class: "hw-step-assumption" }));
   }
   svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "none", stroke: ink, "stroke-width": 3.5 }));
   return svg;

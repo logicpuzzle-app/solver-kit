@@ -27,7 +27,7 @@
     </fieldset>
   </header>
   <h1>LogicPuzzle Solver</h1>
-  <p class="lead" data-i18n="lead">puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は142種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ は難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。</p>
+  <p class="lead" data-i18n="lead">puzz.link の URL を貼ると、パズルを解いて唯一解かどうかと解答を示します。対応は142種です。数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ・四角に切れ は難易度も推定します。すべてブラウザ内(WebAssembly)で動きます。</p>
 
   <form id="form">
     <input id="url" type="text" inputmode="url" spellcheck="false"
@@ -56,7 +56,7 @@
 
   <details id="supported-puzzles">
     <summary data-i18n="supported_puzzles">対応パズル（日英名）</summary>
-    <p data-i18n="cspuz_support">ナンバーリンクと、cspuz が対応する141種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ は難易度も推定します。</p>
+    <p data-i18n="cspuz_support">ナンバーリンクと、cspuz が対応する141種を解けます。うち数独・スリザーリンク・ヤジリン・ぬりかべ・美術館・ましゅ・へやわけ・橋をかけろ・スターバトル・ぬりみさき・シャカシャカ・LITS・ダブルチョコ・四角に切れ は難易度も推定します。</p>
     <ul><li>ナンバーリンク / Numberlink</li></ul>
     <ul id="supported-kinds"></ul>
   </details>
@@ -102,6 +102,14 @@
   <dialog id="changelog">
     <h2 data-i18n="changelog">更新履歴</h2>
     <ol class="changelog-list">
+      <li>
+        <p class="changelog-date">2026-12-31</p>
+        <p><strong data-i18n="news_shikaku_title">四角に切れの難易度推定に対応しました。</strong><span data-i18n="news_shikaku">唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。解く手順を 1 手ずつ見ることもできます。</span></p>
+      </li>
+      <li>
+        <p class="changelog-date">2026-12-31</p>
+        <p><strong data-i18n="news_kit_more_title">LITS・シャカシャカ・ダブルチョコで、大きい問題も手筋で解けるようになりました。</strong><span data-i18n="news_kit_more">これまで難易度と解く手順が出なかった大きい問題や難しい問題の多くで、表示されるようになりました。時間のかかる問題も、途中で打ち切らずに解き続けます（「中断」で止められます）。</span></p>
+      </li>
       <li>
         <p class="changelog-date">2026-12-30</p>
         <p><strong data-i18n="news_dbchoco_title">ダブルチョコの難易度推定に対応しました。</strong><span data-i18n="news_dbchoco">唯一解のとき、難易度（★1〜5）といちばん難しい手筋を表示します。解く手順を 1 手ずつ見ることもできます。</span></p>
@@ -350,6 +358,12 @@
           <td data-i18n="dbchoco">ダブルチョコ</td>
           <td>dbchoco-kit</td>
           <td data-i18n="dbchoco_calibration">1,825 問</td>
+          <td>v1</td>
+        </tr>
+        <tr>
+          <td data-i18n="shikaku">四角に切れ</td>
+          <td>shikaku-kit</td>
+          <td data-i18n="shikaku_calibration">418 問</td>
           <td>v1</td>
         </tr>
         <tr>

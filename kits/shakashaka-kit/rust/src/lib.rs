@@ -8,6 +8,6 @@ mod solver;
 pub use board::{Clue, Puzzle};
 pub use puzsq::puzsq_rating;
 pub use search::{count_solutions, Count};
-pub use solution::{check_solution, RuleError};
+pub use solution::{blank_fits, check_solution, RuleError};
 pub use solver::{solve, summary, techniques, Limits, Solved, State, Step, Summary, TechniqueInfo};
 pub const DIFFICULTY_VERSION: u32 = 2;

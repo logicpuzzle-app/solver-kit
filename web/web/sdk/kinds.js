@@ -1,6 +1,6 @@
 import { CSPUZ_KINDS, createCspuzAliasMap } from "./cspuz-kinds.js";
 
-export const KIT_KINDS = new Set(["sudoku", "slitherlink", "yajilin", "nurikabe", "akari", "masyu", "heyawake", "hashi", "star_battle", "nurimisaki", "shakashaka", "lits", "dbchoco"]);
+export const KIT_KINDS = new Set(["sudoku", "slitherlink", "yajilin", "nurikabe", "akari", "masyu", "heyawake", "hashi", "star_battle", "nurimisaki", "shakashaka", "lits", "dbchoco", "shikaku"]);
 const legacy = new Map([
   ["sudoku", "sudoku"], ["slither", "slitherlink"], ["yajilin", "yajilin"],
   ["nurikabe", "nurikabe"], ["akari", "akari"], ["mashu", "masyu"],
@@ -9,7 +9,7 @@ const legacy = new Map([
   ["heyawacky", "heyawake"],
   // hashikake is pzpr's own name for Hashiwokakero (hashi and bridges are its aliases); cspuz knows only hashi.
   ["hashi", "hashi"], ["hashikake", "hashi"], ["bridges", "hashi"],
-  ["starbattle", "star_battle"], ["nurimisaki", "nurimisaki"], ["shakashaka", "shakashaka"], ["lits", "lits"], ["dbchoco", "dbchoco"],
+  ["starbattle", "star_battle"], ["nurimisaki", "nurimisaki"], ["shakashaka", "shakashaka"], ["lits", "lits"], ["dbchoco", "dbchoco"], ["shikaku", "shikaku"],
 ]);
 const aliases = createCspuzAliasMap();
 export const cspuzKinds = new Map(CSPUZ_KINDS.map(kind => [kind.key, kind]));

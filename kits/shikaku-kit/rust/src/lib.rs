@@ -1,0 +1,13 @@
+mod board;
+mod puzsq;
+pub mod puzzlink;
+mod search;
+mod solution;
+mod solver;
+mod visibility;
+pub use board::{Clue, Puzzle, Rect};
+pub use puzsq::puzsq_rating;
+pub use search::{count_solutions, Count};
+pub use solution::{check_solution, solution_owner, RuleError};
+pub use solver::{solve, summary, techniques, Limits, Solved, State, Step, Summary, TechniqueInfo};
+pub const DIFFICULTY_VERSION: u32 = 1;

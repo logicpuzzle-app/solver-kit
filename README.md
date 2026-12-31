@@ -41,6 +41,7 @@ puzsq(パズルスクエア)の人手評価つきコーパスで較正してい�
 | [へやわけ](kits/heyawake-kit/README_JA.md) | Rust | 7,357 問 | **99.99%** | **64.8%** | v4 |
 | [橋をかけろ](kits/hashi-kit/README.md) | Rust | 178 問 | **100%** | 61.2% | v3 |
 | [スターバトル](kits/starbattle-kit/README.md) | Rust | 270 問 | **99.6%** | 55.9% | v1 |
+| [四角に切れ](kits/shikaku-kit/README.md) | Rust | 418 問 | **100%** | 61.2% | v1 |
 | [ダブルチョコ](kits/dbchoco-kit/README.md) | Rust | 1,825 問 | **100%** | 59.8% | v1 |
 | [LITS](kits/lits-kit/README.md) | Rust | 3,713 問 | **99.5%** | 69.8% | v1 |
 | [シャカシャカ](kits/shakashaka-kit/README.md) | Rust | 1,976 問 | **99.6%** | 63.3% | v2 |
