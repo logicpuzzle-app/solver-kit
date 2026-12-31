@@ -92,7 +92,7 @@ impl Limits {
         }
     }
 
-    fn trial_work_for(&self, cells: usize) -> u64 {
+    pub(crate) fn trial_work_for(&self, cells: usize) -> u64 {
         if cells <= 400 {
             self.small_trial_work
                 .map_or(self.trial_work, |cap| cap.min(self.trial_work))
@@ -101,7 +101,7 @@ impl Limits {
         }
     }
 
-    fn total_work_for(&self, cells: usize) -> u64 {
+    pub(crate) fn total_work_for(&self, cells: usize) -> u64 {
         if cells > 400 {
             self.large_total_work
                 .map_or(self.total_work, |cap| cap.min(self.total_work))
@@ -112,10 +112,38 @@ impl Limits {
 }
 
 pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
+    solve_impl(p, limits, false, false)
+}
+
+fn gate_first(steps: &[Step]) -> bool {
+    steps
+        .iter()
+        .any(|s| s.tier >= 7 || crate::technique_stars(s.technique).is_some_and(|n| n >= 4))
+}
+
+pub(crate) fn solve_impl(p: &Puzzle, limits: &Limits, patterns: bool, gates: bool) -> Solved {
+    solve_from(p, limits, patterns, gates, vec![OPEN; p.len()])
+}
+pub(crate) fn solve_from(
+    p: &Puzzle,
+    limits: &Limits,
+    patterns: bool,
+    gates: bool,
+    mut cells: Vec<u8>,
+) -> Solved {
     let total_work = limits.total_work_for(p.len());
     let trial_work = limits.trial_work_for(p.len());
-    let g = Geometry::new(p);
-    let mut cells = vec![OPEN; p.len()];
+    let mut g = Geometry::with_patterns(p, patterns);
+    let threes = if patterns {
+        techniques::three_square::install(&mut g)
+    } else {
+        Vec::new()
+    };
+    let info = if patterns {
+        techniques::all_techniques()
+    } else {
+        techniques::techniques()
+    };
     for &i in &g.circles {
         cells[i] = WHITE;
     }
@@ -124,6 +152,7 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
     let mut hints = None;
     let mut work = 0;
     let mut step_work = 0;
+    let mut pending_gate = None;
     let mut highest = 0;
     let mut tier = 1;
     let max_tier = if trial_work == 0 || total_work == 0 {
@@ -131,6 +160,16 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
     } else {
         limits.max_tier.min(8)
     };
+    // These deductions depend only on clues. Resume after the last emitted step.
+    let mut shapes = threes.into_iter().chain(
+        patterns
+            .then(|| {
+                techniques::number_shape::deductions(&g)
+                    .chain(techniques::corner_capes::deductions(&g))
+            })
+            .into_iter()
+            .flatten(),
+    );
     let state = 'solve: loop {
         if !cells.contains(&OPEN) {
             let black: Vec<_> = cells.iter().map(|&c| c == BLACK).collect();
@@ -143,10 +182,25 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
         if tier > max_tier {
             break State::Stuck;
         }
+        if tier == 2 {
+            for (index, marks, focus) in shapes.by_ref() {
+                let mut ctx = Context::new(&mut cells, index);
+                if ctx.emit(&marks, &focus).is_err() {
+                    break 'solve State::Broken;
+                }
+                if let Some(step) = ctx.step {
+                    highest = highest.max(tier);
+                    cache.update(&step, steps.len() + 2);
+                    steps.push(step);
+                    tier = 1;
+                    continue 'solve;
+                }
+            }
+        }
         if tier <= 5 {
             for &(index, apply) in LOCAL
                 .iter()
-                .filter(|(i, _)| techniques::techniques()[*i].tier == tier)
+                .filter(|(i, _)| info.get(*i).is_some_and(|t| t.tier == tier))
             {
                 let mut ctx = Context::new(&mut cells, index);
                 ctx.cache = Some(&mut cache);
@@ -159,6 +213,29 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                     steps.push(step);
                     tier = 1;
                     continue 'solve;
+                }
+            }
+            if gates {
+                let result = if tier == 3 {
+                    techniques::gates::apply(&g, &mut cells, &mut pending_gate)
+                } else if tier == 5
+                    && pending_gate.is_some()
+                    && (max_tier == 5 || gate_first(&steps))
+                {
+                    pending_gate.take().unwrap().emit(&mut cells)
+                } else {
+                    Ok(None)
+                };
+                match result {
+                    Err(()) => break State::Broken,
+                    Ok(Some(step)) => {
+                        highest = highest.max(tier);
+                        cache.update(&step, steps.len() + 2);
+                        steps.push(step);
+                        tier = 1;
+                        continue 'solve;
+                    }
+                    Ok(None) => {}
                 }
             }
         } else {
@@ -193,6 +270,7 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                 ))
             } else {
                 let hints = hints.get_or_insert_with(|| Hints::new(p.len()));
+                hints.light_only = tier == 6 && pending_gate.is_some();
                 let deduction = try_cells(
                     &g,
                     &cells,
@@ -208,6 +286,13 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
             };
             work += budget.used;
             step_work += budget.used;
+            // Charge the unsuccessful light probes to the gate, not to the next step.
+            let deduction = match (tier, deduction) {
+                (6, Ok(None)) if pending_gate.is_some() => {
+                    pending_gate.take().unwrap().emit(&mut cells)
+                }
+                (_, result) => result,
+            };
             match deduction {
                 Ok(Some(mut step)) => {
                     for &i in &step.black {
@@ -275,7 +360,14 @@ pub struct Summary {
 }
 
 pub fn summary(p: &Puzzle, solved: &Solved) -> Summary {
-    let info = techniques::techniques();
+    summarize(p, solved, techniques::techniques())
+}
+
+pub(crate) fn summarize(
+    p: &Puzzle,
+    solved: &Solved,
+    info: &[techniques::TechniqueInfo],
+) -> Summary {
     let mut result = Summary {
         state: solved.state,
         tier: solved.tier,
@@ -306,7 +398,18 @@ pub fn summary(p: &Puzzle, solved: &Solved) -> Summary {
     result.tier1_cells = result.circles;
     let mut initial = true;
     for step in &solved.steps {
-        let i = info.iter().position(|t| t.id == step.technique).unwrap();
+        let all = techniques::all_techniques();
+        let i = all.iter().position(|t| t.id == step.technique).unwrap();
+        // A caller may also pass a trace from patterns::solve to summary.
+        if i >= result.technique_counts.len() {
+            let width = if i < techniques::gates::INDEX + 2 {
+                techniques::gates::INDEX + 2
+            } else {
+                all.len()
+            };
+            result.technique_counts.resize(width, 0);
+            result.technique_cells.resize(width, 0);
+        }
         result.technique_counts[i] += 1;
         let n = step.black.len() + step.white.len();
         result.technique_cells[i] += n;
@@ -318,7 +421,7 @@ pub fn summary(p: &Puzzle, solved: &Solved) -> Summary {
         result.max_depth = result.max_depth.max(step.depth.unwrap_or(0));
         result.trials += usize::from(step.tier == 6);
         result.nested_trials += usize::from(step.tier == 7);
-        result.case_splits += usize::from(step.tier == 8);
+        result.case_splits += usize::from(step.technique == "case_split");
         result.max_cases = result.max_cases.max(step.cases.unwrap_or(0));
         result.max_step_work = result.max_step_work.max(step.work);
         initial &= step.tier == 1;
@@ -350,4 +453,27 @@ fn large_board_budget() {
     let long = Limits::extended();
     assert_eq!(long.trial_work_for(400), 5_000_000);
     assert_eq!(long.trial_work_for(401), 120_000_000);
+}
+
+#[test]
+fn gate_priority_uses_adopted_stars_and_not_local_tier() {
+    let p = crate::puzzlink::parse("nurimisaki/6/6/m.q.s.h").unwrap();
+    let s = solve(
+        &p,
+        &Limits {
+            max_tier: 4,
+            ..Limits::default()
+        },
+    );
+    assert_eq!(s.tier, 4);
+    assert!(!gate_first(&s.steps));
+    let mut steps = s.steps;
+    let last = steps.last_mut().unwrap();
+    last.technique = "unavoidable_hit";
+    last.tier = 1;
+    assert!(gate_first(&steps));
+    let last = steps.last_mut().unwrap();
+    last.technique = "nested_trial";
+    last.tier = 7;
+    assert!(gate_first(&steps));
 }

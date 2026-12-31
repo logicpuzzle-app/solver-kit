@@ -11,7 +11,7 @@ const LARGE_NODES: u64 = 100_000;
 fn node_limit(p: &Puzzle, requested: Option<u64>) -> u64 {
     requested.unwrap_or(if p.len() > 900 { LARGE_NODES } else { NODES })
 }
-const USAGE: &str = "nurimisaki rate|count|answer|show <URL> [--extended] [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--case-work N] [--nodes N]\nnurimisaki trace <TSV> [--extended] [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--case-work N] [--steps] [--count] [--nodes N]";
+const USAGE: &str = "nurimisaki rate|count|answer|show <URL> [--patterns (show only)] [--gates [--gate-work N] (show only)] [--extended] [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--case-work N] [--nodes N]\nnurimisaki trace <TSV> [--patterns] [--gates [--gate-work N]] [--extended] [--tier N] [--no-trial] [--trial-work N] [--total-work N] [--case-work N] [--steps] [--count] [--nodes N]";
 
 fn label(c: &Count) -> &'static str {
     if c.solutions >= 2 {
@@ -70,6 +70,9 @@ fn run() -> Result<(), String> {
     let mut steps = false;
     let mut count = false;
     let mut no_trial = false;
+    let mut patterns = false;
+    let mut gates = false;
+    let mut gate_work = 0u64;
     while let Some(flag) = args.next() {
         let mut value = || {
             args.next()
@@ -82,6 +85,11 @@ fn run() -> Result<(), String> {
                     return Err("invalid tier".into());
                 }
             }
+            "--gate-work" if ["show", "trace"].contains(&cmd.as_str()) => {
+                gate_work = value()?.parse().map_err(|_| "invalid gate work")?;
+            }
+            "--gates" if ["show", "trace"].contains(&cmd.as_str()) => gates = true,
+            "--patterns" if ["show", "trace"].contains(&cmd.as_str()) => patterns = true,
             "--extended" if ["rate", "show", "trace"].contains(&cmd.as_str()) => {}
             "--case-work" if ["rate", "show", "trace"].contains(&cmd.as_str()) => {
                 limits.case_work = value()?.parse().map_err(|_| "invalid case work")?;
@@ -103,6 +111,24 @@ fn run() -> Result<(), String> {
             _ => return Err(format!("invalid argument: {flag}")),
         }
     }
+    if gate_work > 0 && !gates {
+        return Err("--gate-work requires --gates".into());
+    }
+    let solve =
+        |p: &Puzzle, limits: &Limits| -> (Solved, Option<nurimisaki_kit::gates::GateReport>) {
+            if gate_work > 0 {
+                let (s, r) = nurimisaki_kit::gates::solve_with_work(p, limits, patterns, gate_work);
+                return (s, Some(r));
+            }
+            let s = if gates {
+                nurimisaki_kit::gates::solve(p, limits, patterns)
+            } else if patterns {
+                nurimisaki_kit::patterns::solve(p, limits)
+            } else {
+                solve(p, limits)
+            };
+            (s, None)
+        };
     if no_trial {
         limits.trial_work = 0;
     }
@@ -123,10 +149,32 @@ fn run() -> Result<(), String> {
             };
             let c = count.then(|| count_solutions(&p, 2, node_limit(&p, nodes)));
             let start = Instant::now();
-            let s = solve(&p, &limits);
+            let (s, report) = solve(&p, &limits);
             let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-            let features = summary(&p, &s);
+            let features = if gate_work > 0 {
+                nurimisaki_kit::gates::deep_summary(&p, &s)
+            } else if gates {
+                nurimisaki_kit::gates::summary(&p, &s)
+            } else if patterns {
+                nurimisaki_kit::patterns::summary(&p, &s)
+            } else {
+                summary(&p, &s)
+            };
             let mut row = json!({"id":id,"w":p.w(),"h":p.h(),"state":s.state,"tier":s.tier,"steps":s.steps.len(),"summary":features,"rating":puzsq_rating(&features),"ms":elapsed});
+            if let Some(mut r) = report {
+                if !steps {
+                    r.reads.clear();
+                }
+                row["gate_work"] = json!(r);
+            }
+            if patterns || gates {
+                row["experimental_rating"] = row["rating"].take();
+                row["technique_difficulty"] =
+                    json!(nurimisaki_kit::TechniqueDifficulty::from_trace(
+                        &s,
+                        nurimisaki_kit::technique_stars
+                    ));
+            }
             if steps {
                 row["step_list"] = json!(s.steps);
                 row["black"] = json!(s.black);
@@ -156,21 +204,31 @@ fn run() -> Result<(), String> {
             let c = count_solutions(&p, 2, node_limit(&p, nodes));
             let mut row = json!({"solutions":label(&c)});
             if label(&c) == "1" {
-                let s = solve(&p, &limits);
+                let (s, _) = solve(&p, &limits);
                 let features = summary(&p, &s);
                 row = json!({"solutions":"1","state":s.state,"tier":s.tier,"summary":features,"puzsq_rating":puzsq_rating(&features),"steps":s.steps,"black":s.black,"sound":sound(&p,&s,c.first.as_ref().unwrap())});
             }
             println!("{}", serde_json::to_string_pretty(&row).unwrap());
         }
         "show" => {
-            let s = solve(&p, &limits);
+            let (s, report) = solve(&p, &limits);
             let mut cells: Vec<_> = p
                 .clues()
                 .iter()
                 .map(|&c| (c != Clue::None).then_some(false))
                 .collect();
             show(&p, &cells);
-            for step in s.steps {
+            for (index, step) in s.steps.into_iter().enumerate() {
+                if let Some(read) = report
+                    .as_ref()
+                    .and_then(|r| r.reads.iter().find(|v| v.step == index))
+                {
+                    println!(
+                        "room={:?} alternatives={}",
+                        step.focus,
+                        json!(read.alternatives)
+                    );
+                }
                 println!(
                     "{}: black={:?} white={:?}",
                     step.technique, step.black, step.white
@@ -182,6 +240,10 @@ fn run() -> Result<(), String> {
                     cells[i] = Some(false);
                 }
                 show(&p, &cells);
+            }
+            if let Some(mut r) = report {
+                r.reads.clear();
+                println!("gate_work={} total_work={}", json!(r), s.work);
             }
             println!("{:?} tier {}", s.state, s.tier);
         }

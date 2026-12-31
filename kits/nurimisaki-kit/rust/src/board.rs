@@ -55,11 +55,19 @@ pub(crate) struct Geometry<'a> {
     pub rays_at: Vec<Vec<usize>>,
     pub ray_pairs: Vec<Vec<usize>>,
     pub ray_near: Vec<Vec<usize>>,
+    pub three_squares: Vec<crate::techniques::three_square::Choice>,
+    pub holes: Vec<Vec<crate::techniques::hole::Hole>>,
+    pub extensions: Vec<Vec<crate::techniques::white_extension::Corner>>,
     pub read_rules: Vec<Vec<crate::techniques::read::Rule>>,
 }
 
 impl<'a> Geometry<'a> {
+    #[cfg(test)]
     pub fn new(p: &'a Puzzle) -> Self {
+        Self::with_patterns(p, false)
+    }
+
+    pub fn with_patterns(p: &'a Puzzle, patterns: bool) -> Self {
         let neighbours = (0..p.len())
             .map(|i| {
                 let (x, y) = (i % p.w(), i / p.w());
@@ -93,6 +101,9 @@ impl<'a> Geometry<'a> {
             rays_at: vec![Vec::new(); p.len()],
             ray_pairs: Vec::new(),
             ray_near: Vec::new(),
+            three_squares: Vec::new(),
+            holes: Vec::new(),
+            extensions: Vec::new(),
             read_rules: Vec::new(),
         };
         g.rays = g
@@ -124,6 +135,10 @@ impl<'a> Geometry<'a> {
             dependencies.sort_unstable();
             dependencies.dedup();
             g.ray_near.push(dependencies);
+        }
+        if patterns {
+            g.holes = crate::techniques::hole::build(&g);
+            g.extensions = crate::techniques::white_extension::build(&g);
         }
         g.read_rules = crate::techniques::read::affected_rules(&g);
         g
