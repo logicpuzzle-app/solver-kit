@@ -810,10 +810,14 @@ struct NurikabeResult {
     status: &'static str,
     solutions: &'static str,
     dp: i32,
-    /// 解くのに要った読みの段階(1〜7)。難易度スコアの主軸
+    /// 解くのに要った読みの段階(1〜8)。難易度スコアの主軸
     level: u8,
-    /// 手筋が尽きた時点で残っていた未確定マス
+    /// 手筋も仮置きも尽きて残った未確定マス
     unknown: usize,
+    /// 格子点の余裕(2×数字の和 + 2×数字の個数 − 内側の格子点の数)。数えられない盤面では None
+    lattice_slack: Option<i32>,
+    /// 格子点の勘定で確定したマスの数
+    lattice_cells: i32,
     /// puzsq 1〜5 スケールの推定 ×100(唯一解でないときは None)
     rating_hundredths: Option<i32>,
     difficulty_version: u32,
@@ -880,6 +884,11 @@ fn solve_nurikabe(input: &str) -> Result<String, String> {
         }
     }
 
+    let lattice_cells = [nurikabe_kit::reasons::LATTICE_TIGHT, nurikabe_kit::reasons::LATTICE_SHORT]
+        .iter()
+        .map(|reason| outcome.recorder.counts.get(reason).copied().unwrap_or(0))
+        .sum();
+
     let out = NurikabeResult {
         kind: "nurikabe",
         cols: board.cols,
@@ -892,6 +901,8 @@ fn solve_nurikabe(input: &str) -> Result<String, String> {
         dp: score,
         level: outcome.level,
         unknown: outcome.answer.unknown_count(),
+        lattice_slack: nurikabe_kit::techniques::lattice::slack(&board),
+        lattice_cells,
         // 「一意でないと分かった」ときだけ評価を伏せる。数えきれなかった(`?`)のは
         // 複数あるという証拠ではないので、評価は出す(CLI と同じ規則)。
         rating_hundredths: (solutions != "2+" && solutions != "0").then(|| nk_rating(score)),

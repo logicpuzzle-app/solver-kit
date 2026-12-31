@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """DP → 推定レーティングの補間アンカーを、0.1 刻みで隙間なく作る。
 
-usage: python3 tools_rating_anchors.py
+usage: python3 rating_anchors.py [--jobs N]
 
 ## なぜ必要か
 
@@ -12,8 +12,9 @@ usage: python3 tools_rating_anchors.py
 
 ## どう作るか
 
-1. 区間 DP で ★の分類境界(1.5 / 2.5 / 3.5 / 4.5)を当てはめる。**ここは動かさない**
-   ので、四捨五入すれば分類が再現される性質は保たれる
+1. 区間 DP で ★の分類境界(1.5 / 2.5 / 3.5)を当てはめる。4.5 は「手筋も仮置きも尽きた段階」の
+   開始点に固定する(自由に当てはめると★5 がほとんど拾えなくなる。difficulty.rs の説明を参照)。
+   **境界は動かさない**ので、四捨五入すれば分類が再現される性質は保たれる
 2. 各バンドの中を、そのバンドに入るコーパスの DP の分位点で 10 等分し、
    0.1 刻みのアンカーを置く
 
@@ -30,6 +31,9 @@ from calibrate import band, fit_cuts
 BIN = Path(__file__).parent / "rust/target/release/nurikabe"
 CORPUS = Path(__file__).parent / "testdata/corpus.tsv"
 TOP_RATING = 549  # 5.49。四捨五入して 5 になる上限
+# 4.5 の境界。手筋も仮置きも尽きた段階(既定の深さ 2 なら段階 8)の開始点。
+FIXED_TOP = 7_000_000
+JOBS = int(sys.argv[sys.argv.index("--jobs") + 1]) if "--jobs" in sys.argv else 8
 
 
 def collect():
@@ -42,11 +46,20 @@ def collect():
             ).stdout
         except subprocess.TimeoutExpired:
             return None
-        dp = next((int(l.split()[1]) for l in out.splitlines() if l.startswith("DP ")), None)
-        return None if dp is None else (int(r[1]), dp)
+        # 一意解でないと分かった問題は DP が "-" になる。当てはめから外す
+        dp = next((l.split()[1] for l in out.splitlines() if l.startswith("DP ")), None)
+        return None if dp in (None, "-") else (int(r[1]), int(dp))
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=JOBS) as pool:
         return [x for x in pool.map(one, rows) if x]
+
+
+def fit(pairs):
+    """★の境界 4 つと、四捨五入で申告と一致する数。pairs は (申告, DP)。"""
+    low = [(p, d) for d, p in pairs if p < FIXED_TOP]
+    cuts, agree = fit_cuts(low, classes=4)
+    agree += sum(1 for d, p in pairs if p >= FIXED_TOP and d == 5)
+    return cuts + [FIXED_TOP], agree
 
 
 def anchors(pairs, cuts):
@@ -83,7 +96,7 @@ def anchors(pairs, cuts):
 
 def main():
     pairs = collect()
-    cuts, agree = fit_cuts([(p, d) for d, p in pairs])
+    cuts, agree = fit(pairs)
     print(f"n={len(pairs)}  境界 {cuts}  完全一致 {agree / len(pairs):.1%}", file=sys.stderr)
     table = anchors(pairs, cuts)
     print(f"アンカー {len(table)} 点", file=sys.stderr)

@@ -644,6 +644,18 @@ export const I18N = {
     "ja": "入れ子の仮置き",
     "en": "Nested assumptions"
   },
+  "nested_deep": {
+    "ja": "入れ子の仮置き（2 段）",
+    "en": "Nested assumptions (two deep)"
+  },
+  "lattice_slack": {
+    "ja": "格子点の余裕",
+    "en": "Lattice-point slack"
+  },
+  "lattice_cells": {
+    "ja": "格子点の勘定で決まったマス",
+    "en": "Cells decided by lattice-point counting"
+  },
   "hardest_technique": {
     "ja": "最高手筋: {name}",
     "en": "Hardest technique: {name}"
@@ -707,6 +719,7 @@ export const I18N = {
   "shikaku": {"ja": "四角に切れ", "en": "Shikaku"},
   "shikaku_calibration": {"ja": "418 問", "en": "418 puzzles"},
   "shikaku_too_large": {"ja": "盤面が大きすぎます（四角に切れは 65,536 マスまで）", "en": "Board too large (Shikaku supports up to 65,536 cells)"},
+  "news_nurikabe_lattice": {"ja": "ぬりかべの難易度推定が、格子点を数える解き方（格子点理論）を使うようになりました。詳細に「格子点の余裕」を表示します。", "en": "Nurikabe ratings now use lattice-point counting. The details show the lattice-point slack."},
   "news_shikaku_large": {"ja": "四角に切れで、256×256 までの大きい盤面でも難易度と手順が出るようになりました。", "en": "Shikaku now shows difficulty ratings and solution steps for large boards up to 256×256."},
   "shikaku_remaining": {"ja": "手筋だけでは解ききれませんでした（未定のマスが {n} 個）。", "en": "The technique solver could not finish it ({n} undecided cells)."},
   "shikaku_start": {"ja": "問題。数字のマスと初めから確定する長方形を表示。", "en": "Problem. Number cells and initially fixed rectangles are shown."},
@@ -1275,9 +1288,9 @@ export const I18N = {
     "ja": "連結性",
     "en": "Connectivity"
   },
-  "shape_enumeration": {
-    "ja": "形の列挙",
-    "en": "Shape enumeration"
+  "shapes_or_lattice": {
+    "ja": "形の列挙・格子点の勘定",
+    "en": "Shape enumeration / lattice-point counting"
   },
   "numlin_failed": {
     "ja": "ナンバーリンクの解析に失敗しました: {error}",

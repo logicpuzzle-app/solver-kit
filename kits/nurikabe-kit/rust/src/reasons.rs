@@ -36,6 +36,11 @@ pub const REGION_ALL_WHITE: &str = "区画がちょうど数字ぶん";
 /// 区画に入るかべの数より奥にあるマス。かべにすると本体に届かない。
 pub const REGION_DEPTH_WHITE: &str = "区画の奥は白";
 
+/// 格子点の損(白の 2x2・外周に触れる点・斜めに接する点)が、余裕を超える置き方はできない。
+pub const LATTICE_TIGHT: &str = "格子点の余裕が尽きた";
+/// 格子点の損が余裕に届かなくなる置き方はできない。
+pub const LATTICE_SHORT: &str = "格子点の損がまだ要る";
+
 // E. 2x2 禁止
 pub const POOL_WHITE: &str = "2x2禁による白";
 
@@ -52,6 +57,7 @@ pub fn weight(reason: &str) -> i32 {
         BUDGET_BLACK | BUDGET_WHITE => 3,
         REGION_ALL_BLACK | REGION_ALL_WHITE => 5,
         REGION_DEPTH_WHITE => 7,
+        LATTICE_TIGHT | LATTICE_SHORT => 5,
         WALL_EXTEND | WALL_STRANDED | ISLAND_MUST_GROW => 4,
         WALL_BUDGET => 7,
         UNREACHABLE_BLACK => 6,

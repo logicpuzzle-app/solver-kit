@@ -2,6 +2,7 @@ pub mod budget;
 pub mod clue_neighbours;
 pub mod island;
 pub mod island_cut;
+pub mod lattice;
 pub mod pool;
 pub mod reachable;
 pub mod region_budget;

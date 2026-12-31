@@ -15,6 +15,7 @@ use crate::answer_model::AnswerModel;
 use crate::board::{Board, UNKNOWN_CLUE};
 use crate::reasons::{SHAPE_ALWAYS_WHITE, SHAPE_NEVER_BLACK};
 use crate::status::Status;
+use crate::techniques::lattice::LossBudget;
 
 /// 1 つのシマにつき数え上げる形の上限。超えたら諦める。
 const SHAPE_LIMIT: usize = 2_000;
@@ -87,6 +88,7 @@ fn enumerate(
     clue_index: usize,
     size: usize,
     required: &[usize],
+    budget: Option<&mut LossBudget>,
 ) -> Option<(Vec<bool>, Vec<bool>)> {
     let count = board.cell_count();
     let mut always = vec![true; count];
@@ -102,6 +104,7 @@ fn enumerate(
         found: &'a mut usize,
         always: &'a mut Vec<bool>,
         ever: &'a mut Vec<bool>,
+        budget: Option<&'a mut LossBudget>,
     }
 
     /// `candidates[at..]` を順に見て、入れる/入れないを決める。
@@ -120,6 +123,11 @@ fn enumerate(
             }
             if !placeable(ctx.board, ctx.answer, in_shape) {
                 return true; // まわりをかべで囲えない形は無効
+            }
+            if let Some(budget) = ctx.budget.as_deref_mut() {
+                if costs_too_much(ctx.board, ctx.answer, in_shape, budget) {
+                    return true; // 格子点の損が余裕を超える形は無効
+                }
             }
             *ctx.found += 1;
             if *ctx.found > SHAPE_LIMIT {
@@ -190,6 +198,7 @@ fn enumerate(
         found: &mut found,
         always: &mut always,
         ever: &mut ever,
+        budget,
     };
     let ok = walk(
         &mut ctx,
@@ -213,6 +222,9 @@ fn enumerate(
 /// - 2x2 のかべを作る
 /// のいずれかなら、その形はありえない。
 ///
+/// 合流できないかべでも、盤面のかべがその 1 マスだけなら正しい。合流先が要るのは
+/// ほかにもかべがあるときだけなので、そのときだけ 2 つめの検査をする。
+///
 /// シマの形そのものは正しくても外側が破綻する形を落とせるので、
 /// 「最後の 1 マスがどちらか」を決めるのはたいていこの検査。
 fn placeable(board: &Board, answer: &AnswerModel, in_shape: &[bool]) -> bool {
@@ -232,8 +244,13 @@ fn placeable(board: &Board, answer: &AnswerModel, in_shape: &[bool]) -> bool {
         }
     }
     let wall = |i: usize| border[i] || answer.is_black(i);
+    // かべが 2 マス以上あると言えるか。輪郭が 2 マス以上、輪郭の外に確定したかべがある、
+    // または数字からかべの総数が 2 以上と分かるとき。
+    let several_walls = border.iter().filter(|&&b| b).count() >= 2
+        || (0..count).any(|i| answer.is_black(i) && !border[i])
+        || wall_total(board).is_some_and(|total| total >= 2);
     for index in 0..count {
-        if !border[index] {
+        if !border[index] || !several_walls {
             continue;
         }
         // 合流先が 1 つもないかべは作れない
@@ -262,7 +279,60 @@ fn placeable(board: &Board, answer: &AnswerModel, in_shape: &[bool]) -> bool {
     true
 }
 
+/// 盤面全体のかべのマス数。数字が伏せられていて決まらなければ `None`。
+fn wall_total(board: &Board) -> Option<i64> {
+    let mut white = 0i64;
+    for (_, size) in board.clue_cells() {
+        if size == UNKNOWN_CLUE {
+            return None;
+        }
+        white += i64::from(size);
+    }
+    Some(board.cell_count() as i64 - white)
+}
+
+/// その形(と、まわりを囲うかべ)を置くと、格子点の損が余裕を超えるか。
+fn costs_too_much(
+    board: &Board,
+    answer: &AnswerModel,
+    in_shape: &[bool],
+    budget: &mut LossBudget,
+) -> bool {
+    let mut cells = Vec::new();
+    let mut rim = vec![false; board.cell_count()];
+    for index in 0..board.cell_count() {
+        if !in_shape[index] {
+            continue;
+        }
+        cells.push(index);
+        for n in board.neighbours(index) {
+            if !in_shape[n] && !rim[n] {
+                rim[n] = true;
+                cells.push(n);
+            }
+        }
+    }
+    budget.overflows(board, answer, &cells, |index| {
+        if in_shape[index] {
+            Some(true)
+        } else if rim[index] {
+            Some(false)
+        } else {
+            None
+        }
+    })
+}
+
 pub fn shapes(answer: &mut AnswerMethods<'_>) -> Status {
+    shapes_with(answer, false)
+}
+
+/// `shapes` に加えて、格子点の損が余裕を超える形も捨てる。
+pub fn shapes_lattice(answer: &mut AnswerMethods<'_>) -> Status {
+    shapes_with(answer, true)
+}
+
+fn shapes_with(answer: &mut AnswerMethods<'_>, use_lattice: bool) -> Status {
     let board = answer.board;
     let count = board.cell_count();
     let mut ever_any = vec![false; count];
@@ -307,7 +377,20 @@ pub fn shapes(answer: &mut AnswerMethods<'_>) -> Status {
             all_clues_bounded = false;
             continue;
         }
-        match enumerate(board, answer.answer, clue_index, size as usize, &required) {
+        // 盤面は確定のたびに変わるので、シマごとに数え直す
+        let mut budget = if use_lattice {
+            LossBudget::new(board, answer.answer)
+        } else {
+            None
+        };
+        match enumerate(
+            board,
+            answer.answer,
+            clue_index,
+            size as usize,
+            &required,
+            budget.as_mut(),
+        ) {
             None => {
                 // 打ち切り or 形なし。かべ判定には使えない
                 all_clues_bounded = false;
@@ -366,6 +449,24 @@ mod tests {
         shapes(&mut methods);
         for i in 2..5 {
             assert!(answer.is_black(i), "マス {i} はどの形にも入らない");
+        }
+    }
+
+    #[test]
+    fn a_single_wall_cell_needs_no_other_wall_to_join() {
+        // 1x8、3 と 4 でかべは 1 マスだけ。(4) が白と分かっている途中の盤面。
+        // 正解は 白白3かべ白白白4。左のシマ {0,1,2} の輪郭 (3) は両隣が白だが、唯一のかべなので正しい。
+        let mut clues = vec![NO_CLUE; 8];
+        clues[2] = 3;
+        clues[7] = 4;
+        let board = Board::new(8, 1, clues).unwrap();
+        for with_lattice in [false, true] {
+            let mut answer = AnswerModel::new(&board);
+            answer.set(4, crate::answer_model::CellState::White).unwrap();
+            let mut methods = AnswerMethods::new(&board, &mut answer, None);
+            let status = shapes_with(&mut methods, with_lattice);
+            assert_ne!(status, Status::Broken);
+            assert!(!answer.is_white(3), "唯一のかべを白にしてはいけない");
         }
     }
 

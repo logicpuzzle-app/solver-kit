@@ -60,6 +60,14 @@ fn run(args: &[String]) -> Result<i32, String> {
                             .and_then(|v| v.parse().ok())
                             .unwrap_or(SolveOptions::default().trial_depth)
                     },
+                    lattice_tier: args
+                        .iter()
+                        .position(|a| a == "--lattice-tier")
+                        .and_then(|i| args.get(i + 1))
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(SolveOptions::default().lattice_tier),
+                    lattice_in_trial: SolveOptions::default().lattice_in_trial
+                        && !args.iter().any(|a| a == "--no-lattice-trial"),
                     ..SolveOptions::default()
             };
             let outcome = run_all(&board, opts);

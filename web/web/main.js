@@ -672,6 +672,8 @@ function renderNurikabe(r) {
     [t("board"), `${r.cols}×${r.rows}`],
     [t("hardest_technique_label"), nurikabeLevelLabel(r.level)],
     [t("within_level"), (r.dp % 1_000_000).toLocaleString()],
+    ...(r.lattice_slack != null ? [[t("lattice_slack"), String(r.lattice_slack)]] : []),
+    ...(r.lattice_cells > 0 ? [[t("lattice_cells"), String(r.lattice_cells)]] : []),
     [t("solver_status"), r.status],
     [t("solution_count"), r.solutions],
     [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],
@@ -1194,10 +1196,11 @@ function nurikabeLevelLabel(level) {
       1: t("around_clues"),
       2: t("counting"),
       3: t("connectivity"),
-      4: t("shape_enumeration"),
+      4: t("shapes_or_lattice"),
       5: t("shallow"),
       6: t("nested"),
-      7: t("techniques_incomplete"),
+      7: t("nested_deep"),
+      8: t("techniques_incomplete"),
     }[level] ?? t("unknown")
   );
 }

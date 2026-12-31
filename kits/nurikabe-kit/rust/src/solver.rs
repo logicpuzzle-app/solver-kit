@@ -13,12 +13,13 @@ use crate::techniques::budget::budget;
 use crate::techniques::clue_neighbours::clue_neighbours;
 use crate::techniques::island::island;
 use crate::techniques::island_cut::island_cut;
+use crate::techniques::lattice::lattice;
 use crate::techniques::pool::pool;
 use crate::techniques::reachable::reachable;
 use crate::techniques::region_budget::region_budget;
 use crate::techniques::region_depth::region_depth;
 use crate::techniques::separate::separate;
-use crate::techniques::shapes::shapes;
+use crate::techniques::shapes::{shapes, shapes_lattice};
 use crate::techniques::wall::wall;
 use crate::techniques::wall_budget::wall_budget;
 use crate::techniques::wall_cut::wall_cut;
@@ -86,6 +87,28 @@ fn techniques_for_tier(tier: u8) -> &'static [Technique] {
     }
 }
 
+/// 段階 `tier` で回す手筋。`lattice_tier` 以上の段階には格子点の勘定を足す(0 なら足さない)。
+/// `tier` が 1〜3 でなければ最上段(全部の手筋)。
+fn tier_techniques(tier: u8, lattice_tier: u8) -> Vec<Technique> {
+    let tier = if (1..TIER_COUNT).contains(&tier) {
+        tier
+    } else {
+        TIER_COUNT
+    };
+    let mut list = techniques_for_tier(tier).to_vec();
+    if lattice_tier != 0 && tier >= lattice_tier {
+        // シマの形の列挙(最上段の最後)でも、損が余裕を超える形を捨てる
+        if tier >= TIER_COUNT {
+            if let Some(last) = list.last_mut() {
+                *last = shapes_lattice;
+            }
+        }
+        // かべの延長(`wall`)の次。安い定石のあと、全盤を数える手筋の前。
+        list.insert(5.min(list.len()), lattice);
+    }
+    list
+}
+
 /// 適用順。安いものから、重いものへ。
 const TECHNIQUES: [Technique; 15] = [
     clue_neighbours,
@@ -129,6 +152,14 @@ pub struct SolveOptions {
     /// ★4/★5 が解けなかったのは手筋の欠落ではなく場合分けの深さだった。
     /// 人間も難問ではこれをやる(「ここが黒だとして…さらにここが白だとすると…」)。
     pub trial_depth: i32,
+    /// 格子点の勘定(`lattice`)を入れる段階。0 なら使わない。
+    ///
+    /// 数えるだけの手筋だが、既定は最上段(形の列挙と同じ段階)。格子点の勘定で手筋だけで
+    /// 解けるようになった 68 問の申告の平均は 2.41 で、段階 4(2.20)と浅い仮置き(2.67)のあいだ。
+    /// 段階 1・2 に置くと申告との順位相関が下がった(0.688・0.690。段階 4 なら 0.697)。
+    pub lattice_tier: u8,
+    /// 仮置きの中でも格子点の勘定を回す。
+    pub lattice_in_trial: bool,
 }
 
 impl Default for SolveOptions {
@@ -138,6 +169,8 @@ impl Default for SolveOptions {
             tier: TIER_COUNT,
             no_trial: false,
             trial_depth: 2,
+            lattice_tier: TIER_COUNT,
+            lattice_in_trial: true,
         }
     }
 }
@@ -164,7 +197,8 @@ pub struct TrialStats {
     pub pure_unknown: i32,
 }
 
-/// 解くのに要った読みの段階。1〜4 は手筋の段階、5〜6 は仮置き、7 は解けなかった。
+/// 解くのに要った読みの段階。1〜4 は手筋の段階、5 は浅い仮置き、6 以降は入れ子の仮置き、
+/// その 1 つ上が解けなかった問題(既定の深さ 2 なら 6・7 が入れ子、8 が解けなかった)。
 ///
 /// **難易度の主軸はこれ。** 人間は「どこまでの読みが要る問題か」で難しさを言う。
 /// 手間の合計(発火数・仮置き回数)は、同じ段階の中で順序をつけるのに使う。
@@ -186,7 +220,7 @@ pub fn level_unsolved(max_depth: i32) -> u8 {
 
 pub struct SolveOutcome {
     pub status: SolveStatus,
-    /// 要った読みの段階(1..=7)。
+    /// 要った読みの段階(既定の深さ 2 なら 1..=8)。
     pub level: u8,
     pub answer: AnswerModel,
     pub recorder: Recorder,
@@ -209,13 +243,14 @@ fn propagate_trial(
     depth: i32,
     stats: &mut TrialStats,
     focus: Option<usize>,
+    fast: &[Technique],
 ) -> (Status, i32) {
     let mut steps = 0;
     loop {
         let before = answer.unknown_count();
         let status = {
             let mut methods = AnswerMethods::new(board, answer, None);
-            run(&mut methods, &FAST_TECHNIQUES)
+            run(&mut methods, fast)
         };
         if status == Status::Broken {
             return (Status::Broken, steps);
@@ -223,7 +258,7 @@ fn propagate_trial(
         if status == Status::Stopped || answer.unknown_count() == before {
             if depth > 0 && answer.unknown_count() > 0 {
                 let mut nested = TrialStats::default();
-                let status = try_solve(board, answer, &mut nested, depth - 1, focus);
+                let status = try_solve(board, answer, &mut nested, depth - 1, focus, fast);
                 stats.nested_deductions += nested.deductions + nested.nested_deductions;
                 match status {
                     Status::Broken => return (Status::Broken, steps),
@@ -248,6 +283,7 @@ fn try_solve(
     stats: &mut TrialStats,
     depth: i32,
     focus: Option<usize>,
+    fast: &[Technique],
 ) -> Status {
     // 確定済みマスに接している未確定マスだけを試す。情報のない場所を試しても
     // 伝播が起きず、時間だけ食う。
@@ -287,7 +323,7 @@ fn try_solve(
                 if trial.set(*index, state).is_err() {
                     continue;
                 }
-                let (status, steps) = propagate_trial(board, &mut trial, 0, stats, Some(*index));
+                let (status, steps) = propagate_trial(board, &mut trial, 0, stats, Some(*index), fast);
                 // 浅い読みで既に矛盾するなら、深い読みでも真っ先に当たる
                 reach = reach.max(if status == Status::Broken { i32::MAX / 2 } else { steps });
             }
@@ -307,7 +343,7 @@ fn try_solve(
             if trial.set(index, state).is_err() {
                 continue;
             }
-            let (status, steps) = propagate_trial(board, &mut trial, depth, stats, Some(index));
+            let (status, steps) = propagate_trial(board, &mut trial, depth, stats, Some(index), fast);
             outcomes.push((state, status, steps, trial));
         }
         let broken: Vec<bool> = outcomes.iter().map(|o| o.1 == Status::Broken).collect();
@@ -370,6 +406,7 @@ pub fn technique_list() -> Vec<(&'static str, Technique)> {
         ("island", island),
         ("pool", pool),
         ("wall", wall),
+        ("lattice", lattice),
         ("budget", budget),
         ("region_budget", region_budget),
         ("region_depth", region_depth),
@@ -379,18 +416,20 @@ pub fn technique_list() -> Vec<(&'static str, Technique)> {
         ("wall_cut", wall_cut),
         ("wall_budget", wall_budget),
         ("island_cut", island_cut),
-        ("shapes", shapes),
+        // 既定の最上段と同じく、格子点の損が余裕を超える形も捨てる版
+        ("shapes", shapes_lattice),
     ]
 }
 
-/// 手筋を 1 巡する。
+/// 手筋を 1 巡する(既定の設定。格子点の勘定を含む)。
 pub fn solve(answer: &mut AnswerMethods<'_>) -> Status {
-    run(answer, &TECHNIQUES)
+    solve_tier(answer, TIER_COUNT)
 }
 
-/// 段階を絞って 1 巡する。
+/// 段階を絞って 1 巡する(既定の設定。格子点の勘定は既定の段階以上に入る)。
 pub fn solve_tier(answer: &mut AnswerMethods<'_>, tier: u8) -> Status {
-    run(answer, techniques_for_tier(tier))
+    let lattice_tier = SolveOptions::default().lattice_tier;
+    run(answer, &tier_techniques(tier, lattice_tier))
 }
 
 fn run(answer: &mut AnswerMethods<'_>, techniques: &[Technique]) -> Status {
@@ -417,12 +456,26 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
     // 到達した最大の段階が「その問題に要った読みの深さ」になる。
     // 易しい問題では重い手筋を一度も回さずに済むので、速度の面でも得。
     let mut level: u8 = 1;
+    let tiers: Vec<Vec<Technique>> = (1..=TIER_COUNT)
+        .map(|tier| tier_techniques(tier, options.lattice_tier))
+        .collect();
+    let mut fast = FAST_TECHNIQUES.to_vec();
+    if options.lattice_tier != 0 && options.lattice_in_trial {
+        fast.push(lattice);
+    }
 
     loop {
         passes += 1;
         let status = {
             let mut methods = AnswerMethods::new(board, &mut answer, Some(&mut recorder));
-            solve_tier(&mut methods, level.min(options.tier))
+            // 段階の指定が 1〜3 でなければ最上段(全部の手筋)を回す
+            let tier = level.min(options.tier);
+            let tier = if (1..TIER_COUNT).contains(&tier) {
+                tier
+            } else {
+                TIER_COUNT
+            };
+            run(&mut methods, &tiers[usize::from(tier) - 1])
         };
         if status == Status::Broken {
             broken = true;
@@ -455,7 +508,7 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
         }
         // 仮置き。まず入れ子なしで試し、それでも止まったら深い仮置きに上げる。
         level = level.max(LEVEL_SHALLOW_TRIAL);
-        let shallow = try_solve(board, &mut answer, &mut stats, 0, None);
+        let shallow = try_solve(board, &mut answer, &mut stats, 0, None, &fast);
         if shallow == Status::Broken {
             broken = true;
             break;
@@ -476,7 +529,7 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
         for depth in 1..=options.trial_depth {
             // 段階を上げるのは、その深さで実際に進んだときだけ。
             // 試しただけで上げると、解けなかった問題の段階が一律に最大値になる。
-            match try_solve(board, &mut answer, &mut stats, depth, None) {
+            match try_solve(board, &mut answer, &mut stats, depth, None, &fast) {
                 Status::Broken => {
                     level = level.max(level_for_depth(depth));
                     broken = true;
@@ -539,6 +592,69 @@ mod tests {
             SolveStatus::Broken,
             "実在の問題で矛盾を出してはいけない"
         );
+    }
+
+    /// 格子点の余裕が小さい自前の盤面(乱数で作り、唯一解と確かめたもの)。
+    const TIGHT_BOARDS: [&str; 4] = [
+        "nurikabe/5/5/m3o3m",   // 余裕 0
+        "nurikabe/5/5/l5n2o",   // 余裕 2
+        "nurikabe/6/6/zg4i7p",  // 余裕 1
+        "nurikabe/6/6/s3s7m1",  // 余裕 3
+    ];
+
+    #[test]
+    fn lattice_counting_solves_tight_boards_without_trial() {
+        for code in TIGHT_BOARDS {
+            let board = decode_url(code).unwrap();
+            let with = run_all(
+                &board,
+                SolveOptions {
+                    no_trial: true,
+                    ..SolveOptions::default()
+                },
+            );
+            assert_eq!(with.status, SolveStatus::Completed, "{code}");
+            assert_eq!(with.level, TIER_COUNT, "{code}");
+            let fired = [crate::reasons::LATTICE_TIGHT, crate::reasons::LATTICE_SHORT]
+                .iter()
+                .any(|reason| with.recorder.counts.contains_key(reason));
+            assert!(fired, "{code}");
+
+            let without = run_all(
+                &board,
+                SolveOptions {
+                    no_trial: true,
+                    lattice_tier: 0,
+                    ..SolveOptions::default()
+                },
+            );
+            assert_eq!(without.status, SolveStatus::Stopped, "{code}");
+
+            // 探索の答えと一致する(唯一解)
+            let found = crate::search::count_solutions(&board, 2, 2_000_000);
+            assert!(!found.aborted && found.solutions.len() == 1, "{code}");
+            assert_eq!(with.answer.cells(), found.solutions[0].cells(), "{code}");
+        }
+    }
+
+    #[test]
+    fn lattice_counting_agrees_with_the_older_techniques() {
+        // 格子点の勘定を使っても使わなくても、仮置きまで使えば同じ答えになる。
+        for code in TIGHT_BOARDS {
+            let board = decode_url(code).unwrap();
+            let with = run_all(&board, SolveOptions::default());
+            let without = run_all(
+                &board,
+                SolveOptions {
+                    lattice_tier: 0,
+                    ..SolveOptions::default()
+                },
+            );
+            assert_eq!(with.status, SolveStatus::Completed, "{code}");
+            assert_eq!(without.status, SolveStatus::Completed, "{code}");
+            assert_eq!(with.answer.cells(), without.answer.cells(), "{code}");
+            assert!(with.level < without.level, "{code}");
+        }
     }
 
     #[test]
