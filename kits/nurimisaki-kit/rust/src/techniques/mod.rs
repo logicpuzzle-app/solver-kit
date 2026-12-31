@@ -179,8 +179,8 @@ const INFO: &[TechniqueInfo] = &[
         5,
         "短い読み",
         "Short lookahead",
-        "破線のマスを仮に置いて基本の手を 2〜3 回進めると、黒や白の 2×2・行き止まりの白マス・岬にならない丸のどれかができてしまいます。",
-        "Assuming the dashed cells' colours and applying two or three rounds of basic deductions creates a black or white 2×2, a white dead end or an invalid cape."
+        "破線のマスを仮に置いて簡単な手を 2〜3 回進めると、黒や白の 2×2・行き止まりの白マス・岬にならない丸のどれかができてしまいます。",
+        "Assuming the dashed cells' colours and applying two or three rounds of simple deductions creates a black or white 2×2, a white dead end or an invalid cape."
     ),
     info!(
         sight_overlap,

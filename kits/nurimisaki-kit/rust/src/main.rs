@@ -175,6 +175,11 @@ fn run() -> Result<(), String> {
                         nurimisaki_kit::technique_stars
                     ));
             }
+            if patterns && !gates {
+                // The model fitted with the local deductions; gates have no fitted model.
+                row["rating"] = json!(nurimisaki_kit::patterns::puzsq_rating(&features));
+                row["difficulty_version"] = json!(nurimisaki_kit::patterns::DIFFICULTY_VERSION);
+            }
             if steps {
                 row["step_list"] = json!(s.steps);
                 row["black"] = json!(s.black);

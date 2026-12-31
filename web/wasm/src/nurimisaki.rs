@@ -24,8 +24,35 @@ struct NurimisakiTechniqueInfo {
     text_en: &'static str,
 }
 
+/// The techniques in display order, each with its place in the kit's list: by tier, then in
+/// the kit's order. The page takes the hardest technique of a result to be the one with the
+/// highest rank, and the kit lists the local deductions last although they sit in tiers 1 and 2.
+fn ranked() -> &'static [(usize, &'static kit::TechniqueInfo)] {
+    static RANKED: std::sync::OnceLock<Vec<(usize, &'static kit::TechniqueInfo)>> =
+        std::sync::OnceLock::new();
+    RANKED.get_or_init(|| {
+        let mut all: Vec<_> = kit::patterns::techniques().iter().enumerate().collect();
+        all.sort_by_key(|(index, info)| (info.tier, *index));
+        all
+    })
+}
+
+fn rank_of(id: &str) -> usize {
+    ranked()
+        .iter()
+        .position(|(_, info)| info.id == id)
+        .expect("known Nurimisaki technique")
+}
+
+/// The hardest technique a trace used, as a rank.
+fn top_rank(summary: &kit::Summary) -> Option<usize> {
+    ranked()
+        .iter()
+        .rposition(|(index, _)| summary.technique_counts[*index] > 0)
+}
+
 fn technique_at(rank: usize, include_names: bool) -> NurimisakiTechnique {
-    let info = &kit::techniques()[rank];
+    let info = ranked()[rank].1;
     NurimisakiTechnique {
         id: info.id,
         tier: info.tier,
@@ -57,7 +84,7 @@ struct NurimisakiStep {
     end: Option<kit::End>,
     /// The circle whose neighbours form the assumed cape pair.
     pivot: Option<usize>,
-    /// Rounds of basic moves a read needs (1 to 3).
+    /// Rounds of simple moves a read needs (1 to 3): the basic moves and the tier-1 local deductions.
     rounds: Option<u8>,
     /// Marks the assumption forces on the way to the contradiction.
     chain: Vec<NurimisakiAssumption>,
@@ -155,7 +182,7 @@ fn count_nurimisaki(input: &str, node_limit: u64) -> Result<(Puzzle, NurimisakiR
         tier: None,
         step_count: None,
         unsolved: None,
-        difficulty_version: kit::DIFFICULTY_VERSION,
+        difficulty_version: kit::patterns::DIFFICULTY_VERSION,
         techniques: None,
         steps: None,
         steps_pending: false,
@@ -171,15 +198,12 @@ fn marks(cells: Vec<(usize, bool)>) -> Vec<NurimisakiAssumption> {
 }
 
 fn nurimisaki_step(step: kit::Step) -> NurimisakiStep {
-    let rank = kit::techniques()
-        .iter()
-        .position(|info| info.id == step.technique)
-        .expect("known Nurimisaki technique");
     NurimisakiStep {
         technique: step.technique,
-        rank,
+        rank: rank_of(step.technique),
         tier: step.tier,
-        basic: step.tier == 1,
+        // The local deductions of tier 1 are named moves, not the basic rules the page folds together.
+        basic: step.tier == 1 && kit::technique_stars(step.technique).is_none(),
         black: step.black,
         white: step.white,
         focus: step.focus,
@@ -194,10 +218,10 @@ fn nurimisaki_step(step: kit::Step) -> NurimisakiStep {
 }
 
 fn technique_infos() -> Vec<NurimisakiTechniqueInfo> {
-    kit::techniques()
+    ranked()
         .iter()
         .enumerate()
-        .map(|(rank, info)| NurimisakiTechniqueInfo {
+        .map(|(rank, (_, info))| NurimisakiTechniqueInfo {
             technique: technique_at(rank, true),
             text_ja: info.text_ja,
             text_en: info.text_en,
@@ -219,7 +243,8 @@ fn rate_nurimisaki(puzzle: &Puzzle, mut out: NurimisakiResult) -> NurimisakiResu
     if !matches!(out.solutions, "1" | "?") || puzzle.len() > NURIMISAKI_RATING_MAX_CELLS {
         return out;
     }
-    let solved = kit::solve(puzzle, &kit::Limits::default());
+    // The local deductions are on; the rating is the model fitted with them.
+    let solved = kit::patterns::solve(puzzle, &kit::Limits::default());
     if solved.state == State::Broken {
         return out;
     }
@@ -231,13 +256,11 @@ fn rate_nurimisaki(puzzle: &Puzzle, mut out: NurimisakiResult) -> NurimisakiResu
         out.black = black;
         out.unknown = 0;
     }
-    let summary = kit::summary(puzzle, &solved);
-    out.rating_hundredths = Some((kit::puzsq_rating(&summary) * 100.0).round() as i32 - 50);
-    out.top_technique = summary
-        .technique_counts
-        .iter()
-        .rposition(|&count| count > 0)
-        .map(|rank| technique_at(rank, solved.state == State::Stuck));
+    let summary = kit::patterns::summary(puzzle, &solved);
+    out.rating_hundredths =
+        kit::patterns::puzsq_rating(&summary).map(|rating| (rating * 100.0).round() as i32 - 50);
+    out.top_technique =
+        top_rank(&summary).map(|rank| technique_at(rank, solved.state == State::Stuck));
     out.tier = (summary.tier > 0).then_some(summary.tier);
     out.step_count = Some(summary.steps);
     out.unsolved = Some(solved.black.iter().filter(|color| color.is_none()).count());
@@ -286,16 +309,17 @@ pub(super) fn solve_nurimisaki_steps(input: &str) -> Result<String, String> {
         steps: None,
     };
     if puzzle.len() <= NURIMISAKI_RATING_MAX_CELLS {
-        let solved = kit::solve(&puzzle, &kit::Limits::extended());
+        let mut solved = kit::patterns::solve(&puzzle, &kit::Limits::extended());
+        if solved.state != State::Solved {
+            // The local deductions change the order of the search, and a board the plain
+            // techniques finish can run out of work with them.
+            solved = kit::solve(&puzzle, &kit::Limits::extended());
+        }
         if solved.state == State::Solved {
-            let summary = kit::summary(&puzzle, &solved);
+            let summary = kit::patterns::summary(&puzzle, &solved);
             out.solved = true;
             out.black = black_cells(&solved);
-            out.top_technique = summary
-                .technique_counts
-                .iter()
-                .rposition(|&count| count > 0)
-                .map(|rank| technique_at(rank, false));
+            out.top_technique = top_rank(&summary).map(|rank| technique_at(rank, false));
             out.tier = (summary.tier > 0).then_some(summary.tier);
             out.step_count = Some(summary.steps);
             out.techniques = Some(technique_infos());
@@ -338,9 +362,9 @@ mod tests {
                 serde_json::from_str(&crate::solve_url_rating(input).unwrap()).unwrap();
             assert_eq!(rated["rating_pending"], false);
             assert_eq!(rated["unsolved"], 0);
-            assert_eq!(rated["difficulty_version"], 2);
+            assert_eq!(rated["difficulty_version"], 3);
             assert!((50..=549).contains(&rated["rating_hundredths"].as_i64().unwrap()));
-            assert_eq!(rated["techniques"].as_array().unwrap().len(), 22);
+            assert_eq!(rated["techniques"].as_array().unwrap().len(), 37);
             assert_eq!(rated["steps_pending"], false);
             let steps = rated["steps"].as_array().unwrap();
             assert_eq!(steps.len() as u64, rated["step_count"].as_u64().unwrap());
@@ -385,12 +409,63 @@ mod tests {
                 serde_json::from_str(&crate::solve_url_steps(input).unwrap()).unwrap();
             assert_eq!(more["solved"], true);
             assert_eq!(more["black"], rated["black"]);
-            assert_eq!(more["techniques"].as_array().unwrap().len(), 22);
+            assert_eq!(more["techniques"].as_array().unwrap().len(), 37);
             assert_eq!(
                 more["steps"].as_array().unwrap().len() as u64,
                 more["step_count"].as_u64().unwrap()
             );
         }
+    }
+
+    #[test]
+    fn nurimisaki_techniques_are_ranked_by_tier() {
+        let infos = technique_infos();
+        assert_eq!(infos.len(), kit::patterns::techniques().len());
+        for (rank, pair) in infos.windows(2).enumerate() {
+            assert_eq!(pair[0].technique.rank, rank);
+            assert!(pair[0].technique.tier <= pair[1].technique.tier);
+        }
+        // The plain techniques keep their order among themselves.
+        let plain: Vec<_> = infos
+            .iter()
+            .map(|info| info.technique.id)
+            .filter(|id| kit::technique_stars(id).is_none())
+            .collect();
+        let kit_order: Vec<_> = kit::techniques().iter().map(|info| info.id).collect();
+        assert_eq!(plain, kit_order);
+        assert_eq!(infos.last().unwrap().technique.id, "case_split");
+    }
+
+    #[test]
+    fn nurimisaki_local_deductions_in_steps() {
+        // A board of the kit's own test data whose steps use several local deductions.
+        let input = "nurimisaki/7/7/3g4q3j.k4m2g2g.g3g6i4i";
+        let rated: Value = serde_json::from_str(&crate::solve_url(input).unwrap()).unwrap();
+        assert_eq!(rated["solutions"], "1");
+        assert_eq!(rated["unsolved"], 0);
+        let steps = rated["steps"].as_array().unwrap();
+        let local: Vec<_> = steps
+            .iter()
+            .filter(|s| kit::technique_stars(s["technique"].as_str().unwrap()).is_some())
+            .collect();
+        assert!(!local.is_empty());
+        for step in &local {
+            assert_eq!(step["basic"], false);
+            assert!(step["tier"].as_u64().unwrap() <= 2);
+            let id = step["technique"].as_str().unwrap();
+            let info = rated["techniques"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|info| info["id"] == id)
+                .unwrap();
+            assert_eq!(info["rank"], step["rank"]);
+            assert!(!info["name_ja"].as_str().unwrap().is_empty());
+            assert!(!info["text_ja"].as_str().unwrap().is_empty());
+        }
+        // The hardest technique is the one with the highest rank among the steps.
+        let top = steps.iter().map(|s| s["rank"].as_u64().unwrap()).max();
+        assert_eq!(rated["top_technique"]["rank"].as_u64(), top);
     }
 
     #[test]

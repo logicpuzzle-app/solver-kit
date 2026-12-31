@@ -240,7 +240,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.37.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.38.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -666,12 +666,23 @@ try {
     for (const result of [nm, nmHard]) {
       contract(result, "nurimisaki");
       assert.equal(result.engine, "kit"); assert.equal(result.solutions, "1");
-      assert.equal(result.answerKind, "full"); assert.equal(result.difficultyVersion, 2);
+      assert.equal(result.answerKind, "full"); assert.equal(result.difficultyVersion, 3);
       assert.ok(result.rating >= 1 && result.rating <= 5.99);
       assert.ok(result.stars >= 1 && result.stars <= 5);
       assert.equal(result.stepsPending, false);
       const raw = result.raw;
-      assert.equal(raw.techniques.length, 22);
+      // The plain techniques and the local deductions, in display order: by tier.
+      assert.equal(raw.techniques.length, 37);
+      assert.ok(raw.techniques.every((info, i) => info.rank === i && (i === 0 || raw.techniques[i - 1].tier <= info.tier)));
+      assert.ok(raw.steps.every(s => raw.techniques[s.rank].id === s.technique && raw.techniques[s.rank].tier === s.tier));
+      // The five basic rules are grouped; a local deduction of tier 1 is a named move, not one of them.
+      const basicIds = ["cape_exit", "square", "not_cape", "sight", "black_exists"];
+      assert.ok(raw.steps.every(s => s.basic === basicIds.includes(s.technique)));
+      assert.ok(raw.steps.some(s => s.basic) && raw.steps.some(s => !s.basic));
+      assert.deepEqual(raw.techniques.slice(0, 9).map(info => info.id),
+        [...basicIds, "hole_two", "white_bend", "double_hit", "unavoidable_hit"]);
+      assert.deepEqual(raw.techniques.slice(-3).map(info => [info.id, info.rank]),
+        [["trial", 34], ["nested_trial", 35], ["case_split", 36]]);
       assert.equal(raw.steps_pending, false);
       // A read names its rounds and what it runs into; a refuted trial names only the latter.
       assert.ok(raw.steps.every(s => !s.rounds || s.end !== null));
@@ -729,14 +740,16 @@ try {
     const merged = await evaluate(`(async()=>{
       const {mergeSteps}=await import(${JSON.stringify(base+"sdk/solver.js")});
       const stuck={status:'ok',engine:'kit',raw:{kind:'nurimisaki',solutions:'1',black:[1,5],rating_hundredths:480,
-        unsolved:7,steps:null,techniques:null,top_technique:null,tier:7,step_count:3,steps_pending:true}};
-      const more=black=>({status:'ok',raw:{solved:true,black,steps:[{technique:'case_split'}],techniques:[{id:'case_split'}],
-        top_technique:{id:'case_split',rank:21},tier:8,step_count:1}});
+        difficulty_version:3,unsolved:7,steps:null,techniques:null,top_technique:null,tier:7,step_count:3,steps_pending:true}};
+      const more=black=>({status:'ok',raw:{solved:true,black,steps:[{technique:'case_split',rank:36}],techniques:[{id:'case_split',rank:36}],
+        top_technique:{id:'case_split',rank:36},tier:8,step_count:1}});
       return {good:mergeSteps(stuck,more([1,5])).raw,bad:mergeSteps(stuck,more([1,6])).raw,
         failed:mergeSteps(stuck,{status:'ok',raw:{solved:false,black:[]}}).raw,aborted:mergeSteps(stuck,{status:'aborted',raw:{}}).raw};
     })()`);
     assert.deepEqual([merged.good.steps_pending, merged.good.unsolved, merged.good.tier, merged.good.steps.length,
       merged.good.rating_hundredths, merged.good.steps_failed], [false, 0, 8, 1, 480, undefined]);
+    // The rating and its model version stay those of the first stage, whichever way the steps came.
+    assert.deepEqual([merged.good.difficulty_version, merged.good.top_technique.rank, merged.bad.difficulty_version], [3, 36, 3]);
     for (const raw of [merged.bad, merged.failed, merged.aborted]) {
       assert.deepEqual([raw.steps_pending, raw.steps_failed, raw.unsolved, raw.steps, raw.rating_hundredths], [false, true, 7, null, 480]);
     }
@@ -1236,7 +1249,7 @@ try {
       } else if (kind === "nurimisaki" && reason !== "failed") {
         assert.equal(fallbackResult.engine,"kit");
         assert.equal(fallbackResult.rating,nm.rating);
-        assert.equal(fallbackResult.difficultyVersion,2);
+        assert.equal(fallbackResult.difficultyVersion,3);
         assert.deepEqual(fallbackResult.raw.black,nm.raw.black);
         assert.deepEqual(fallbackResult.raw.steps,unknownRaw.steps);
         assert.equal(fallbackResult.raw.unsolved,unknownRaw.unsolved);

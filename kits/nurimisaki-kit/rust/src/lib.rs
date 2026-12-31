@@ -18,9 +18,20 @@ pub use techniques::{techniques, TechniqueInfo};
 
 pub const DIFFICULTY_VERSION: u32 = 2;
 
-/// Extra local deductions. The existing rating model was fitted without them.
+/// Extra local deductions. `puzsq_rating` at the crate root was fitted without them;
+/// rate a trace solved here with `patterns::puzsq_rating`, the model fitted with them.
 pub mod patterns {
     use super::{Limits, Puzzle, Solved, Summary, TechniqueInfo};
+
+    /// Version of `patterns::puzsq_rating`.
+    pub const DIFFICULTY_VERSION: u32 = 3;
+
+    /// Rating of a trace from `patterns::solve`, summarized with `patterns::summary`.
+    /// `None` for a summary of another width (the plain `summary`, `gates::summary`,
+    /// `gates::deep_summary`): the model reads the counts in the order of `techniques()`.
+    pub fn puzsq_rating(summary: &Summary) -> Option<f64> {
+        super::puzsq::puzsq_rating_patterns(summary)
+    }
 
     pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
         super::solver::solve_impl(p, limits, true, false)

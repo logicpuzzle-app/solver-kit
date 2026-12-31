@@ -17,7 +17,7 @@ puzz.link の URL を貼ると、ブラウザ内(Rust → WebAssembly)で解く�
 - ダブルチョコ: `kits/dbchoco-kit`（難易度 v1）
 - LITS: `kits/lits-kit`（難易度 v1）
 - シャカシャカ: `kits/shakashaka-kit`（難易度 v2）
-- ぬりみさき: `kits/nurimisaki-kit`（難易度 v2）
+- ぬりみさき: `kits/nurimisaki-kit`（難易度 v3。局所の手筋を入れた手順）
 - ナンバーリンク: cspuz_core fork の SAT cube-and-conquer / rowscan_dfs の Row-scan DFS(ともに MIT、難易度判定なし)
 - 一般パズル: cspuz_core（MIT、プリビルド済み wasm を共有）
 - 生成機能は初期スコープ外(エンジン側には存在する)
@@ -207,7 +207,8 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.37.0"`）。
+- `VERSION`: SDK のバージョン文字列（現在 `"1.38.0"`）。
+  1.38.0 でぬりみさきの手順に局所の手筋 15 種（幅 2 の穴、白の伸び先、数字と壁の距離、③の正方形、角の岬の配置など。mukki さん作）が加わり、難易度がモデル v3 になった（`rating`・`stars`・`raw.rating_hundredths`・`raw.top_technique`・`raw.tier`・`raw.steps` の値が変わる。`difficultyVersion` は 3）。`raw.techniques` は 37 手筋になり、`rank` は段階順に並べたときの順位に変わった（1.37.0 まではキットの 22 手筋の一覧の順位）。既定の上限で手筋だけで解ける盤面が増えた。
   1.37.0 でぬりかべの手筋にかべの数の勘定（かべが足りない盤面で、シマが四角く詰まる・外周に寄る読み）が加わり、難易度がモデル v3 になった（`rating`・`stars`・`raw.level`・`raw.dp` の値が変わる。`difficultyVersion` は 3）。`raw` に `wall_count_slack`（かべの数の余裕。数えられない盤面では `null`）と `wall_count_cells`（かべの数の勘定で確定したマスの数）が加わった。`raw.level` の 4 は形の列挙・格子点やかべの数の勘定。引数と結果の形は同じ。
   1.36.0 でぬりかべの手筋に格子点の勘定（格子点理論）が加わり、難易度がモデル v2 になった（`rating`・`stars`・`raw.level`・`raw.dp` の値が変わる。`difficultyVersion` は 2）。`raw` に `lattice_slack`（格子点の余裕。数えられない盤面では `null`）と `lattice_cells`（格子点の勘定で確定したマスの数）が加わった。`raw.level` は 1〜8（4 は形の列挙・格子点の勘定、7 は 2 段の入れ子の仮置き、8 は手筋では未完）。引数と結果の形は同じ。
   1.35.0 で四角に切れが65,536マス（256×256相当）まで対応した。上限を超える盤面は `status: "invalid"`、`errorKey: "error_dimensions"` を返す。
@@ -341,25 +342,27 @@ if (sdk.supportedKind(url)) {
 | `top_technique` | `{ id, tier, rank }`（手筋で行き詰まった場合は `name_ja, name_en` も含む）、未評価なら `null` |
 | `tier`, `step_count` | 使った最高段階、手数。未評価なら `null` |
 | `unsolved` | 残った未定マス数。完解なら 0、未評価なら `null` |
-| `difficulty_version` | `2` |
+| `difficulty_version` | `3` |
 | `techniques` | `[{ id, tier, rank, name_ja, name_en, text_ja, text_en }, …]`、手筋で完解した場合のみ |
 | `steps` | `[{ technique, tier, rank, basic, black, white, focus, assumed, end, pivot, rounds, chain, depth, cases }, …]`、手筋で完解した場合のみ |
 | `steps_pending` | `solve` に `steps: true` を付けたときの途中結果（`onPartial`）でだけ `true`。長い上限で手順を求めている |
 | `steps_failed` | 長い上限でも手順が最後まで求められなかったときだけ `true` |
 
-`rank` はキットの22手筋の一覧における 0 始まりの順位。 `basic` は段階1の手で真。
+`rank` は、37 手筋（標準の 22 と局所の手筋 15）を段階の低い順（同じ段階の中ではキットの一覧の順）に並べたときの 0 始まりの順位。結果の中でいちばん大きい `rank` の手筋が `top_technique`。 `basic` は段階 1 の基本の手（`cape_exit`・`square`・`not_cape`・`sight`・`black_exists`）で真。局所の手筋（`hole_two` など）は段階 1 でも偽。
 `black`・`white` はその手で確定したマス番号、`focus` は根拠のマス番号。
 `assumed` は仮に置いたマスと色の配列 `[{ cell, black }, …]`。仮置きと1マスの読みは1つ、岬のペアは2つ、その他は空。
-読みの手（仮に置いて基本の手を進めると矛盾する手）では、`rounds` が進めた回数（1〜3）、
+読みの手（仮に置いて簡単な手を進めると矛盾する手）では、`rounds` が進めた回数（1〜3）、
 `end` が行き着く矛盾（`"black_square"` / `"white_square"` / `"dead_end"` / `"cape"`）、
 `chain` が矛盾までに決まるマスと色の配列 `[{ cell, black }, …]`、`pivot` が岬のペアに使った丸のマス番号（岬のペア以外は `null`）。
 読み以外の手では `rounds` が `null`。手順図では、仮に置いたマスを破線、`chain` を薄い印で示す。
+読みで進める「簡単な手」は、基本の手に加えて、段階 1 の局所の手筋（穴埋め、白の伸び先）から決まる色を含む。`basic` が真の 5 手筋だけで進めたものとは限らない。
 仮置き（`trial`・`nested_trial`）と場合分け（`case_split`）の手では、`depth` が仮定の重なり（仮置きは 1、入れ子の仮置きは 2〜3、
 場合分けは木の深さ）。片方の色の矛盾で決まった仮置きでは、`assumed` が矛盾した色、`end` が行き着く矛盾（読みの 4 種に加えて、
 白地が分かれる `"split"`、黒マスがなくなる `"no_black"`）、`chain` が矛盾までに決まるマス。場合分けでは `cases` が
 矛盾に行き着いた場合の数、`focus` が仮定したマスと場合を分けたマス（12 マスまで）。それ以外の手では `depth`・`cases` が `null`。
 難易度は既定の上限で解いた記録から出す。既定の上限で行き詰まった場合も難易度を推定し、`steps` は `null`、`unsolved` が残りのマス数になる
 （`solve` に `steps: true` を付けると、長い上限で求め直した手順が入り、`unsolved` は 0 になる）。2500 マスを超える場合は難易度測定を省く。
+手順は局所の手筋を入れて求める。長い上限では、局所の手筋を入れて解ききれなければ、局所の手筋なしでもう一度解く（局所の手筋を入れると読みの順番が変わり、入れなければ解ける盤面が上限に届くことがある）。
 
 ```ts
 type SolveResult = {

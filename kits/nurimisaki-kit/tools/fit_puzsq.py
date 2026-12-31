@@ -5,6 +5,10 @@
     nurimisaki trace <一覧.tsv> > trace.jsonl
     python3 fit_puzsq.py <一覧.tsv> trace.jsonl [--vectors] [--loo]
 
+局所の手筋を入れた手順（`trace --patterns`）に当てはめるときは `--patterns` を付ける:
+    nurimisaki trace <一覧.tsv> --patterns > trace.jsonl
+    python3 fit_puzsq.py <一覧.tsv> trace.jsonl --patterns [--vectors] [--loo]
+
 一覧は「番号 TAB 申告難易度(1〜5) TAB 盤面」。唯一解の盤面だけを並べておく。
 手筋で解ききれなかった盤面（state が solved でないもの）も使う。
 
@@ -12,6 +16,8 @@
 材料は 7 つ: 手筋で解ききれなかったか（0／1）、ln(マス数)、
 ln(1 + 段階 3 の手数)、ln(1 + 段階 4 の手数)、ln(1 + 段階 5 の手数)、ln(1 + 段階 6 の手数)、
 ln(1 + 段階 7 の手数)。
+`--patterns` では、局所の手筋の手数を 4 組に分けて足す（全部で 11）:
+ln(1 + 段階 1 の局所の手筋)、ln(1 + 数字の配置)、ln(1 + ③の手筋)、ln(1 + 角の岬の配置)。
 係数は 0 以上に制限する（難しい手が増えて評価が下がることがないように）。
 下の区切りから順に見て、最初に通らなかった区切りの手前の星になる。
 数の少ない側を重く見て当てはめる区切りがある（BALANCE）。
@@ -26,6 +32,16 @@ from scipy.optimize import minimize
 from scipy.stats import spearmanr
 
 NAMES = ("手詰まり", "ln(マス数)", "ln(1+段階3)", "ln(1+段階4)", "ln(1+段階5)", "ln(1+段階6)", "ln(1+段階7)")
+# 局所の手筋の 4 組。数は `patterns::techniques()` の並びでの位置（`summary.technique_counts` の添字）。
+PATTERN_GROUPS = (
+    ("ln(1+段階1の局所)", (22, 23, 24, 25)),  # hole_two, white_bend, double_hit, unavoidable_hit
+    ("ln(1+数字の配置)", (26, 27)),  # number_wall, number_diagonal
+    ("ln(1+③の手筋)", (28, 29, 30)),  # three_turn, three_square, three_partial
+    ("ln(1+角の岬)", (31, 32, 33, 34, 35, 36)),  # corner_capes … corner_diagonal
+)
+PATTERNS = "--patterns" in sys.argv
+if PATTERNS:
+    NAMES += tuple(name for name, _ in PATTERN_GROUPS)
 BALANCE = (0.5, 0.0, 0.3, 0.5)
 L2 = 0.3
 SPAN = 4.0  # 端の星の中の小数を決める幅（区切りの点数の単位）
@@ -34,7 +50,7 @@ SPAN = 4.0  # 端の星の中の小数を決める幅（区切りの点数の単
 def features(record):
     summary = record["summary"]
     tiers = summary["tier_counts"]
-    return [
+    row = [
         0.0 if record["state"] == "solved" else 1.0,
         math.log(summary["cells"]),
         math.log1p(tiers[2]),
@@ -43,6 +59,12 @@ def features(record):
         math.log1p(tiers[5]),
         math.log1p(tiers[6]),
     ]
+    if PATTERNS:
+        counts = summary["technique_counts"]
+        if len(counts) != 37:
+            sys.exit("--patterns には `trace --patterns` の出力を渡す（technique_counts が 37 個）")
+        row += [math.log1p(sum(counts[i] for i in slots)) for _, slots in PATTERN_GROUPS]
+    return row
 
 
 def load(listing, trace):
@@ -130,9 +152,12 @@ def main():
 
     if "--vectors" in sys.argv:
         # puzsq.rs のテストに貼る形（解ききれなかったか、マス数、段階 3〜7 の手数、値）。
+        # --patterns では、段階 3〜7 の手数のあとに局所の手筋の 4 組の手数が続く。
         for row in x[::60]:
-            counts = ", ".join(str(round(math.expm1(value))) for value in row[2:])
-            print(f"({'true' if row[0] else 'false'}, {round(math.exp(row[1]))}, [{counts}], {shown(model, row):.4f}),")
+            counts = ", ".join(str(round(math.expm1(value))) for value in row[2:7])
+            extra = ", ".join(str(round(math.expm1(value))) for value in row[7:])
+            groups = f", [{extra}]" if PATTERNS else ""
+            print(f"({'true' if row[0] else 'false'}, {round(math.exp(row[1]))}, [{counts}]{groups}, {shown(model, row):.4f}),")
 
     table = report("全問で当てはめ", np.array([shown(model, row) for row in x]), grades)
     print("申告（行）× 推定（列）:")
