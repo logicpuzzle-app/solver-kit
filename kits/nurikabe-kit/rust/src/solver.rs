@@ -22,6 +22,7 @@ use crate::techniques::separate::separate;
 use crate::techniques::shapes::{shapes, shapes_lattice};
 use crate::techniques::wall::wall;
 use crate::techniques::wall_budget::wall_budget;
+use crate::techniques::wall_count::wall_count;
 use crate::techniques::wall_cut::wall_cut;
 use crate::techniques::wall_reach::wall_reach;
 use crate::techniques::white_link::white_link;
@@ -87,9 +88,10 @@ fn techniques_for_tier(tier: u8) -> &'static [Technique] {
     }
 }
 
-/// 段階 `tier` で回す手筋。`lattice_tier` 以上の段階には格子点の勘定を足す(0 なら足さない)。
+/// 段階 `tier` で回す手筋。`lattice_tier` 以上の段階には格子点の勘定を、
+/// `wall_count_tier` 以上の段階にはかべの数の勘定を足す(0 なら足さない)。
 /// `tier` が 1〜3 でなければ最上段(全部の手筋)。
-fn tier_techniques(tier: u8, lattice_tier: u8) -> Vec<Technique> {
+fn tier_techniques(tier: u8, lattice_tier: u8, wall_count_tier: u8) -> Vec<Technique> {
     let tier = if (1..TIER_COUNT).contains(&tier) {
         tier
     } else {
@@ -105,6 +107,10 @@ fn tier_techniques(tier: u8, lattice_tier: u8) -> Vec<Technique> {
         }
         // かべの延長(`wall`)の次。安い定石のあと、全盤を数える手筋の前。
         list.insert(5.min(list.len()), lattice);
+    }
+    if wall_count_tier != 0 && tier >= wall_count_tier {
+        // 格子点の勘定のすぐ前(`technique_list` も同じ順)。予算がゆるい盤面では何もしないで返る。
+        list.insert(5.min(list.len()), wall_count);
     }
     list
 }
@@ -160,6 +166,17 @@ pub struct SolveOptions {
     pub lattice_tier: u8,
     /// 仮置きの中でも格子点の勘定を回す。
     pub lattice_in_trial: bool,
+    /// かべの数の勘定(`wall_count`)を入れる段階。0 なら使わない。
+    pub wall_count_tier: u8,
+    /// 仮置きの中でもかべの数の勘定を回す。
+    pub wall_count_in_trial: bool,
+    /// 仮置きの中でかべの数の勘定を回すのは、仮置きに入る時点の余裕(長方形の下限・
+    /// 外周の下限のうち小さいほう)がこの値以下のときだけ。
+    ///
+    /// 1 回が重い手筋なので、余裕が大きい盤面で回すと時間だけかかる。余裕 20 未満で手筋だけでは
+    /// 解けない 121 問(1 問 90 秒)で測ると、完解は しきい 4 で 110、7 で 114、それ以上でも 114。
+    /// 合計時間は 371 秒・633 秒・788 秒(制限なし)。仮置きで回さないと 95 問。
+    pub wall_count_trial_room: i32,
 }
 
 impl Default for SolveOptions {
@@ -171,6 +188,9 @@ impl Default for SolveOptions {
             trial_depth: 2,
             lattice_tier: TIER_COUNT,
             lattice_in_trial: true,
+            wall_count_tier: TIER_COUNT,
+            wall_count_in_trial: true,
+            wall_count_trial_room: 7,
         }
     }
 }
@@ -406,6 +426,7 @@ pub fn technique_list() -> Vec<(&'static str, Technique)> {
         ("island", island),
         ("pool", pool),
         ("wall", wall),
+        ("wall_count", wall_count),
         ("lattice", lattice),
         ("budget", budget),
         ("region_budget", region_budget),
@@ -428,8 +449,8 @@ pub fn solve(answer: &mut AnswerMethods<'_>) -> Status {
 
 /// 段階を絞って 1 巡する(既定の設定。格子点の勘定は既定の段階以上に入る)。
 pub fn solve_tier(answer: &mut AnswerMethods<'_>, tier: u8) -> Status {
-    let lattice_tier = SolveOptions::default().lattice_tier;
-    run(answer, &tier_techniques(tier, lattice_tier))
+    let options = SolveOptions::default();
+    run(answer, &tier_techniques(tier, options.lattice_tier, options.wall_count_tier))
 }
 
 fn run(answer: &mut AnswerMethods<'_>, techniques: &[Technique]) -> Status {
@@ -457,12 +478,24 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
     // 易しい問題では重い手筋を一度も回さずに済むので、速度の面でも得。
     let mut level: u8 = 1;
     let tiers: Vec<Vec<Technique>> = (1..=TIER_COUNT)
-        .map(|tier| tier_techniques(tier, options.lattice_tier))
+        .map(|tier| tier_techniques(tier, options.lattice_tier, options.wall_count_tier))
         .collect();
     let mut fast = FAST_TECHNIQUES.to_vec();
     if options.lattice_tier != 0 && options.lattice_in_trial {
         fast.push(lattice);
     }
+    // かべの数の勘定は 1 回が重いので、余裕が小さい盤面の仮置きでだけ回す。
+    let plain_fast = fast.clone();
+    let counting = options.wall_count_tier != 0 && options.wall_count_in_trial;
+    if counting {
+        fast.push(wall_count);
+    }
+    let tight = |answer: &AnswerModel| {
+        counting
+            && crate::techniques::wall_count::rooms(board, answer)
+                .is_some_and(|(room, hug_room)| room.min(hug_room) <= options.wall_count_trial_room)
+    };
+    let fast_for = |tight: bool| if tight { &fast[..] } else { &plain_fast[..] };
 
     loop {
         passes += 1;
@@ -508,7 +541,8 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
         }
         // 仮置き。まず入れ子なしで試し、それでも止まったら深い仮置きに上げる。
         level = level.max(LEVEL_SHALLOW_TRIAL);
-        let shallow = try_solve(board, &mut answer, &mut stats, 0, None, &fast);
+        let trial_fast = fast_for(tight(&answer));
+        let shallow = try_solve(board, &mut answer, &mut stats, 0, None, trial_fast);
         if shallow == Status::Broken {
             broken = true;
             break;
@@ -529,7 +563,7 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
         for depth in 1..=options.trial_depth {
             // 段階を上げるのは、その深さで実際に進んだときだけ。
             // 試しただけで上げると、解けなかった問題の段階が一律に最大値になる。
-            match try_solve(board, &mut answer, &mut stats, depth, None, &fast) {
+            match try_solve(board, &mut answer, &mut stats, depth, None, trial_fast) {
                 Status::Broken => {
                     level = level.max(level_for_depth(depth));
                     broken = true;

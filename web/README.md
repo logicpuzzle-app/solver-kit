@@ -207,7 +207,8 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.36.0"`）。
+- `VERSION`: SDK のバージョン文字列（現在 `"1.37.0"`）。
+  1.37.0 でぬりかべの手筋にかべの数の勘定（かべが足りない盤面で、シマが四角く詰まる・外周に寄る読み）が加わり、難易度がモデル v3 になった（`rating`・`stars`・`raw.level`・`raw.dp` の値が変わる。`difficultyVersion` は 3）。`raw` に `wall_count_slack`（かべの数の余裕。数えられない盤面では `null`）と `wall_count_cells`（かべの数の勘定で確定したマスの数）が加わった。`raw.level` の 4 は形の列挙・格子点やかべの数の勘定。引数と結果の形は同じ。
   1.36.0 でぬりかべの手筋に格子点の勘定（格子点理論）が加わり、難易度がモデル v2 になった（`rating`・`stars`・`raw.level`・`raw.dp` の値が変わる。`difficultyVersion` は 2）。`raw` に `lattice_slack`（格子点の余裕。数えられない盤面では `null`）と `lattice_cells`（格子点の勘定で確定したマスの数）が加わった。`raw.level` は 1〜8（4 は形の列挙・格子点の勘定、7 は 2 段の入れ子の仮置き、8 は手筋では未完）。引数と結果の形は同じ。
   1.35.0 で四角に切れが65,536マス（256×256相当）まで対応した。上限を超える盤面は `status: "invalid"`、`errorKey: "error_dimensions"` を返す。
   1.34.0 で四角に切れが難易度・手順つきの `kit` になった。

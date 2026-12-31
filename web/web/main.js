@@ -674,6 +674,8 @@ function renderNurikabe(r) {
     [t("within_level"), (r.dp % 1_000_000).toLocaleString()],
     ...(r.lattice_slack != null ? [[t("lattice_slack"), String(r.lattice_slack)]] : []),
     ...(r.lattice_cells > 0 ? [[t("lattice_cells"), String(r.lattice_cells)]] : []),
+    ...(r.wall_count_slack != null ? [[t("wall_count_slack"), String(r.wall_count_slack)]] : []),
+    ...(r.wall_count_cells > 0 ? [[t("wall_count_cells"), String(r.wall_count_cells)]] : []),
     [t("solver_status"), r.status],
     [t("solution_count"), r.solutions],
     [t("difficulty_model"), `v${r.difficulty_version ?? 1}`],

@@ -101,6 +101,7 @@ fn enumerate(
         clue_index: usize,
         size: usize,
         required: &'a [usize],
+        is_required: &'a [bool],
         found: &'a mut usize,
         always: &'a mut Vec<bool>,
         ever: &'a mut Vec<bool>,
@@ -109,14 +110,21 @@ fn enumerate(
 
     /// `candidates[at..]` を順に見て、入れる/入れないを決める。
     /// `in_shape` が現在の集合、`chosen` はその大きさ。
+    /// `missing` は、確定済みの白マスのうちまだ集合に入っていない数。
     fn walk(
         ctx: &mut Ctx<'_>,
         in_shape: &mut Vec<bool>,
         chosen: usize,
+        missing: usize,
         candidates: &mut Vec<usize>,
         at: usize,
         excluded: &mut Vec<bool>,
     ) -> bool {
+        // 残りのマス数では確定済みの白マスを入れきれない。数え上げる形は変わらず、
+        // ほぼ埋まった大きなシマで枝が爆発するのを防ぐ。
+        if ctx.size - chosen < missing {
+            return true;
+        }
         if chosen == ctx.size {
             if ctx.required.iter().any(|&r| !in_shape[r]) {
                 return true; // 確定済みの白マスを含まない形は無効
@@ -164,7 +172,8 @@ fn enumerate(
             }
             added
         };
-        let ok = walk(ctx, in_shape, chosen + 1, candidates, at + 1, excluded);
+        let still_missing = missing - usize::from(ctx.is_required[next]);
+        let ok = walk(ctx, in_shape, chosen + 1, still_missing, candidates, at + 1, excluded);
         for _ in &added {
             candidates.pop();
         }
@@ -173,9 +182,12 @@ fn enumerate(
             return false;
         }
 
-        // (2) 永久に入れない
+        // (2) 永久に入れない。確定済みの白マスは外せない。
+        if ctx.is_required[next] {
+            return true;
+        }
         excluded[next] = true;
-        let ok = walk(ctx, in_shape, chosen, candidates, at + 1, excluded);
+        let ok = walk(ctx, in_shape, chosen, missing, candidates, at + 1, excluded);
         excluded[next] = false;
         ok
     }
@@ -189,12 +201,18 @@ fn enumerate(
         .collect();
     candidates.sort_unstable();
     let mut excluded = vec![false; count];
+    let mut is_required = vec![false; count];
+    for &index in required {
+        is_required[index] = true;
+    }
+    let missing = required.iter().filter(|&&index| index != clue_index).count();
     let mut ctx = Ctx {
         board,
         answer,
         clue_index,
         size,
         required,
+        is_required: &is_required,
         found: &mut found,
         always: &mut always,
         ever: &mut ever,
@@ -204,6 +222,7 @@ fn enumerate(
         &mut ctx,
         &mut in_shape,
         1,
+        missing,
         &mut candidates,
         0,
         &mut excluded,
@@ -438,6 +457,24 @@ mod tests {
         let mut methods = AnswerMethods::new(&board, &mut answer, None);
         assert_eq!(shapes(&mut methods), Status::Advanced);
         assert!(answer.is_white(1) && answer.is_white(2));
+    }
+
+    #[test]
+    fn a_large_island_that_is_already_whole_is_counted_at_once() {
+        // 10x7、上の 6 行が 60 マスのシマで、もう全部白と分かっている。形は 1 通り。
+        // 確定済みの白マスを外す枝を先に切らないと、60 マスの連結な形を数え尽くそうとして終わらない。
+        let mut clues = vec![NO_CLUE; 70];
+        clues[0] = 60;
+        let board = Board::new(10, 7, clues).unwrap();
+        let mut answer = AnswerModel::new(&board);
+        for index in 1..60 {
+            answer.set(index, crate::answer_model::CellState::White).unwrap();
+        }
+        let mut methods = AnswerMethods::new(&board, &mut answer, None);
+        assert_eq!(shapes(&mut methods), Status::Advanced);
+        for index in 60..70 {
+            assert!(answer.is_black(index), "マス {index} はどの形にも入らない");
+        }
     }
 
     #[test]

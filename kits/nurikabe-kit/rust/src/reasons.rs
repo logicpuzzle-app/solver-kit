@@ -41,6 +41,13 @@ pub const LATTICE_TIGHT: &str = "格子点の余裕が尽きた";
 /// 格子点の損が余裕に届かなくなる置き方はできない。
 pub const LATTICE_SHORT: &str = "格子点の損がまだ要る";
 
+/// かべの数が足りず、どのシマも(余裕の内に収まる長方形では)そこまで広がれないマス。
+pub const WALL_COUNT_REACH: &str = "かべが足りずシマが広がれないマス";
+/// かべの数が足りず、外周にこれ以上かべを出せない。
+pub const WALL_COUNT_RIM: &str = "かべが足りず外周に出せない";
+/// かべの数が足りず、シマが長方形をちょうど埋める。
+pub const WALL_COUNT_FILL: &str = "かべが足りずシマが詰まるマス";
+
 // E. 2x2 禁止
 pub const POOL_WHITE: &str = "2x2禁による白";
 
@@ -58,6 +65,7 @@ pub fn weight(reason: &str) -> i32 {
         REGION_ALL_BLACK | REGION_ALL_WHITE => 5,
         REGION_DEPTH_WHITE => 7,
         LATTICE_TIGHT | LATTICE_SHORT => 5,
+        WALL_COUNT_REACH | WALL_COUNT_RIM | WALL_COUNT_FILL => 5,
         WALL_EXTEND | WALL_STRANDED | ISLAND_MUST_GROW => 4,
         WALL_BUDGET => 7,
         UNREACHABLE_BLACK => 6,

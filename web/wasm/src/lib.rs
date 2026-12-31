@@ -818,6 +818,11 @@ struct NurikabeResult {
     lattice_slack: Option<i32>,
     /// 格子点の勘定で確定したマスの数
     lattice_cells: i32,
+    /// かべの数の余裕(かべのマス数 + 1 + 横 + 縦 − 各シマを囲む最小の長方形のタテ + ヨコ の合計)。
+    /// 数えられない盤面では None
+    wall_count_slack: Option<i32>,
+    /// かべの数の勘定で確定したマスの数
+    wall_count_cells: i32,
     /// puzsq 1〜5 スケールの推定 ×100(唯一解でないときは None)
     rating_hundredths: Option<i32>,
     difficulty_version: u32,
@@ -889,6 +894,15 @@ fn solve_nurikabe(input: &str) -> Result<String, String> {
         .map(|reason| outcome.recorder.counts.get(reason).copied().unwrap_or(0))
         .sum();
 
+    let wall_count_cells = [
+        nurikabe_kit::reasons::WALL_COUNT_REACH,
+        nurikabe_kit::reasons::WALL_COUNT_RIM,
+        nurikabe_kit::reasons::WALL_COUNT_FILL,
+    ]
+    .iter()
+    .map(|reason| outcome.recorder.counts.get(reason).copied().unwrap_or(0))
+    .sum();
+
     let out = NurikabeResult {
         kind: "nurikabe",
         cols: board.cols,
@@ -903,6 +917,8 @@ fn solve_nurikabe(input: &str) -> Result<String, String> {
         unknown: outcome.answer.unknown_count(),
         lattice_slack: nurikabe_kit::techniques::lattice::slack(&board),
         lattice_cells,
+        wall_count_slack: nurikabe_kit::techniques::wall_count::root_slack(&board),
+        wall_count_cells,
         // 「一意でないと分かった」ときだけ評価を伏せる。数えきれなかった(`?`)のは
         // 複数あるという証拠ではないので、評価は出す(CLI と同じ規則)。
         rating_hundredths: (solutions != "2+" && solutions != "0").then(|| nk_rating(score)),

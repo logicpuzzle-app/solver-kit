@@ -68,6 +68,20 @@ fn run(args: &[String]) -> Result<i32, String> {
                         .unwrap_or(SolveOptions::default().lattice_tier),
                     lattice_in_trial: SolveOptions::default().lattice_in_trial
                         && !args.iter().any(|a| a == "--no-lattice-trial"),
+                    wall_count_tier: args
+                        .iter()
+                        .position(|a| a == "--wall-count-tier")
+                        .and_then(|i| args.get(i + 1))
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(SolveOptions::default().wall_count_tier),
+                    wall_count_in_trial: SolveOptions::default().wall_count_in_trial
+                        && !args.iter().any(|a| a == "--no-wall-count-trial"),
+                    wall_count_trial_room: args
+                        .iter()
+                        .position(|a| a == "--wall-count-trial-room")
+                        .and_then(|i| args.get(i + 1))
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(SolveOptions::default().wall_count_trial_room),
                     ..SolveOptions::default()
             };
             let outcome = run_all(&board, opts);
@@ -155,6 +169,23 @@ fn run(args: &[String]) -> Result<i32, String> {
             let board = read_problem(source)?;
             let mut answer = AnswerModel::new(&board);
             let list = technique_list();
+            let wall_count_report = |answer: &AnswerModel| {
+                if let Some(r) = nurikabe_kit::techniques::wall_count::report(&board, answer) {
+                    println!(
+                        "かべの数の勘定: 予算 {} 外周のかべ {} 余裕 {} (外周の下限で {}) シマ(数字:長方形:外周) {}",
+                        r.budget,
+                        r.rim,
+                        r.room,
+                        r.hug_room,
+                        r.islands
+                            .iter()
+                            .map(|(n, least, hug)| format!("{n}:{least}:{hug}"))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    );
+                }
+            };
+            wall_count_report(&answer);
             for pass in 1..=30 {
                 let mut moved = false;
                 for (name, technique) in &list {
@@ -176,6 +207,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                     break;
                 }
             }
+            wall_count_report(&answer);
             print!("{}", format_answer(&board, &answer));
             Ok(0)
         }

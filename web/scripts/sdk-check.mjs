@@ -240,7 +240,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.36.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.37.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -338,11 +338,17 @@ try {
     // Nurikabe counts lattice points: a board with no slack is solved by techniques alone.
     const nk = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurikabe.tight)})`);
     contract(nk, "nurikabe");
-    assert.equal(nk.engine, "kit"); assert.equal(nk.solutions, "1"); assert.equal(nk.difficultyVersion, 2);
+    assert.equal(nk.engine, "kit"); assert.equal(nk.solutions, "1"); assert.equal(nk.difficultyVersion, 3);
     assert.equal(nk.raw.status, "COMPLETED"); assert.equal(nk.raw.level, 4);
     assert.equal(nk.raw.lattice_slack, 0); assert.ok(nk.raw.lattice_cells > 0);
     const nkHidden = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurikabe.hidden)})`);
     assert.equal(nkHidden.kind, "nurikabe"); assert.equal(nkHidden.raw.lattice_slack, null); assert.equal(nkHidden.raw.lattice_cells, 0);
+    assert.equal(nkHidden.raw.wall_count_slack, null); assert.equal(nkHidden.raw.wall_count_cells, 0);
+    // Nurikabe also counts the walls: with few walls, islands must pack into tight boxes or hug the rim.
+    const nkWalls = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurikabe.walls)})`);
+    contract(nkWalls, "nurikabe");
+    assert.equal(nkWalls.solutions, "1"); assert.equal(nkWalls.raw.status, "COMPLETED"); assert.equal(nkWalls.raw.level, 4);
+    assert.equal(nkWalls.raw.wall_count_slack, 4); assert.ok(nkWalls.raw.wall_count_cells > 0);
     // Hashiwokakero uses the kit for a unique solution, with the same result for all URL aliases.
     const sb = await evaluate("renderResults.star_battle");
     const sb2 = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.starbattle.k2)})`);

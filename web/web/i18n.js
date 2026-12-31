@@ -656,6 +656,14 @@ export const I18N = {
     "ja": "格子点の勘定で決まったマス",
     "en": "Cells decided by lattice-point counting"
   },
+  "wall_count_slack": {
+    "ja": "かべの数の余裕",
+    "en": "Wall-count slack"
+  },
+  "wall_count_cells": {
+    "ja": "かべの数の勘定で決まったマス",
+    "en": "Cells decided by wall counting"
+  },
   "hardest_technique": {
     "ja": "最高手筋: {name}",
     "en": "Hardest technique: {name}"
@@ -719,6 +727,7 @@ export const I18N = {
   "shikaku": {"ja": "四角に切れ", "en": "Shikaku"},
   "shikaku_calibration": {"ja": "418 問", "en": "418 puzzles"},
   "shikaku_too_large": {"ja": "盤面が大きすぎます（四角に切れは 65,536 マスまで）", "en": "Board too large (Shikaku supports up to 65,536 cells)"},
+  "news_nurikabe_wall_count": {"ja": "ぬりかべの難易度推定が、かべの数を数える解き方（かべが足りないのでシマは四角く詰めて入るしかない、という読み）を使うようになりました。大きいシマが多い問題で、手筋で解ける問題が増えました。", "en": "Nurikabe ratings now count the walls: when walls are scarce, islands must pack into tight boxes. More puzzles with large islands are solved by techniques."},
   "news_nurikabe_lattice": {"ja": "ぬりかべの難易度推定が、格子点を数える解き方（格子点理論）を使うようになりました。詳細に「格子点の余裕」を表示します。", "en": "Nurikabe ratings now use lattice-point counting. The details show the lattice-point slack."},
   "news_shikaku_large": {"ja": "四角に切れで、256×256 までの大きい盤面でも難易度と手順が出るようになりました。", "en": "Shikaku now shows difficulty ratings and solution steps for large boards up to 256×256."},
   "shikaku_remaining": {"ja": "手筋だけでは解ききれませんでした（未定のマスが {n} 個）。", "en": "The technique solver could not finish it ({n} undecided cells)."},
@@ -1289,8 +1298,8 @@ export const I18N = {
     "en": "Connectivity"
   },
   "shapes_or_lattice": {
-    "ja": "形の列挙・格子点の勘定",
-    "en": "Shape enumeration / lattice-point counting"
+    "ja": "形の列挙・格子点やかべの数の勘定",
+    "en": "Shape enumeration / lattice-point or wall counting"
   },
   "numlin_failed": {
     "ja": "ナンバーリンクの解析に失敗しました: {error}",
