@@ -1,5 +1,9 @@
 use crate::{check_solution, Clue, Puzzle, Rect};
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+#[path = "incremental.rs"]
+pub(crate) mod incremental;
+use incremental::Incremental;
 #[path = "techniques/mod.rs"]
 mod techniques;
 use techniques::*;
@@ -199,6 +203,8 @@ pub fn techniques() -> &'static [TechniqueInfo] {
 struct Domains {
     owner: Vec<Option<usize>>,
     rects: Vec<Vec<Rect>>,
+    dirty: BTreeSet<usize>,
+    assigned: Vec<(usize, usize)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stop {
@@ -214,7 +220,10 @@ struct Budget {
 }
 impl Budget {
     fn charge(&mut self, n: usize) -> Outcome<()> {
-        let next = self.used.saturating_add(n as u64);
+        self.charge_work(n as u64)
+    }
+    fn charge_work(&mut self, n: u64) -> Outcome<()> {
+        let next = self.used.saturating_add(n);
         if next > self.limit {
             self.used = self.limit;
             Err(Stop::Budget)
@@ -245,6 +254,28 @@ fn initial(p: &Puzzle, b: &mut Budget) -> Outcome<Domains> {
         .count();
     let mut rects = Vec::new();
     let mut total = 0;
+    let cap = crate::candidate_limit(p.len(), 250_000, 16);
+    // Closest clue to either side, excluding the cell itself.
+    let mut left = vec![0; p.len()];
+    let mut right = vec![p.w(); p.len()];
+    for y in 0..p.h() {
+        let mut edge = 0;
+        for x in 0..p.w() {
+            let i = y * p.w() + x;
+            left[i] = edge;
+            if owner[i].is_some() {
+                edge = x + 1;
+            }
+        }
+        edge = p.w();
+        for x in (0..p.w()).rev() {
+            let i = y * p.w() + x;
+            right[i] = edge;
+            if owner[i].is_some() {
+                edge = x;
+            }
+        }
+    }
     for (id, &(i, c)) in p.numbers().iter().enumerate() {
         let (cx, cy) = (i % p.w(), i / p.w());
         let mut list = Vec::new();
@@ -266,31 +297,23 @@ fn initial(p: &Puzzle, b: &mut Budget) -> Outcome<Domains> {
         }
         // For an unknown clue, horizontal extent of each vertical span is
         // limited by the nearest other clue in every row of that span.
-        let mut bounds = Vec::with_capacity(p.h());
-        for y in 0..p.h() {
-            let row = &owner[y * p.w()..(y + 1) * p.w()];
-            b.charge(p.w())?;
-            let l = row[..cx]
-                .iter()
-                .rposition(Option::is_some)
-                .map_or(0, |x| x + 1);
-            let r = row[cx + 1..]
-                .iter()
-                .position(Option::is_some)
-                .map_or(p.w(), |x| cx + 1 + x);
-            bounds.push((l, r, row[cx].is_some_and(|v| v != id)));
-        }
+        b.charge(p.len())?;
+        let bounds = |y: usize| {
+            let i = y * p.w() + cx;
+            (left[i], right[i], owner[i].is_some_and(|v| v != id))
+        };
         let mut top_left = 0;
         let mut top_right = p.w();
         for y in (0..=cy).rev() {
-            let (l, r, blocked) = bounds[y];
+            let (l, r, blocked) = bounds(y);
             if blocked {
                 break;
             }
             top_left = top_left.max(l);
             top_right = top_right.min(r);
             let (mut left, mut right) = (top_left, top_right);
-            for (bottom, &(l, r, blocked)) in bounds.iter().enumerate().skip(cy) {
+            for bottom in cy..p.h() {
+                let (l, r, blocked) = bounds(bottom);
                 if blocked {
                     break;
                 }
@@ -315,7 +338,7 @@ fn initial(p: &Puzzle, b: &mut Budget) -> Outcome<Domains> {
                         b.charge(1)?;
                         list.push(Rect { x, y, w, h });
                         total += 1;
-                        if total > 250_000 {
+                        if total > cap {
                             return Err(Stop::Budget);
                         }
                     }
@@ -324,12 +347,19 @@ fn initial(p: &Puzzle, b: &mut Budget) -> Outcome<Domains> {
         }
         rects.push(list);
     }
-    Ok(Domains { owner, rects })
+    Ok(Domains {
+        owner,
+        rects,
+        dirty: BTreeSet::new(),
+        assigned: Vec::new(),
+    })
 }
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Reach {
     by_cell: Vec<Vec<usize>>,
     by_clue: Vec<Vec<usize>>,
+    pairs: BTreeMap<(usize, usize), BTreeSet<usize>>,
+    active: BTreeSet<usize>,
 }
 fn refresh(p: &Puzzle, d: &mut Domains, b: &mut Budget) -> Outcome<Reach> {
     let mut owned = vec![0; d.rects.len()];
@@ -375,12 +405,12 @@ fn refresh(p: &Puzzle, d: &mut Domains, b: &mut Budget) -> Outcome<Reach> {
         let (area, low, high) = list
             .iter()
             .map(|r| r.area())
-            .fold((0, usize::MAX, 0), |(sum, l, h), a| {
-                (sum + a, l.min(a), h.max(a))
+            .fold((0u64, usize::MAX, 0), |(sum, l, h), a| {
+                (sum + a as u64, l.min(a), h.max(a))
             });
         minimum += low;
         maximum += high;
-        if area > p.len() * 3 {
+        if area > p.len() as u64 * 3 {
             // Difference grid represents the union of even very large candidate rectangles.
             b.charge(list.len() + p.len())?;
             let mut delta = vec![0i32; occupied.len()];
@@ -410,7 +440,7 @@ fn refresh(p: &Puzzle, d: &mut Domains, b: &mut Budget) -> Outcome<Reach> {
                 }
             }
         } else {
-            b.charge(area)?;
+            b.charge_work(area)?;
             for &r in list.iter() {
                 for i in r.cells(p.w()) {
                     if seen[i] != id {
@@ -428,8 +458,28 @@ fn refresh(p: &Puzzle, d: &mut Domains, b: &mut Budget) -> Outcome<Reach> {
     if minimum > p.len() || maximum < p.len() {
         return Err(Stop::Area);
     }
-    Ok(Reach { by_cell, by_clue })
+    d.assigned.clear();
+    d.dirty.clear();
+    let mut pairs = BTreeMap::<_, BTreeSet<_>>::new();
+    for (i, ids) in by_cell.iter().enumerate() {
+        if let [a, c] = ids[..] {
+            pairs.entry((a, c)).or_default().insert(i);
+        }
+    }
+    let active = d
+        .rects
+        .iter()
+        .enumerate()
+        .filter_map(|(id, list)| (list.len() > 1).then_some(id))
+        .collect();
+    Ok(Reach {
+        by_cell,
+        by_clue,
+        pairs,
+        active,
+    })
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Deduction {
     reason: usize,
     cells: Vec<(usize, usize)>,
@@ -481,6 +531,7 @@ fn rects_and_walls(p: &Puzzle, d: &Domains) -> (Vec<Option<Rect>>, Vec<Option<bo
         .collect();
     (rects, walls)
 }
+#[cfg(test)]
 fn geometry_changes(
     p: &Puzzle,
     d: &Domains,
@@ -510,6 +561,7 @@ fn geometry_changes(
 }
 // If a clue has both an exclusive cell and common cells, the exclusive
 // cell is a sufficient starting point: its own common part follows below.
+#[cfg(test)]
 fn display_basic(p: &Puzzle, d: &Domains, reach: &Reach) -> Vec<Deduction> {
     let mut changes = basic(p, d, reach);
     let mut common = vec![None; d.rects.len()];
@@ -545,7 +597,7 @@ fn close_clues(
     let mut updates = Vec::new();
     for (id, seeds) in groups {
         let list = &d.rects[id];
-        b.charge(list.len() * seeds.len())?;
+        b.charge_work(list.len() as u64 * seeds.len() as u64)?;
         let kept: Vec<_> = list
             .iter()
             .copied()
@@ -573,6 +625,7 @@ fn close_clues(
     apply(d, cells)?;
     for (id, kept) in updates {
         d.rects[id] = kept;
+        d.dirty.insert(id);
     }
     Ok(())
 }
@@ -584,6 +637,7 @@ fn record(
     mut change: Deduction,
     b: &mut Budget,
     previous: &mut u64,
+    cache: &mut Incremental,
 ) -> Outcome<()> {
     if change
         .cells
@@ -597,7 +651,8 @@ fn record(
         return Ok(());
     }
     close_clues(p, d, &mut change.cells, b)?;
-    let (fixed, wall, open) = geometry_changes(p, d, out);
+    cache.assign_geometry(p, &change.cells);
+    let (fixed, wall, open) = cache.geometry(p, d, out);
     change.focus.sort_unstable();
     change.focus.dedup();
     let info = &INFO[change.reason];
@@ -654,7 +709,7 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
         out.state = State::Broken;
         return out;
     }
-    if p.len() > 4096 {
+    if p.len() > crate::MAX_CELLS {
         return out;
     }
     let mut budget = Budget {
@@ -681,13 +736,14 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
     out.rects = r;
     out.walls = w;
     let mut previous = 0;
+    let mut cache = Incremental::new(p);
     let result = (|| {
         let mut pending_reason: Option<Deduction> = None;
         let mut deep_work = 0u64;
         loop {
-            let reach = refresh(p, &mut d, &mut budget)?;
+            cache.refresh(p, &mut d, &mut budget)?;
             if pending_reason.is_none() {
-                let (rects, wall, open) = geometry_changes(p, &d, &mut out);
+                let (rects, wall, open) = cache.geometry(p, &d, &mut out);
                 if let Some(step) = out.steps.last_mut() {
                     step.rects.extend(rects);
                     step.wall.extend(wall);
@@ -697,38 +753,8 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                     step.open.sort_unstable();
                 }
             }
-            let mut changes = display_basic(p, &d, &reach);
+            let changes = cache.changes(p, &d, pending_reason.is_some(), &mut budget)?;
             if !changes.is_empty() {
-                if pending_reason.is_none() {
-                    // Prefer moves that finish a rectangle now, then use
-                    // the newly updated board to find the next move.
-                    for index in 0..changes.len() {
-                        let change = &changes[index];
-                        let list = &d.rects[change.cells[0].1];
-                        let completes = if list.len() == 1 {
-                            true
-                        } else if change.reason == ONLY_OWNER {
-                            let mut count = 0;
-                            for r in list {
-                                budget.charge(change.cells.len())?;
-                                if change.cells.iter().all(|&(i, _)| r.contains(i, p.w())) {
-                                    count += 1;
-                                    if count == 2 {
-                                        break;
-                                    }
-                                }
-                            }
-                            count == 1
-                        } else {
-                            false
-                        };
-                        if completes {
-                            changes.swap(0, index);
-                            break;
-                        }
-                    }
-                    changes.truncate(1);
-                }
                 for mut change in changes {
                     if let Some(cause) = &pending_reason {
                         change.reason = cause.reason;
@@ -736,13 +762,21 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                         change.assumed.clone_from(&cause.assumed);
                         change.rounds = cause.rounds;
                     }
-                    record(p, &mut d, &mut out, change, &mut budget, &mut previous)?;
+                    record(
+                        p,
+                        &mut d,
+                        &mut out,
+                        change,
+                        &mut budget,
+                        &mut previous,
+                        &mut cache,
+                    )?;
                 }
                 pending_reason = None;
                 deep_work = 0;
                 continue;
             }
-            if d.owner.iter().all(Option::is_some) {
+            if cache.remaining == 0 {
                 let (r, w) = rects_and_walls(p, &d);
                 out.rects = r;
                 out.walls = w;
@@ -759,9 +793,9 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                     continue;
                 }
                 let result = match reason {
-                    STRAND => strand_filter(p, &mut d, &reach, &mut budget),
-                    PAIR => pair_filter(p, &mut d, &reach, &mut budget),
-                    _ => area_filter(p, &mut d, &reach, &mut budget),
+                    STRAND => strand_filter(p, &mut d, &mut cache, &mut budget),
+                    PAIR => pair_filter(p, &mut d, &cache.reach, &mut budget),
+                    _ => area_filter(p, &mut d, &cache, &mut budget),
                 }?;
                 if let Some(focus) = result {
                     out.tier = out.tier.max(INFO[reason].tier);
@@ -795,7 +829,7 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                 };
                 let before = budget.used;
                 budget.limit = total.min(budget.used.saturating_add(allowance));
-                let result = trial(p, &d, &reach, &mut budget, tier, None);
+                let result = trial(p, &mut d, &mut cache, &mut budget, tier);
                 budget.limit = total;
                 if tier >= 6 {
                     deep_work = deep_work.saturating_add(budget.used - before);
@@ -803,11 +837,20 @@ pub fn solve(p: &Puzzle, limits: &Limits) -> Solved {
                 match result {
                     Ok(Some(change)) => {
                         exclude(p, &mut d, &change.excluded, &mut budget)?;
+                        cache.mark_geometry(change.excluded.iter().map(|&(_, id)| id));
                         out.tier = out.tier.max(INFO[change.reason].tier);
                         if change.cells.is_empty() {
                             pending_reason = Some(change);
                         } else {
-                            record(p, &mut d, &mut out, change, &mut budget, &mut previous)?;
+                            record(
+                                p,
+                                &mut d,
+                                &mut out,
+                                change,
+                                &mut budget,
+                                &mut previous,
+                                &mut cache,
+                            )?;
                             pending_reason = None;
                             deep_work = 0;
                         }
@@ -953,12 +996,47 @@ mod tests {
         let mut rounds = 0;
         basic_rounds(&p, &mut d, &mut b, usize::MAX, &mut rounds).unwrap();
         let r = refresh(&p, &mut d, &mut b).unwrap();
-        let result = trial(&p, &d, &r, &mut b, tier, None).unwrap().unwrap();
+        let expected = legacy_trial(&p, &d, &r, &mut b, tier, None)
+            .unwrap()
+            .unwrap();
+        let mut cache = Incremental::new(&p);
+        let mut actual_budget = Budget {
+            limit: 40_000_000,
+            used: 0,
+        };
+        cache.refresh(&p, &mut d, &mut actual_budget).unwrap();
+        let result = trial(&p, &mut d, &mut cache, &mut actual_budget, tier)
+            .unwrap()
+            .unwrap();
+        assert_eq!(result, expected);
         let count = count_solutions(&p, 2, 5_000_000);
         assert_eq!(count.solutions, 1);
         let owner = solution_owner(&p, &count.first.unwrap()).unwrap();
         assert!(result.cells.iter().all(|&(i, id)| owner[i] == id));
         result
+    }
+    #[test]
+    fn incremental_matches_full_refresh() {
+        for line in include_str!("../../testdata/own-extra.tsv").lines() {
+            let p = puzzlink::parse(line.split_once('\t').unwrap().1).unwrap();
+            let s = solve(&p, &Limits::unlimited());
+            assert_eq!(s.state, State::Solved);
+            for &(cell, _) in p.numbers() {
+                let mut clues = p.clues().to_vec();
+                clues[cell] = None;
+                let modified = Puzzle::new(p.w(), p.h(), clues).unwrap();
+                solve(&modified, &Limits::default());
+            }
+            for total_work in [1000, 3000, 10_000, 30_000] {
+                solve(
+                    &p,
+                    &Limits {
+                        total_work,
+                        ..Limits::default()
+                    },
+                );
+            }
+        }
     }
     #[test]
     fn trial_forces_cell() {

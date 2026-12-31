@@ -37,7 +37,7 @@ function solveInWorker(url, signal, onPartial, stage = null) {
         if (data.id !== id) return;
         if (!data.ok) {
           if (data.errorKey) discard();
-          finish({ status: data.errorKey ? "error" : "invalid", error: data.error,
+          finish({ status: data.errorKey && data.errorKey !== "error_dimensions" ? "error" : "invalid", error: data.error,
             errorKey: data.errorKey, raw: { error: data.error } });
           return;
         }
@@ -129,6 +129,7 @@ export function cspuzSolutions(board) {
 // "failed": the kit could not read or run the puzzle. "undetermined": the uniqueness search hit its limit.
 // "incomplete": unique, but the technique solver left the answer board unfinished.
 export function fallbackReason(result) {
+  if (result.errorKey === "error_dimensions") return null;
   if (result.status === "invalid" || result.status === "error") return "failed";
   if (result.status !== "ok") return null;
   const raw = result.raw;

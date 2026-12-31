@@ -5,7 +5,6 @@ use serde::Serialize;
 // Keep the uniqueness pass short. If it stops, a board the hand solver finishes still has one answer;
 // the SDK asks cspuz only when that also stops.
 const SHIKAKU_SEARCH_NODES: u64 = 200_000;
-const SHIKAKU_RATING_MAX_CELLS: usize = 4096;
 
 #[derive(Serialize)]
 struct ShikakuTechnique {
@@ -91,6 +90,9 @@ thread_local! {
 
 fn count_shikaku(input: &str, node_limit: u64) -> Result<(Puzzle, ShikakuResult), String> {
     let puzzle = kit::puzzlink::parse(input).map_err(|e| e.to_string())?;
+    if puzzle.len() > kit::MAX_CELLS {
+        return Err("board too large".into());
+    }
     let found = kit::count_solutions(&puzzle, 2, node_limit);
     let solutions = match found.solutions {
         0 | 1 if found.exhausted => "?",
@@ -125,7 +127,7 @@ fn count_shikaku(input: &str, node_limit: u64) -> Result<(Puzzle, ShikakuResult)
         unknown: usize::from(solutions != "1"),
         rating_hundredths: None,
         more_pending: false,
-        rating_pending: matches!(solutions, "1" | "?") && puzzle.len() <= SHIKAKU_RATING_MAX_CELLS,
+        rating_pending: matches!(solutions, "1" | "?"),
         top_technique: None,
         tier: None,
         step_count: None,
@@ -194,7 +196,7 @@ fn wall_edges(solved: &kit::Solved) -> Vec<usize> {
 
 fn rate_shikaku(puzzle: &Puzzle, mut out: ShikakuResult, pass: Pass) -> ShikakuResult {
     out.rating_pending = false;
-    if !matches!(out.solutions, "1" | "?") || puzzle.len() > SHIKAKU_RATING_MAX_CELLS {
+    if !matches!(out.solutions, "1" | "?") {
         return out;
     }
     let mut solved = kit::solve(
@@ -351,6 +353,37 @@ mod tests {
             let more: Value = serde_json::from_str(&crate::solve_url_more(input).unwrap()).unwrap();
             assert_eq!(more["walls"], rated["walls"]);
             assert_eq!(more["more_pending"], false);
+        }
+    }
+
+    #[test]
+    fn shikaku_large_board() {
+        let base = kit::puzzlink::parse(EASY).unwrap();
+        let width = 65;
+        let clues = (0..width * width).map(|cell| {
+            base.clues()[(cell / width % base.h()) * base.w() + cell % width % base.w()]
+        }).collect();
+        let puzzle = Puzzle::new(width, width, clues).unwrap();
+        let input = kit::puzzlink::to_puzzlink(&puzzle);
+        let first: Value = serde_json::from_str(&solve_shikaku_first(&input).unwrap()).unwrap();
+        assert_eq!(first["solutions"], "1");
+        assert_eq!(first["rating_pending"], true);
+        let rated: Value = serde_json::from_str(&solve_shikaku_rating(&input).unwrap()).unwrap();
+        let rated = if rated["more_pending"] == true {
+            serde_json::from_str(&solve_shikaku_more(&input).unwrap()).unwrap()
+        } else { rated };
+        assert_eq!(rated["solutions"], "1");
+        assert_eq!(rated["walls"], first["walls"]);
+        assert_eq!(rated["unsolved"], 0);
+        assert!(rated["rating_hundredths"].is_number());
+        assert!(!rated["steps"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn shikaku_over_limit() {
+        for solve in [solve_shikaku, solve_shikaku_first, solve_shikaku_rating, solve_shikaku_more] {
+            assert_eq!(solve("shikaku/257/256/1").unwrap_err(), "board too large");
+            assert_eq!(solve("shikaku/1001/1000/1").unwrap_err(), "board too large");
         }
     }
 

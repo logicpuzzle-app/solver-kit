@@ -125,12 +125,16 @@ impl Search<'_> {
             );
         }
     }
-    fn dfs(&mut self, rows: &mut [Row], remaining: usize) {
-        let start = self.chosen.len();
-        self.walk(rows, remaining);
-        self.chosen.truncate(start);
-    }
-    fn walk(&mut self, mut rows: &mut [Row], mut remaining: usize) {
+    fn dfs(&mut self, rows: &mut [Row], mut remaining: usize) {
+        struct Frame {
+            rows: usize,
+            remaining: usize,
+            chosen: usize,
+            choices: Vec<Row>,
+            next: usize,
+        }
+        let mut frames = Vec::<Frame>::new();
+        let mut row_count = rows.len();
         loop {
             if self.result.solutions >= self.max || self.result.exhausted {
                 return;
@@ -142,35 +146,49 @@ impl Search<'_> {
             self.result.nodes += 1;
             if remaining == 0 {
                 self.complete();
-                return;
-            }
-            let choices = self.choices(rows);
-            match choices.as_slice() {
-                [] => return,
-                [r] => {
-                    // A forced row needs no recursion or extra candidate buffer.
-                    self.chosen.push(*r);
-                    remaining -= r.area();
-                    let end = partition(rows, *r);
-                    rows = &mut rows[..end];
-                }
-                _ => {
-                    for r in choices {
-                        let end = partition(rows, r);
-                        self.chosen.push(r);
-                        self.dfs(&mut rows[..end], remaining - r.area());
-                        self.chosen.pop();
-                        if self.result.solutions >= self.max || self.result.exhausted {
-                            break;
-                        }
-                    }
+                if self.result.solutions >= self.max {
                     return;
                 }
+            } else {
+                let choices = self.choices(&rows[..row_count]);
+                if let Some(&r) = choices.first() {
+                    // A forced row requires no stack frame. A branch
+                    // remembers the compatible prefix and its choice order.
+                    if choices.len() > 1 {
+                        frames.push(Frame {
+                            rows: row_count,
+                            remaining,
+                            chosen: self.chosen.len(),
+                            choices,
+                            next: 1,
+                        });
+                    }
+                    self.chosen.push(r);
+                    remaining -= r.area();
+                    row_count = partition(&mut rows[..row_count], r);
+                    continue;
+                }
+            }
+            // Restore the parent's compatible prefix and try the next
+            // sibling, exactly as recursive DFS would do.
+            loop {
+                let Some(frame) = frames.last_mut() else {
+                    return;
+                };
+                self.chosen.truncate(frame.chosen);
+                if let Some(&r) = frame.choices.get(frame.next) {
+                    frame.next += 1;
+                    self.chosen.push(r);
+                    remaining = frame.remaining - r.area();
+                    row_count = partition(&mut rows[..frame.rows], r);
+                    break;
+                }
+                frames.pop();
             }
         }
     }
 }
-// All rows remain in the slice. Recursion only uses the compatible prefix,
+// All rows remain in the slice. Each branch uses the compatible prefix,
 // so returning to a sibling restores the full set without copying it.
 fn partition(rows: &mut [Row], chosen: Row) -> usize {
     let mut end = 0;
@@ -192,13 +210,13 @@ pub fn count_solutions(p: &Puzzle, max: usize, node_limit: u64) -> Count {
     if max == 0 || !p.area_possible() {
         return result;
     }
-    if p.len() > 4096 || node_limit == 0 {
+    if p.len() > crate::MAX_CELLS || node_limit == 0 {
         result.exhausted = true;
         return result;
     }
     let stride = p.w() + 1;
     let mut counts = vec![0usize; stride * (p.h() + 1)];
-    let mut ids = vec![0usize; counts.len()];
+    let mut ids = vec![0u64; counts.len()];
     let mut index = 0;
     for y in 0..p.h() {
         for x in 0..p.w() {
@@ -209,7 +227,7 @@ pub fn count_solutions(p: &Puzzle, max: usize, node_limit: u64) -> Count {
             ids[i] = ids[i - 1] + ids[i - stride] - ids[i - stride - 1]
                 + if clue.is_some() {
                     index += 1;
-                    index
+                    index as u64
                 } else {
                     0
                 };
@@ -224,23 +242,41 @@ pub fn count_solutions(p: &Puzzle, max: usize, node_limit: u64) -> Count {
         })
         .sum();
     let unknown_max = p.len() - min + 1;
+    let max_area = p
+        .numbers()
+        .iter()
+        .map(|&(_, clue)| match clue {
+            Clue::Unknown => unknown_max,
+            Clue::Number(n) => n as usize,
+        })
+        .max()
+        .unwrap();
     let mut rows = Vec::new();
+    let cap = crate::candidate_limit(p.len(), 500_000, 32);
     for y in 0..p.h() {
         for x in 0..p.w() {
             let a = y * stride + x;
-            for b in y + 1..=p.h() {
-                for r in x + 1..=p.w() {
+            let end = p.h() * stride + p.w();
+            if counts[end] + counts[a] == counts[p.h() * stride + x] + counts[y * stride + p.w()] {
+                continue;
+            }
+            'bottom: for b in y + 1..=p.h().min(y + max_area) {
+                for r in x + 1..=p.w().min(x + max_area / (b - y)) {
                     let br = b * stride + r;
                     let n =
                         counts[br] + counts[a] - counts[b * stride + x] - counts[y * stride + r];
                     if n > 1 {
+                        if r == x + 1 {
+                            break 'bottom;
+                        }
                         break;
                     }
                     if n == 0 {
                         continue;
                     }
                     let area = (b - y) * (r - x);
-                    let id = ids[br] + ids[a] - ids[b * stride + x] - ids[y * stride + r] - 1;
+                    let id =
+                        (ids[br] + ids[a] - ids[b * stride + x] - ids[y * stride + r] - 1) as usize;
                     let valid = match p.numbers()[id].1 {
                         Clue::Number(v) => v as usize == area,
                         Clue::Unknown => area <= unknown_max,
@@ -248,7 +284,7 @@ pub fn count_solutions(p: &Puzzle, max: usize, node_limit: u64) -> Count {
                     if !valid {
                         continue;
                     }
-                    if rows.len() >= 500_000 {
+                    if rows.len() >= cap {
                         result.exhausted = true;
                         return result;
                     }

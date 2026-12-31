@@ -114,6 +114,19 @@ function tiledShakashaka() {
   return `p?shakashaka/109/109/${body}`;
 }
 
+// Tile the kit's own 5x5 example. Its copies have a unique solution and use only basic moves.
+function tiledShikaku(size) {
+  const small = [];
+  for (const ch of sampleFixtures.shikaku.easy.split("/").at(-1)) {
+    if (ch >= "g" && ch <= "z") small.push(...Array(ch.charCodeAt(0) - 102).fill("g"));
+    else small.push(ch);
+  }
+  while (small.length < 25) small.push("g");
+  let body = "";
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) body += small[(y % 5) * 5 + x % 5];
+  return `p?shikaku/${size}/${size}/${body}`;
+}
+
 function contract(r, kind) {
   assert.equal(r.kind, kind);
   assert.equal(r.status, "ok", JSON.stringify(r));
@@ -227,7 +240,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.34.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.35.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -1691,6 +1704,95 @@ try {
     assert.ok(await evaluate(`['#board svg','#hw-step-range','.hw-step-buttons','#hw-step-types','#hw-steps'].every(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return r.left>=0&&r.right<=390&&e.scrollWidth<=e.clientWidth+1})`));
     await send("Emulation.clearDeviceMetricsOverride");
     console.log("PASS main page Shikaku: steps, Japanese/English and 390px layout");
+    const largeShikaku = tiledShikaku(100);
+    const largeRaw = await evaluate(`(async()=>{
+      const sdk=await import('./sdk/v1/index.js'), parts=[];
+      const result=await sdk.solve(${JSON.stringify(largeShikaku)},{unlimited:true,onPartial:r=>parts.push(r)});
+      return {result,parts};
+    })()`);
+    contract(largeRaw.result, "shikaku");
+    assert.equal(largeRaw.result.solutions, "1");
+    assert.equal(largeRaw.result.engine, "kit");
+    assert.equal(largeRaw.result.answerKind, "full");
+    assert.ok(largeRaw.result.rating != null && largeRaw.result.raw.steps.length > 0);
+    assert.equal(largeRaw.parts[0].ratingPending, true);
+    assert.deepEqual(largeRaw.parts[0].raw.walls, largeRaw.result.raw.walls);
+    const largeSteps = largeRaw.result.raw.steps;
+    assert.ok(largeSteps.every(step => step.basic));
+    await send("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await evaluate(`document.querySelector('#url').value=${JSON.stringify(largeShikaku)};document.querySelector('#form').requestSubmit()`);
+    await mainBoardReady();
+    assert.ok(await evaluate(`(()=>{const b=document.querySelector('#board'),svg=b.firstElementChild;
+      return b.scrollWidth>b.clientWidth && b.scrollHeight>b.clientHeight &&
+        svg.getBoundingClientRect().width / 100 >= 12 && document.documentElement.scrollWidth<=390 &&
+        b.clientHeight<=innerHeight*.7+1 && !document.querySelector('#hw-steps').hidden &&
+        !!document.querySelector('#verdict .stars');})()`));
+    await evaluate("document.querySelector('#hw-steps summary').click()");
+    await until("document.querySelector('.hw-step-board')");
+    await evaluate("document.querySelector('#hw-step-group').checked=false;document.querySelector('#hw-step-next').click()");
+    const visibleLargeCells = cells => evaluate(`(()=>{const b=document.querySelector('#board'),s=b.firstElementChild;
+      const r=b.getBoundingClientRect(),v=s.getBoundingClientRect(),scale=v.width/4006;
+      return ${JSON.stringify(cells)}.every(([cell])=>{const x=v.left+(cell%100*40+3)*scale,y=v.top+(Math.floor(cell/100)*40+3)*scale;
+        return x>=r.left-1 && y>=r.top-1 && x+40*scale<=r.left+b.clientWidth+1 && y+40*scale<=r.top+b.clientHeight+1});})()`);
+    assert.ok(await visibleLargeCells(largeSteps[0].cells));
+    assert.ok(await evaluate("[...document.querySelectorAll('#board path.hw-step-current')].some(p=>p.getAttribute('d'))"));
+    await evaluate("window.largeStepSvg=document.querySelector('#board svg')");
+    const cachedMatchesFresh = at => evaluate(`(async()=>{
+      const {boardSVG}=await import('./board.js');
+      const cached=document.querySelector('#board svg'), fresh=boardSVG(${JSON.stringify(largeRaw.result.raw)},{step:${at}});
+      const paths=svg=>[...svg.querySelectorAll('path')].map(p=>p.getAttribute('d'));
+      return cached===window.largeStepSvg && JSON.stringify(paths(cached))===JSON.stringify(paths(fresh));
+    })()`);
+    const farStep = largeSteps.findIndex(s=>s.cells.length && s.cells.every(([cell])=>cell%100>=85 && cell/100>=85))+1;
+    assert.ok(farStep > 0);
+    const beforeScroll = await evaluate("scrollY");
+    await evaluate(`(()=>{const r=document.querySelector('#hw-step-range');r.value=${farStep};r.dispatchEvent(new Event('input'))})()`);
+    assert.ok(await visibleLargeCells(largeSteps[farStep-1].cells));
+    assert.equal(await evaluate("scrollY"), beforeScroll);
+    assert.ok(await cachedMatchesFresh(farStep));
+    await evaluate("document.querySelector('#hw-step-back').click()");
+    assert.ok(await visibleLargeCells(largeSteps[farStep-2].cells));
+    assert.ok(await cachedMatchesFresh(farStep-1));
+    await evaluate("document.querySelector('#hw-step-types button').click()");
+    const jumped = await evaluate("Number(document.querySelector('#hw-step-range').value)");
+    assert.ok(await visibleLargeCells(largeSteps[jumped-1].cells));
+    await evaluate("document.querySelector('#hw-step-first').click()");
+    assert.deepEqual(await evaluate("[document.querySelector('#board').scrollLeft,document.querySelector('#board').scrollTop]"), [0,0]);
+    assert.ok(await cachedMatchesFresh(0));
+    assert.ok(await evaluate(`(async()=>{
+      const {boardSVG}=await import('./board.js');
+      const raw=cols=>({kind:'shikaku',cols,rows:48,clues:Array(cols*48).fill(-1),numbers:[],walls:[],solutions:'0'});
+      const small=boardSVG(raw(48)),large=boardSVG(raw(49));
+      return small.getAttribute('width')==='480' && !small.classList.contains('shikaku-large-svg') &&
+        large.classList.contains('shikaku-large-svg') && Number(large.getAttribute('width'))>=49*12;
+    })()`));
+    await evaluate("document.querySelector('#hw-step-group').click();document.querySelector('#hw-step-next').click()");
+    assert.equal(await evaluate("Number(document.querySelector('#hw-step-range').value)"), largeSteps.length);
+    await evaluate("document.querySelector('[name=language][value=ja]').click()");
+    assert.match(await evaluate("document.querySelector('#hw-step-description').textContent"), /マスが決まる/);
+    await evaluate("document.querySelector('[name=language][value=en]').click()");
+    assert.match(await evaluate("document.querySelector('#hw-step-description').textContent"), /Fixes/);
+    assert.equal(await evaluate("document.documentElement.scrollWidth"), 390);
+    await send("Emulation.clearDeviceMetricsOverride");
+    console.log("PASS large Shikaku: SDK answer, rating and steps, page scrolling, navigation, grouping, bilingual and 390px layout");
+    const tooLarge = "p?shikaku/257/256/1";
+    const oversized = await evaluate(`(async()=> (await (await import('./sdk/v1/index.js')).solve(${JSON.stringify(tooLarge)})))()`);
+    assert.equal(oversized.status, "invalid");
+    assert.equal(oversized.errorKey, "error_dimensions");
+    assert.equal(oversized.solutions, null);
+    assert.equal(oversized.engine, "kit");
+    await evaluate(`document.querySelector('#url').value=${JSON.stringify(tooLarge)};document.querySelector('#form').requestSubmit()`);
+    await until("!document.querySelector('#solve').disabled && !document.querySelector('#error').hidden");
+    assert.match(await evaluate("document.querySelector('#error').textContent"), /Board too large.*65,536/);
+    await evaluate("document.querySelector('[name=language][value=ja]').click()");
+    assert.match(await evaluate("document.querySelector('#error').textContent"), /盤面が大きすぎます.*65,536/);
+    await evaluate("document.querySelector('[name=language][value=en]').click()");
+    // Cancelling a large solve stops its worker and makes the form available again.
+    await evaluate(`document.querySelector('#url').value=${JSON.stringify(largeShikaku)};document.querySelector('#form').requestSubmit();document.querySelector('#cancel').click()`);
+    await until("!document.querySelector('#solve').disabled && document.querySelector('#solving').hidden");
+    assert.ok(await evaluate("document.querySelector('#error').hidden"));
+    console.log("PASS large Shikaku: oversized SDK error, bilingual page error and cancellation");
+
     const dbMobile = await evaluate(`(async()=> (await (await import('./sdk/v1/index.js')).solve(${JSON.stringify(sampleFixtures.dbchoco.mobile)})).raw)()`);
     const shapeStep = dbMobile.steps.findIndex(s=>s.shapes.length) + 1;
     assert.ok(shapeStep > 0);

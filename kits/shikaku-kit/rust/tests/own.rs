@@ -349,15 +349,74 @@ fn extra_techniques() {
         assert!((1.0..=5.99).contains(&shikaku_kit::puzsq_rating(&shikaku_kit::summary(&p, &s))));
     }
 }
+#[path = "../examples/support/tile.rs"]
+mod tile;
+
+#[test]
+fn large_tiled_puzzles() {
+    for line in include_str!("../../testdata/own-large.tsv").lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        let p = tile::tile(
+            fields[0],
+            fields[1].parse().unwrap(),
+            fields[2].parse().unwrap(),
+        )
+        .unwrap();
+        if cfg!(debug_assertions) && p.len() >= 40_000 {
+            continue;
+        }
+        let s = solve(&p, &Limits::unlimited());
+        let c = count_solutions(&p, 2, 5_000_000);
+        if s.state == State::Solved {
+            let answer: Vec<_> = s.walls.iter().map(|wall| wall.unwrap()).collect();
+            assert!(check_solution(&p, &answer).is_ok());
+            assert!(c.exhausted || c.solutions == 1);
+            if c.solutions == 1 && !c.exhausted {
+                assert_eq!(answer, c.first.unwrap());
+            }
+        } else if !c.exhausted && c.solutions == 1 {
+            sound(&p, &s, &c.first.unwrap());
+            assert_ne!(s.state, State::Broken);
+        }
+        if c.solutions >= 2 {
+            assert_ne!(s.state, State::Solved);
+        }
+        if matches!(fields[0], "extra-005" | "own-023") {
+            assert_eq!(c.solutions, 2);
+        } else {
+            assert_eq!(s.state, State::Solved);
+        }
+        eprintln!(
+            "{}: {}x{}, {:?}, tier {}, count {} (exhausted {})",
+            fields[0],
+            p.w(),
+            p.h(),
+            s.state,
+            s.tier,
+            c.solutions,
+            c.exhausted
+        );
+    }
+}
+
 #[test]
 fn large_board_guard() {
-    let mut clues = vec![None; 15000];
-    clues[0] = Some(Clue::Unknown);
-    let p = Puzzle::new(150, 100, clues).unwrap();
-    let s = solve(&p, &Limits::unlimited());
-    assert_eq!(s.state, State::Stuck);
-    assert!(!shikaku_kit::summary(&p, &s).candidate_stats_complete);
-    assert!(count_solutions(&p, 2, 5_000_000).exhausted);
+    use shikaku_kit::MAX_CELLS;
+    for n in [MAX_CELLS, MAX_CELLS + 1] {
+        let p = Puzzle::new(n, 1, vec![Some(Clue::Number(1)); n]).unwrap();
+        let s = solve(&p, &Limits::unlimited());
+        let c = count_solutions(&p, 2, 1);
+        assert!(c.exhausted);
+        if n == MAX_CELLS {
+            assert_eq!(s.state, State::Solved);
+            assert!(shikaku_kit::summary(&p, &s).candidate_stats_complete);
+            assert_eq!(c.nodes, 1);
+        } else {
+            assert_eq!(s.state, State::Stuck);
+            assert!(!shikaku_kit::summary(&p, &s).candidate_stats_complete);
+            assert_eq!(c.nodes, 0);
+        }
+    }
 }
 
 #[test]

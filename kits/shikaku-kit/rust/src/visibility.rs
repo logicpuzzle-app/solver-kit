@@ -1,5 +1,9 @@
 // Replay the displayed ownership, independently of the solver's deductions.
-use crate::{Clue, Puzzle, Rect, Step};
+use crate::{
+    solver::incremental::{Coverage, PlacementConstraint},
+    Clue, Puzzle, Rect, Step,
+};
+use std::collections::BTreeMap;
 
 const UNKNOWN_CAP: usize = 4000;
 const REACH_CAP: usize = 400;
@@ -94,33 +98,6 @@ fn visible_rects(p: &Puzzle, sums: &[usize], cell: usize, clue: Clue) -> Vec<Rec
     list
 }
 
-fn initial_reach(p: &Puzzle, lists: &[Vec<Rect>]) -> Vec<usize> {
-    let stride = p.w() + 1;
-    let mut diff = vec![0i32; stride * (p.h() + 1)];
-    let mut reach = vec![0; p.len()];
-    for list in lists {
-        diff.fill(0);
-        for r in list.iter().take(REACH_CAP) {
-            let top = r.y * stride;
-            let bottom = (r.y + r.h) * stride;
-            diff[top + r.x] += 1;
-            diff[top + r.x + r.w] -= 1;
-            diff[bottom + r.x] -= 1;
-            diff[bottom + r.x + r.w] += 1;
-        }
-        for (y, row) in reach.chunks_mut(p.w()).enumerate() {
-            let mut horizontal = 0;
-            for (x, value) in row.iter_mut().enumerate() {
-                let i = y * stride + x;
-                horizontal += diff[i];
-                diff[i] = horizontal + if y == 0 { 0 } else { diff[i - stride] };
-                *value += usize::from(diff[i] > 0);
-            }
-        }
-    }
-    reach
-}
-
 pub(crate) fn replay(p: &Puzzle, steps: &[Step]) -> Visibility {
     let mut stats = Visibility::default();
     if steps.is_empty() {
@@ -128,37 +105,35 @@ pub(crate) fn replay(p: &Puzzle, steps: &[Step]) -> Visibility {
     }
     let stride = p.w() + 1;
     let mut sums = vec![0; stride * (p.h() + 1)];
-    let mut occupied: Vec<_> = p.clues().iter().map(Option::is_some).collect();
-    prefix(p, occupied.iter().copied(), &mut sums);
+    prefix(p, p.clues().iter().map(Option::is_some), &mut sums);
     let mut lists: Vec<_> = p
         .numbers()
         .iter()
         .map(|&(cell, clue)| visible_rects(p, &sums, cell, clue))
         .collect();
-    let reach = initial_reach(p, &lists);
+    let mut reach = vec![0; p.len()];
+    let mut by_cell = vec![Vec::new(); p.len()];
+    let mut coverage = Coverage::new(p);
+    for (id, list) in lists.iter().enumerate() {
+        for i in coverage.union(p, &list[..list.len().min(REACH_CAP)]) {
+            reach[i] += 1;
+        }
+        for i in coverage.union(p, list) {
+            by_cell[i].push(id);
+        }
+    }
     let mut done: Vec<_> = lists
         .iter()
         .map(|list| list.len() == 1 && list[0].area() == 1)
         .collect();
-    let mut bounds: Vec<_> = p
-        .numbers()
+    let mut remaining = done.iter().filter(|&&fixed| !fixed).count();
+    let mut obvious = lists
         .iter()
-        .map(|&(cell, _)| Rect {
-            x: cell % p.w(),
-            y: cell / p.w(),
-            w: 1,
-            h: 1,
-        })
-        .collect();
-    let mut owned = vec![1; lists.len()];
+        .zip(&done)
+        .filter(|(list, fixed)| !**fixed && list.len() == 1)
+        .count();
 
     for (index, step) in steps.iter().enumerate() {
-        let remaining = done.iter().filter(|&&fixed| !fixed).count();
-        let obvious = lists
-            .iter()
-            .zip(&done)
-            .filter(|(list, fixed)| !**fixed && list.len() == 1)
-            .count();
         stats.obvious_scarcity += ((remaining + 1) as f64 / (obvious + 1) as f64).ln();
         stats.no_obvious_count += usize::from(obvious == 0);
 
@@ -186,36 +161,33 @@ pub(crate) fn replay(p: &Puzzle, steps: &[Step]) -> Visibility {
             break;
         }
 
-        // Only the newly displayed cells affect the lists. The owned bounding
-        // box and occupied-cell prefix sum test each rectangle in constant time.
+        // The initial reach is a superset of every later reach. A new
+        // ownership can only affect lists that could originally cover it,
+        // plus the list of its owner. The lists shrink monotonically.
+        let mut affected = BTreeMap::<usize, Vec<(usize, bool)>>::new();
         for &(cell, id) in &step.cells {
-            occupied[cell] = true;
-            owned[id] += 1;
-            let (x, y) = (cell % p.w(), cell / p.w());
-            let b = &mut bounds[id];
-            let right = (b.x + b.w).max(x + 1);
-            let bottom = (b.y + b.h).max(y + 1);
-            b.x = b.x.min(x);
-            b.y = b.y.min(y);
-            b.w = right - b.x;
-            b.h = bottom - b.y;
+            affected.entry(id).or_default().push((cell, true));
+            for &other in &by_cell[cell] {
+                if other != id && !done[other] {
+                    affected.entry(other).or_default().push((cell, false));
+                }
+            }
         }
-        prefix(p, occupied.iter().copied(), &mut sums);
-        for (id, list) in lists.iter_mut().enumerate() {
+        for (id, constraints) in affected {
             if done[id] {
                 continue;
             }
-            let b = bounds[id];
-            list.retain(|r| {
-                r.x <= b.x
-                    && r.y <= b.y
-                    && r.x + r.w >= b.x + b.w
-                    && r.y + r.h >= b.y + b.h
-                    && count(&sums, stride, *r) == owned[id]
-            });
+            obvious -= usize::from(lists[id].len() == 1);
+            let constraint = PlacementConstraint::new(p, &constraints, lists[id].len());
+            lists[id].retain(|&r| constraint.allows(p, r));
+            obvious += usize::from(lists[id].len() == 1);
         }
         for &id in &step.rects {
-            done[id] = true;
+            if !done[id] {
+                done[id] = true;
+                remaining -= 1;
+                obvious -= usize::from(lists[id].len() == 1);
+            }
         }
     }
 

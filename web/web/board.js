@@ -1,4 +1,5 @@
 import { cspuzBoardSVG } from "./cspuz-board.js";
+import { isLargeShikaku, largeShikakuBoard } from "./shikaku-large-board.js";
 import { answerSVG } from "./numlin/answer.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -32,6 +33,11 @@ export function boardSVG(raw, { doc = document, labels = {}, step, recentFrom } 
   if (!arrays[raw.kind].every(key => Array.isArray(raw[key]))) return null;
   if (raw.kind === "numlin" && raw.answer &&
       (raw.answer.width !== width || raw.answer.height !== height || !Array.isArray(raw.answer.links))) return null;
+  if (isLargeShikaku(raw)) {
+    const board = largeShikakuBoard(raw, { doc });
+    board.update({ step, recentFrom, labels });
+    return board.svg;
+  }
   const svgEl = (tag, attrs, text) => {
     const el = doc.createElementNS(SVG_NS, tag);
     for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);

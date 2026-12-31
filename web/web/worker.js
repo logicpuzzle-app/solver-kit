@@ -32,6 +32,8 @@ self.onmessage = async (event) => {
     // Wasm が落ちた(panic・メモリ不足・スタックあふれ)あとのインスタンスは使い回せない。
     // errorKey を付けて、呼び出し側に Worker ごと捨てさせる。URL が読めないなどの通常の失敗には付けない。
     const trapped = err instanceof WebAssembly.RuntimeError || err instanceof RangeError || err?.name === "InternalError";
-    self.postMessage({ id, ok: false, error: String(err?.message ?? err), ...(trapped ? { errorKey: "solver_failed" } : {}) });
+    const error = String(err?.message ?? err);
+    const oversized = /(?:^|\?)shikaku\//.test(url.trim()) && error === "board too large";
+    self.postMessage({ id, ok: false, error, ...(oversized ? { errorKey: "error_dimensions" } : trapped ? { errorKey: "solver_failed" } : {}) });
   }
 };

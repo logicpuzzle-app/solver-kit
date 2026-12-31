@@ -706,6 +706,8 @@ export const I18N = {
   "shakashaka_trial": {"ja": "破線のマスをすべての置き方で試した。", "en": "Tries all possible states of the dashed cell."},
   "shikaku": {"ja": "四角に切れ", "en": "Shikaku"},
   "shikaku_calibration": {"ja": "418 問", "en": "418 puzzles"},
+  "shikaku_too_large": {"ja": "盤面が大きすぎます（四角に切れは 65,536 マスまで）", "en": "Board too large (Shikaku supports up to 65,536 cells)"},
+  "news_shikaku_large": {"ja": "四角に切れで、256×256 までの大きい盤面でも難易度と手順が出るようになりました。", "en": "Shikaku now shows difficulty ratings and solution steps for large boards up to 256×256."},
   "shikaku_remaining": {"ja": "手筋だけでは解ききれませんでした（未定のマスが {n} 個）。", "en": "The technique solver could not finish it ({n} undecided cells)."},
   "shikaku_start": {"ja": "問題。数字のマスと初めから確定する長方形を表示。", "en": "Problem. Number cells and initially fixed rectangles are shown."},
   "shikaku_fix_one": {"ja": "1 マスが決まる。", "en": "Fixes 1 cell."},

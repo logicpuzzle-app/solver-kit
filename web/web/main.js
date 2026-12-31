@@ -4,6 +4,7 @@ import { solve as solveSDK, supportedKind } from "./sdk/v1/index.js";
 import { CSPUZ_KINDS } from "./sdk/cspuz-kinds.js";
 import { resolveEngine, resolveThreads, snapThreads } from "./sdk/options.js";
 import { boardSVG } from "./board.js";
+import { isLargeShikaku, largeShikakuBoard, revealShikakuStep } from "./shikaku-large-board.js";
 import { RATING_MIN, RATING_MAX, shownRating, starsOf } from "./sdk/rating.js";
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +23,7 @@ const groupBasics = $("hw-step-group");
 let stepAt = 0;
 let recentFrom;
 let activeStepType;
+let largeBoard = null;
 
 function renderProgress() {
   const p = lastProgress;
@@ -143,6 +145,7 @@ async function solve(input) {
   spin.className = "spinner";
   button.replaceChildren(spin, t("solving_button"));
   lastResult = null;
+  largeBoard = null;
   stepBox.hidden = true;
   stepBox.open = false;
   stepAt = 0;
@@ -184,7 +187,7 @@ async function solve(input) {
     if (result.raw.kind === "numlin") render(localizeNumlinResult(result.raw));
     else if (result.status === "ok") render(result.raw.engine === "cspuz" ? result : result.raw);
     else if (result.status !== "aborted") {
-      throw Object.assign(new Error(result.error), { i18nKey: !supportedKind(text) ? "unsupported_puzzle" : result.errorKey === "solver_failed" ? result.errorKey : undefined });
+      throw Object.assign(new Error(result.error), { i18nKey: !supportedKind(text) ? "unsupported_puzzle" : result.kind === "shikaku" && result.errorKey === "error_dimensions" ? "shikaku_too_large" : result.errorKey === "solver_failed" ? result.errorKey : undefined });
     }
   } catch (err) {
     if (run === solveSeq && String(err?.message) !== "cancelled") {
@@ -322,8 +325,21 @@ function filled(r, key) {
 }
 
 function replaceBoard(r, step) {
-  const svg = boardSVG(r, { step, recentFrom,
-    labels: { answer: t("answer"), problem: t("problem"), step: t("hw_steps") } });
+  const board = $("board");
+  const labels = { answer: t("answer"), problem: t("problem"), step: t("hw_steps") };
+  if (isLargeShikaku(r) && r.engine !== "cspuz" && !r.fallback) {
+    board.classList.add("shikaku-large-board");
+    if (largeBoard?.raw !== r) {
+      largeBoard = { raw: r, ...largeShikakuBoard(r) };
+      board.replaceChildren(largeBoard.svg);
+    }
+    largeBoard.update({ step, recentFrom, labels });
+    if (step !== undefined) revealShikakuStep(board, largeBoard.svg, r, step);
+    return;
+  }
+  largeBoard = null;
+  if (board.classList.contains("shikaku-large-board")) board.removeAttribute("class");
+  const svg = boardSVG(r, { step, recentFrom, labels });
   if (svg && r.kind === "numlin" && r.answer) svg.classList.add("numlin-answer");
   $("board").replaceChildren(...(svg ? [svg] : []));
 }
@@ -337,6 +353,9 @@ function renderCspuz(r) {
   heading.hidden = !key;
   heading.textContent = key ? t(key) : "";
   replaceBoard(r.raw);
+  if (r.kind === "shikaku" && Math.max(r.raw.board.width, r.raw.board.height) > 48) {
+    $("board").classList.add("shikaku-large-board");
+  }
   details([
     [t("puzzle"), r.displayName ? `${r.displayName.ja} / ${r.displayName.en}` : r.kind],
     [t("engine"), "cspuz_core（MIT）"],
