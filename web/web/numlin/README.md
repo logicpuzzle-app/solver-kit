@@ -3,7 +3,8 @@
 The engine files are copied from the public repository
 https://github.com/wand125/numlin-solver, directory `web/www/`, after running its
 `web/build.sh` (`nice -n 15`, four Cargo jobs). The engine revisions are listed in that
-repository's `web/README.md`; the SAT bundle is built from cspuz_core `5402d1e`, which adds the cooperative web driver.
+repository's `web/README.md`; the SAT bundle is built from cspuz_core `e3d46f5`, which has the cooperative web driver and the
+Sendai-Miyagi variants (`_solve_problem_variant`).
 The DFS bundle is built from rowscan_dfs `ffceba7`.
 
 ## Hybrid and cooperative SAT

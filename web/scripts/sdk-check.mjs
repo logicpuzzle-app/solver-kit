@@ -240,7 +240,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.38.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.39.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -1030,6 +1030,30 @@ try {
       const r=await evaluate(`sdk.solve(${JSON.stringify(url)})`);
       contract(r, kind); assert.equal(r.engine, "cspuz"); assert.equal(r.solutions, "1", alias);
     }
+    // Sendai-Miyagi races two backend variants (models) in two workers; every variant gives the same board.
+    const sendaiUrl = "https://puzz.link/p?sendai/3/2/002";
+    for (let round = 0; round < 3; round++) {
+      const r = await evaluate(`sdk.solve(${JSON.stringify(sendaiUrl)})`);
+      contract(r, "sendai"); assert.equal(r.engine, "cspuz"); assert.equal(r.solutions, "1"); assert.equal(r.answerKind, "full");
+      assert.ok([0, 1].includes(r.raw.variant), `sendai variant ${r.raw.variant}`);
+    }
+    const sendaiVariants = await evaluate(`(async()=>{
+      const module=await (await import(${JSON.stringify(base+"numlin/cspuz_solver_backend.js")})).default();
+      const {callCspuz}=await import(${JSON.stringify(base+"sdk/cspuz-api.js")});
+      const plain=JSON.stringify(callCspuz(module,'_solve_problem',${JSON.stringify(sendaiUrl)}));
+      const other=${JSON.stringify(cspuzFixtures.unique.hitori)};
+      return {unique:JSON.parse(plain).description.isUnique,
+        same:[0,1,2,3].every(v=>JSON.stringify(callCspuz(module,'_solve_problem_variant',${JSON.stringify(sendaiUrl)},v))===plain),
+        ignored:JSON.stringify(callCspuz(module,'_solve_problem_variant',other,1))===JSON.stringify(callCspuz(module,'_solve_problem',other))};
+    })()`);
+    assert.deepEqual(sendaiVariants, { unique: true, same: true, ignored: true });
+    const sendaiAbort = await evaluate(`(async()=>{
+      const controller=new AbortController();const pending=sdk.solve(${JSON.stringify(sendaiUrl)},{signal:controller.signal});
+      controller.abort();const aborted=await pending;const again=await sdk.solve(${JSON.stringify(sendaiUrl)});
+      return [aborted.status,again.status,again.solutions];
+    })()`);
+    assert.deepEqual(sendaiAbort, ["aborted", "ok", "1"]);
+    console.log("PASS cspuz Sendai-Miyagi: two variants raced, same board from every variant, abort and recovery");
     const rendererCoverage = await evaluate(`(async()=>{
       const {cspuzBoardSVG}=await import(${JSON.stringify(base + "cspuz-board.js")});
       const textItems=[undefined,'upperLeft','upperRight','lowerLeft','lowerRight','center'].flatMap(pos=>

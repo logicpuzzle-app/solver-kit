@@ -67,53 +67,78 @@ function solveInWorker(url, signal, onPartial, stage = null) {
   });
 }
 
+// Kinds whose backend has variants: the same answer from another model or random seed, at another speed.
+// No variant is the fastest on every board, so one worker runs each and the first result wins.
+const CSPUZ_VARIANTS = new Map([["sendai", 2]]);
+
 function solveCspuz(url, signal, kind) {
   return new Promise(resolve => {
-    let current;
     const id = ++serial;
-    const finish = result => {
+    const racers = new Map(); // worker -> variant
+    let failure = null;
+    const release = worker => {
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
+      racers.delete(worker);
+    };
+    const discard = worker => {
+      release(worker);
+      worker.terminate();
+      if (cspuzWorker === worker) cspuzWorker = null;
+    };
+    // The winner is idle again and stays for the next call; the others are still solving.
+    const finish = (result, winner = null) => {
       signal.removeEventListener("abort", stop);
-      if (current) {
-        current.onmessage = null;
-        current.onerror = null;
-        current.onmessageerror = null;
-      }
+      if (winner) release(winner);
+      for (const worker of [...racers.keys()]) discard(worker);
+      if (winner) cspuzWorker ??= winner;
       resolve(result);
     };
-    const discard = () => {
-      current?.terminate();
-      if (cspuzWorker === current) cspuzWorker = null;
-    };
-    const stop = () => {
-      discard();
-      finish({ status: "aborted", raw: {} });
+    const stop = () => finish({ status: "aborted", raw: {} });
+    // A failed racer leaves the others running; the first failure is reported when none is left.
+    const fail = (worker, result, broken = true) => {
+      failure ??= result;
+      if (racers.size > 1) discard(worker);
+      else if (broken) { discard(worker); finish(failure); }
+      else finish(failure, worker);
     };
     try {
-      current = cspuzWorker ??= createWorker(new URL("./cspuz-worker.js", import.meta.url));
-      current.onmessage = ({ data }) => {
-        if (data.id !== id) return;
-        if (!data.ok) {
-          if (data.errorKey) discard();
-          finish({ status: data.errorKey ? "error" : "invalid", error: data.error,
-            errorKey: data.errorKey, raw: { error: data.error } });
-          return;
-        }
-        try { finish(cspuzResult(data)); }
-        catch (error) { discard(); finish({ status: "error", error: String(error.message), raw: {} }); }
-      };
-      current.onerror = event => {
-        event.preventDefault();
-        discard();
-        finish({ status: "error", error: event.message || "Worker failed to load", errorKey: "solver_failed", raw: {} });
-      };
-      current.onmessageerror = () => {
-        discard();
-        finish({ status: "error", error: "Worker message could not be read", raw: {} });
-      };
+      const count = Math.max(1, Math.min(CSPUZ_VARIANTS.get(kind) ?? 1, globalThis.navigator?.hardwareConcurrency || 2));
+      const message = { id, url: `https://puzz.link/p?${cspuzQuery(url, kind)}`, enumerate: cspuzKinds.get(kind)?.enumerable ?? false, max: 2 };
       signal.addEventListener("abort", stop, { once: true });
-      current.postMessage({ id, url: `https://puzz.link/p?${cspuzQuery(url, kind)}`, enumerate: cspuzKinds.get(kind)?.enumerable ?? false, max: 2 });
+      for (let variant = 0; variant < count; variant++) {
+        const script = new URL("./cspuz-worker.js", import.meta.url);
+        let worker;
+        try { worker = variant === 0 ? cspuzWorker ??= createWorker(script) : createWorker(script); }
+        catch (error) {
+          if (variant === 0) throw error;
+          break; // the variants already started carry on
+        }
+        racers.set(worker, variant);
+        worker.onmessage = ({ data }) => {
+          if (data.id !== id) return;
+          if (!data.ok) {
+            fail(worker, { status: data.errorKey ? "error" : "invalid", error: data.error,
+              errorKey: data.errorKey, raw: { error: data.error } }, Boolean(data.errorKey));
+            return;
+          }
+          let result;
+          try { result = cspuzResult(data); }
+          catch (error) { fail(worker, { status: "error", error: String(error.message), raw: {} }); return; }
+          if (count > 1) result.raw.variant = variant;
+          finish(result, worker);
+        };
+        worker.onerror = event => {
+          event.preventDefault();
+          fail(worker, { status: "error", error: event.message || "Worker failed to load", errorKey: "solver_failed", raw: {} });
+        };
+        worker.onmessageerror = () => {
+          fail(worker, { status: "error", error: "Worker message could not be read", raw: {} });
+        };
+        worker.postMessage({ ...message, variant });
+      }
     } catch (error) {
-      discard();
       finish({ status: "error", error: String(error.message || error), errorKey: "solver_failed", raw: {} });
     }
   });
