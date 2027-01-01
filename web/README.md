@@ -158,7 +158,7 @@ SAT は既定の shortcut 正規化・strong cube rules・wedge SAT rules に基
   `rowscan_dfs/LICENSE` を `web/numlin/LICENSE-rowscan_dfs.txt` に同梱する。
 
 エンジンのファイルは公開リポジトリ https://github.com/wand125/numlin-solver の `web/` から取る。
-ソースの版は `web/README.md` の表にある(現在は cspuz_core `e3d46f5`、rowscan_dfs `ffceba7`)。
+ソースの版は `web/README.md` の表にある(現在は cspuz_core `8513845`、rowscan_dfs `ffceba7`)。
 `web/build.sh` で2つの wasm をプリビルドし、`web/www/` から `scheduler.js`、`worker.js`、
 `cspuz_solver_backend.js`、`cspuz_solver_backend.wasm`、`dfs_solver.js`、`dfs_solver.wasm`、
 `dfs_worker.js`、`dfs_scheduler.js` をまとめて `web/numlin/` にコピーし、`cmp` で一致を確認する。
@@ -207,7 +207,8 @@ if (sdk.supportedKind(url)) {
 }
 ```
 
-- `VERSION`: SDK のバージョン文字列（現在 `"1.40.0"`）。
+- `VERSION`: SDK のバージョン文字列（現在 `"1.41.0"`）。
+  1.41.0 で宮城県仙台市（cspuz）のマス単位のモデルが速くなった。市の形の検査を、前回の検査からあとに線が決まった・戻ったところの市だけ調べ直す形にした。探索の中身（答え・矛盾の回数）は変わらず、検査の時間だけが減る（82 問のうち解ける盤面の合計で約 1.5 倍、大きい盤面で約 2 倍）。結果の形は変わらない。
   1.40.0 でぬりかべのかべの数の勘定が、外周の並べ方（外周を 1 周したときの、シマとかべの並び）も数えるようになり、難易度がモデル v4 になった（`rating`・`stars`・`raw.level`・`raw.dp` の値が変わる。`difficultyVersion` は 4）。数字が外周から離れている盤面で、手筋や浅い仮置きで解ける問題が増えた。結果の形は変わらない。
   1.39.0 で宮城県仙台市（cspuz）が速くなり、解ける盤面が増えた。cspuz_core の fork に冗長な制約のモデルを 2 つ（マス単位・市単位）入れ、2 つのワーカーで同時に走らせて先に終わったほうを採る。答えはどちらも同じ。結果の `raw.variant`（0 = マス単位、1 = 市単位）に勝ったほうが入る。ほかの種類の結果は変わらない。
   1.38.0 でぬりみさきの手順に局所の手筋 15 種（幅 2 の穴、白の伸び先、数字と壁の距離、③の正方形、角の岬の配置など。mukki さん作）が加わり、難易度がモデル v3 になった（`rating`・`stars`・`raw.rating_hundredths`・`raw.top_technique`・`raw.tier`・`raw.steps` の値が変わる。`difficultyVersion` は 3）。`raw.techniques` は 37 手筋になり、`rank` は段階順に並べたときの順位に変わった（1.37.0 まではキットの 22 手筋の一覧の順位）。既定の上限で手筋だけで解ける盤面が増えた。
