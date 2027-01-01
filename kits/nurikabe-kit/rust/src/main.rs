@@ -82,6 +82,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                         .and_then(|i| args.get(i + 1))
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(SolveOptions::default().wall_count_trial_room),
+                    wall_count_arrange: !args.iter().any(|a| a == "--no-rim-arrange"),
                     ..SolveOptions::default()
             };
             let outcome = run_all(&board, opts);
@@ -172,10 +173,11 @@ fn run(args: &[String]) -> Result<i32, String> {
             let wall_count_report = |answer: &AnswerModel| {
                 if let Some(r) = nurikabe_kit::techniques::wall_count::report(&board, answer) {
                     println!(
-                        "かべの数の勘定: 予算 {} 外周のかべ {} 余裕 {} (外周の下限で {}) シマ(数字:長方形:外周) {}",
+                        "かべの数の勘定: 予算 {} 外周のかべ {} 余裕 {} (外周の並べ方で {}、外周の下限で {}) シマ(数字:長方形:外周) {}",
                         r.budget,
                         r.rim,
                         r.room,
+                        r.arranged_room,
                         r.hug_room,
                         r.islands
                             .iter()

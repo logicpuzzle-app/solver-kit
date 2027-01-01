@@ -162,6 +162,213 @@ fn rim_cost(board: &Board, ring: &[usize], states: &[Rim], change: Option<(usize
     cost
 }
 
+/// 外周の並べ方。
+///
+/// かべは 1 つながりなので、1 つのシマが外周に持つマスは、外周を 1 周した並びの中で 1 つながりの弧になる
+/// (2 か所に分かれると、あいだのかべが、ほかのかべから切り離される)。別々のシマの弧は隣り合えないので、
+/// あいだには、かべが 1 マス以上ある。
+///
+/// 弧を取るシマは、確定しているマスと弧を囲む長方形まで広がるので、(タテ + ヨコ) がそのぶん増える。
+/// 外周を 1 周する並べ方のうち、「(タテ + ヨコ) の下限からの超過の合計 + 外周に出るかべの辺の数」の
+/// 最小を出す。これが余裕を超える並べ方は捨てられる。
+struct Arrange {
+    /// 並べ方全体の最小。
+    least: i32,
+    /// wall[外周の位置] = そのマスをかべにする並べ方の最小。
+    wall: Vec<i32>,
+    /// white[外周の位置] = そのマスをどれかのシマの弧に入れる並べ方の最小。
+    white: Vec<i32>,
+    /// シマごとの、within[始点 * 外周のマス数 + 長さ] = その範囲に収まる弧を取ったときの、残りの並べ方の最小。
+    within: Vec<Vec<i32>>,
+    /// シマごとの、弧をどこかに取ったときの、残りの並べ方の最小。
+    anywhere: Vec<i32>,
+}
+
+/// 並べ方がない印。足しても溢れない大きさにしてある。
+const NO_WAY: i32 = i32::MAX / 4;
+
+/// 並べ方の表(シマの数 × 外周のマス数の 2 乗)の要素数の上限。超える盤面では並べ方を使わない。
+/// 20x20 でシマが 50 個なら 29 万。細長い盤面に小さいシマが並ぶ形だけが届く。
+const ARRANGE_LIMIT: usize = 4_000_000;
+
+impl Arrange {
+    /// 外周のマスが 1 つのシマで埋まりうる盤面(かべが外周に出ない)と、表が大きくなりすぎる盤面では `None`。
+    fn new(
+        board: &Board,
+        answer: &AnswerModel,
+        ring: &[usize],
+        owner: &[Option<usize>],
+        own_boxes: &[(i32, i32, i32, i32)],
+        islands: &[Island],
+        loose: i32,
+    ) -> Option<Self> {
+        let count = ring.len();
+        let mut own_counts = vec![0i32; islands.len()];
+        for i in owner.iter().flatten() {
+            own_counts[*i] += 1;
+        }
+        if islands.iter().any(|island| island.size >= count as i32)
+            || islands.len().saturating_mul(count).saturating_mul(count) > ARRANGE_LIMIT
+        {
+            return None;
+        }
+        let edges: Vec<i32> = ring.iter().map(|&index| rim_edges(board, index)).collect();
+        let black: Vec<bool> = ring.iter().map(|&index| answer.get(index) == CellState::Black).collect();
+        // かべにできないマス(白と分かっているマス)
+        let white: Vec<bool> = ring.iter().map(|&index| answer.get(index) == CellState::White).collect();
+
+        // arcs[始点] = (長さ, シマ, 超過)
+        let mut arcs: Vec<Vec<(usize, usize, i32)>> = vec![Vec::new(); count];
+        for (i, island) in islands.iter().enumerate() {
+            // すでに外周にある自分のマスは、全部が弧に入る。
+            let own_on_rim = ring.iter().filter(|&&index| owner[index] == Some(i)).count();
+            for (start, list) in arcs.iter_mut().enumerate() {
+                let mut b = own_boxes[i];
+                let (mut owned, mut cells) = (0, own_counts[i]);
+                for len in 1..count {
+                    let at = (start + len - 1) % count;
+                    let index = ring[at];
+                    if black[at] || !island.usable[index] {
+                        break;
+                    }
+                    if owner[index] == Some(i) {
+                        owned += 1;
+                    } else {
+                        cells += 1;
+                    }
+                    let (x, y) = board.position(index);
+                    b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+                    let span = b.2 - b.0 + 1 + b.3 - b.1 + 1;
+                    // つながったシマは、囲む長方形の (タテ + ヨコ − 1) マス以上ある。
+                    let over = (span - island.least).max(0);
+                    if cells > island.size || span - 1 > island.size || over > loose {
+                        break;
+                    }
+                    if owned == own_on_rim {
+                        list.push((len, i, over));
+                    }
+                }
+            }
+        }
+
+        // 輪なので、かべにするマスを 1 つ決めて、そこから直線に並べる。
+        // by_wall[切れ目 * count + j] = 切れ目の次から j マスを並べ、最後がかべ(j = 0 は切れ目そのもの)。
+        let mut by_wall = vec![NO_WAY; count * count];
+        let mut by_arc = vec![NO_WAY; count];
+        let mut wall = vec![NO_WAY; count];
+        for cut in 0..count {
+            if white[cut] {
+                continue;
+            }
+            let row = &mut by_wall[cut * count..(cut + 1) * count];
+            by_arc.fill(NO_WAY);
+            row[0] = edges[cut];
+            for j in 0..count - 1 {
+                let at = (cut + 1 + j) % count;
+                let here = row[j].min(by_arc[j]);
+                if here < NO_WAY && !white[at] {
+                    row[j + 1] = row[j + 1].min(here + edges[at]);
+                }
+                // 弧の手前は、かべ。
+                if row[j] < NO_WAY {
+                    for &(len, _, over) in &arcs[at] {
+                        if j + len < count {
+                            by_arc[j + len] = by_arc[j + len].min(row[j] + over);
+                        }
+                    }
+                }
+            }
+            wall[cut] = row[count - 1].min(by_arc[count - 1]);
+        }
+        let least = wall.iter().copied().min().unwrap_or(NO_WAY);
+
+        // 弧ごとの「残り」= 弧の次のマスから、弧の手前のマスまで。両端はかべ。
+        let mut white_cost = vec![NO_WAY; count];
+        let mut rest = vec![vec![NO_WAY; count * count]; islands.len()];
+        let mut anywhere = vec![NO_WAY; islands.len()];
+        for (start, list) in arcs.iter().enumerate() {
+            for &(len, i, over) in list {
+                let next = (start + len) % count;
+                let others = by_wall[next * count + (count - len - 1)];
+                if others >= NO_WAY {
+                    continue;
+                }
+                rest[i][start * count + len] = others;
+                anywhere[i] = anywhere[i].min(others);
+                for step in 0..len {
+                    let at = (start + step) % count;
+                    white_cost[at] = white_cost[at].min(others + over);
+                }
+            }
+        }
+        // within[始点][長さ] = その範囲に収まる弧の「残り」の最小。短い範囲から広げる。
+        for table in &mut rest {
+            for len in 2..count {
+                for start in 0..count {
+                    let shorter = table[start * count + len - 1].min(table[(start + 1) % count * count + len - 1]);
+                    let here = &mut table[start * count + len];
+                    *here = (*here).min(shorter);
+                }
+            }
+        }
+        Some(Arrange {
+            least,
+            wall,
+            white: white_cost,
+            within: rest,
+            anywhere,
+        })
+    }
+
+    /// シマ `i` が長方形 `bounds` に収まるとき、ほかのシマと外周のかべに要る量の下限。
+    /// シマが外周に持つ弧は長方形の中にあるので、弧を取らない場合と、長方形の中の弧を取る場合の最小。
+    fn others(&self, board: &Board, i: usize, bounds: (i32, i32, i32, i32)) -> i32 {
+        let count = self.wall.len();
+        let (cols, rows) = (board.cols, board.rows);
+        let (x0, y0, x1, y1) = bounds;
+        // 長方形が外周と重なる範囲を、外周を 1 周する順(上 → 右 → 下 → 左)に並べる。角は 2 つの辺で重なる。
+        let mut runs: [(usize, usize); 4] = [(0, 0); 4];
+        let mut used = 0;
+        let mut push = |start: i32, len: i32| {
+            let start = start as usize % count;
+            let len = len as usize;
+            if used > 0 && (runs[used - 1].0 + runs[used - 1].1 - 1) % count == start {
+                runs[used - 1].1 += len - 1;
+            } else {
+                runs[used] = (start, len);
+                used += 1;
+            }
+        };
+        if y0 == 0 {
+            push(x0, x1 - x0 + 1);
+        }
+        if x1 == cols - 1 {
+            push(cols - 1 + y0, y1 - y0 + 1);
+        }
+        if y1 == rows - 1 {
+            push(cols - 1 + rows - 1 + (cols - 1 - x1), x1 - x0 + 1);
+        }
+        if x0 == 0 {
+            push(2 * (cols - 1) + rows - 1 + (rows - 1 - y1), y1 - y0 + 1);
+        }
+        // 1 周して最初の範囲につながる場合
+        if used > 1 && (runs[used - 1].0 + runs[used - 1].1 - 1) % count == runs[0].0 {
+            runs[used - 1].1 += runs[0].1 - 1;
+            runs[0] = runs[used - 1];
+            used -= 1;
+        }
+        let mut least = self.least;
+        for &(start, len) in &runs[..used] {
+            least = least.min(if len >= count {
+                self.anywhere[i]
+            } else {
+                self.within[i][start * count + len]
+            });
+        }
+        least
+    }
+}
+
 /// 1 回の呼び出しで調べる長方形の数の上限。超える盤面では何もしない。
 const BOX_LIMIT: i64 = 400_000;
 
@@ -570,6 +777,10 @@ struct Analysis {
     room: i32,
     /// 外周の下限で見た余裕。
     hug_room: i32,
+    /// 長方形の下限の合計だけを引いた余裕(外周のかべを引く前)。外周の並べ方の最小と比べる。
+    loose: i32,
+    /// 外周の並べ方。使えない盤面では `None`。
+    arrange: Option<Arrange>,
     /// allow[i][角の組] = シマ i がその角の組を持つとき、外周の下限に使ってよい量。
     /// 残りの角をほかのシマでいちばん得になるように分けた上での残り。
     allow: Vec<[i32; 16]>,
@@ -588,8 +799,26 @@ fn share_corners(a: &[i32; 16], b: &[i32; 16]) -> [i32; 16] {
     out
 }
 
+/// シマ `i` が長方形 `bounds` に収まるとき、(タテ + ヨコ) の下限から超えてよい量。
+/// 外周のかべの下限だけを引いた余裕と、外周の並べ方で見た余裕の小さいほう。
+fn box_room(
+    board: &Board,
+    arrange: Option<&Arrange>,
+    room: i32,
+    loose: i32,
+    i: usize,
+    bounds: (i32, i32, i32, i32),
+) -> i32 {
+    match arrange {
+        Some(arrange) => room.min(loose - arrange.others(board, i, bounds)),
+        None => room,
+    }
+}
+
 /// いまの盤面での下限の勘定。使えない盤面は `Ok(None)`、すでに破綻していれば `Err`。
-fn analyse(board: &Board, answer: &AnswerModel) -> Result<Option<Analysis>, ()> {
+///
+/// `arranging` が偽なら、外周の並べ方を使わない(比べるためのもの)。
+fn analyse(board: &Board, answer: &AnswerModel, arranging: bool) -> Result<Option<Analysis>, ()> {
     let Some(total) = budget(board) else {
         return Ok(None);
     };
@@ -716,11 +945,22 @@ fn analyse(board: &Board, answer: &AnswerModel) -> Result<Option<Analysis>, ()> 
     if room < 0 {
         return Err(());
     }
+    let loose = room + rim;
+    let arrange = if arranging {
+        Arrange::new(board, answer, &ring, &owner, &own_boxes, &islands, loose)
+    } else {
+        None
+    };
+    if arrange.as_ref().is_some_and(|arrange| arrange.least > loose) {
+        return Err(());
+    }
     // 外周の下限は、長方形の下限の余裕に収まる長方形だけで取る。
-    for island in &mut islands {
-        let limit = island.least + room;
+    for (i, island) in islands.iter_mut().enumerate() {
         let mut hugs = [i32::MAX; 16];
-        for &(bounds, m) in island.boxes.iter().filter(|(_, m)| m.span <= limit) {
+        let fitting = island.boxes.iter().filter(|(bounds, m)| {
+            m.span <= island.least + box_room(board, arrange.as_ref(), room, loose, i, *bounds)
+        });
+        for &(bounds, m) in fitting {
             if m.corners == 0 {
                 hugs.iter_mut().for_each(|hug| *hug = (*hug).min(m.hug));
                 continue;
@@ -770,25 +1010,44 @@ fn analyse(board: &Board, answer: &AnswerModel) -> Result<Option<Analysis>, ()> 
         rim,
         room,
         hug_room,
+        loose,
+        arrange,
         allow,
     }))
+}
+
+impl Analysis {
+    /// 長方形の下限で見た余裕。外周の並べ方が使える盤面では、その最小も引いたもの。
+    fn arranged_room(&self) -> i32 {
+        match &self.arrange {
+            Some(arrange) => self.room.min(self.loose - arrange.least),
+            None => self.room,
+        }
+    }
 }
 
 /// (長方形の下限の合計, 外周の下限の合計, 予算)。確定した正しい盤面では、どちらの下限も予算を超えない。検算用。
 pub fn bounds_and_budget(board: &Board, answer: &AnswerModel) -> Option<(i32, i32, i32)> {
     let total = budget(board)?;
-    let analysis = analyse(board, answer).ok()??;
+    let analysis = analyse(board, answer, false).ok()??;
     Some((total - analysis.room, total - analysis.hug_room, total))
+}
+
+/// 外周の並べ方まで入れた、長方形の側の下限。確定した正しい盤面では予算を超えない。検算用。
+pub fn arranged_bound(board: &Board, answer: &AnswerModel) -> Option<i32> {
+    let total = budget(board)?;
+    let analysis = analyse(board, answer, true).ok()??;
+    Some(total - analysis.arranged_room())
 }
 
 /// いまの盤面での余裕 (長方形の下限で見たもの, 外周の下限で見たもの)。
 /// この手筋を回さない盤面と、すでに破綻している盤面では `None`。
-pub fn rooms(board: &Board, answer: &AnswerModel) -> Option<(i32, i32)> {
+pub fn rooms(board: &Board, answer: &AnswerModel, arranging: bool) -> Option<(i32, i32)> {
     if !root_slack(board).is_some_and(|slack| slack < ROOT_SLACK_LIMIT) {
         return None;
     }
-    let analysis = analyse(board, answer).ok()??;
-    Some((analysis.room, analysis.hug_room))
+    let analysis = analyse(board, answer, arranging).ok()??;
+    Some((analysis.arranged_room(), analysis.hug_room))
 }
 
 /// いまの盤面での勘定の中身。確認用。
@@ -799,6 +1058,8 @@ pub struct Report {
     pub rim: i32,
     /// 長方形の下限で見た余裕。
     pub room: i32,
+    /// 外周の並べ方も入れた余裕。
+    pub arranged_room: i32,
     /// 外周の下限で見た余裕。
     pub hug_room: i32,
     /// シマごとの (数字, 長方形の下限, 外周の下限)。
@@ -807,11 +1068,12 @@ pub struct Report {
 
 pub fn report(board: &Board, answer: &AnswerModel) -> Option<Report> {
     let budget = budget(board)?;
-    let analysis = analyse(board, answer).ok()??;
+    let analysis = analyse(board, answer, true).ok()??;
     Some(Report {
         budget,
         rim: analysis.rim,
         room: analysis.room,
+        arranged_room: analysis.arranged_room(),
         hug_room: analysis.hug_room,
         islands: analysis
             .islands
@@ -824,11 +1086,20 @@ pub fn report(board: &Board, answer: &AnswerModel) -> Option<Report> {
 const NEVER: i32 = i32::MAX;
 
 pub fn wall_count(answer: &mut AnswerMethods<'_>) -> Status {
+    count_walls(answer, true)
+}
+
+/// 外周の並べ方を使わない版(比べるためのもの)。
+pub fn wall_count_plain(answer: &mut AnswerMethods<'_>) -> Status {
+    count_walls(answer, false)
+}
+
+fn count_walls(answer: &mut AnswerMethods<'_>, arranging: bool) -> Status {
     let board = answer.board;
     if !root_slack(board).is_some_and(|slack| slack < ROOT_SLACK_LIMIT) {
         return Status::Stopped;
     }
-    let analysis = match analyse(board, answer.answer) {
+    let analysis = match analyse(board, answer.answer, arranging) {
         Err(()) => return Status::Broken,
         Ok(None) => return Status::Stopped,
         Ok(Some(analysis)) => analysis,
@@ -850,9 +1121,10 @@ pub fn wall_count(answer: &mut AnswerMethods<'_>) -> Status {
     let mut cover: Vec<Vec<i32>> = Vec::with_capacity(analysis.islands.len());
     // かべにすると、そのシマに余裕の内の長方形が残らなくなるマス。
     let mut needed: Vec<usize> = Vec::new();
-    for (island, allow) in analysis.islands.iter().zip(&analysis.allow) {
+    for (i, (island, allow)) in analysis.islands.iter().zip(&analysis.allow).enumerate() {
         // 長方形が余裕の内に収まるか。外周の下限は、角の持ち方のどれかで勘定が合えばよい。
         let fits = |bounds: (i32, i32, i32, i32), m: &Measure, without: Option<&Without>| {
+            let room = box_room(board, analysis.arrange.as_ref(), room, analysis.loose, i, bounds);
             if m.span > island.least + room || m.hug > allow[0] {
                 return false;
             }
@@ -979,8 +1251,19 @@ pub fn wall_count(answer: &mut AnswerMethods<'_>) -> Status {
                 break;
             }
         }
+        // 外周のマスは、外周の並べ方でも見る: どのシマの弧にも入れられないなら白にできず、
+        // かべにする並べ方がないならかべにできない。
+        let (arranged_white, arranged_black) = match (&analysis.arrange, on_rim(index)) {
+            (Some(arrange), true) => (
+                arrange.white[ring_at[index]] <= analysis.loose,
+                arrange.wall[ring_at[index]] <= analysis.loose,
+            ),
+            _ => (true, true),
+        };
+        can_be_white &= arranged_white;
         // かべにできるか: 外周に出るかべが増えすぎないか。
-        let can_be_black = !on_rim(index) || rim_with(index, Rim::Wall) - analysis.rim <= room;
+        let can_be_black =
+            arranged_black && (!on_rim(index) || rim_with(index, Rim::Wall) - analysis.rim <= room);
         match (can_be_white, can_be_black) {
             (false, false) => return Status::Broken,
             (false, true) => decided.push((index, CellState::Black, WALL_COUNT_REACH)),
@@ -1067,6 +1350,9 @@ mod tests {
         let board = board_with(4, 3, &[(0, 0, 6), (3, 2, 2)]);
         let answer = AnswerModel::new(&board);
         assert_eq!(bounds_and_budget(&board, &answer).map(|b| (b.0, b.2)), Some((10, 12)));
+        // 外周の並べ方: 6 と 2 のあいだは 2 か所とも 1 マスでは足りない(2 が 1x2 で外周に 2 マス、
+        // 6 が 2x3 で 4 マス。外周 10 マスの残り 4 マスがかべ)。予算ちょうどになる。
+        assert_eq!(arranged_bound(&board, &answer), Some(12));
     }
 
     #[test]
@@ -1088,15 +1374,14 @@ mod tests {
         let answer = AnswerModel::new(&board);
         // 外周の下限は予算ちょうど。長方形の下限には余裕が 4 残る。
         assert_eq!(bounds_and_budget(&board, &answer), Some((24, 28, 28)));
+        assert_eq!(arranged_bound(&board, &answer), Some(28));
         let mut answer = AnswerModel::new(&board);
         let mut methods = AnswerMethods::new(&board, &mut answer, None);
         assert_eq!(wall_count(&mut methods), Status::Advanced);
         for (x, y) in [(0, 0), (1, 0), (0, 1), (6, 0), (6, 1), (5, 0), (0, 6), (6, 6), (5, 6)] {
             assert!(answer.is_white(board.index(x, y)), "({x}, {y})");
         }
-        // 角が白くなると外周に 4 つのシマが並び、長方形の下限も予算に届く。あとは 3x3 に詰まる。
-        let mut methods = AnswerMethods::new(&board, &mut answer, None);
-        assert_eq!(wall_count(&mut methods), Status::Advanced);
+        // 外周の並べ方で長方形の側も予算ちょうどと分かるので、どのシマも 3x3 に詰まる。
         assert!(answer.is_complete());
         assert!(validate_solution(&board, &answer).is_empty());
     }
@@ -1111,6 +1396,7 @@ mod tests {
         let answer = AnswerModel::new(&board);
         // 長方形の下限は 3x4・2x3・3x3 の 18 で余裕が 4 残る。外周の下限は予算ちょうど。
         assert_eq!(bounds_and_budget(&board, &answer), Some((18, 22, 22)));
+        assert_eq!(arranged_bound(&board, &answer), Some(22));
         let mut answer = AnswerModel::new(&board);
         loop {
             let mut methods = AnswerMethods::new(&board, &mut answer, None);
@@ -1127,6 +1413,39 @@ mod tests {
         }
         assert!(answer.is_complete());
         assert!(validate_solution(&board, &answer).is_empty());
+    }
+
+    #[test]
+    fn the_rim_arrangement_counts_the_walls_between_islands() {
+        // 6x6。数字は 5 つで、4・9・4・3 は外周から 1 マス内側。外周に確定したシマは 2 だけなので、
+        // 外周のかべは「確定したシマのあいだ」では 1 つも数えられない。
+        let board = board_with(6, 6, &[(1, 1, 4), (3, 2, 9), (1, 3, 4), (3, 4, 3), (5, 5, 2)]);
+        assert_eq!(budget(&board), Some(27));
+        let answer = AnswerModel::new(&board);
+        // 長方形の下限は 4 + 6 + 4 + 4 + 3 = 21 で余裕 6、外周の下限でも余裕 1。
+        assert_eq!(bounds_and_budget(&board, &answer), Some((21, 26, 27)));
+        // 外周を 1 周して並べると、シマが外周に出るぶんのふくらみと、あいだのかべで予算ちょうど。
+        assert_eq!(arranged_bound(&board, &answer), Some(27));
+        // 並べ方を使うと、1 回で決まるマスが大きく増える。
+        let unknown = |answer: &AnswerModel| (0..board.cell_count()).filter(|&index| answer.is_unknown(index)).count();
+        let mut plain = AnswerModel::new(&board);
+        let mut methods = AnswerMethods::new(&board, &mut plain, None);
+        wall_count_plain(&mut methods);
+        let mut answer = AnswerModel::new(&board);
+        let mut methods = AnswerMethods::new(&board, &mut answer, None);
+        assert_eq!(wall_count(&mut methods), Status::Advanced);
+        assert!(unknown(&answer) + 10 <= unknown(&plain), "{} と {}", unknown(&answer), unknown(&plain));
+    }
+
+    #[test]
+    fn a_long_thin_board_skips_the_arrangement() {
+        // 2 行 600 列。上の行に 1 つおきに 1 を置くと、シマ 300 個 × 外周 1,200 マスで、並べ方の表が大きくなりすぎる。
+        // その盤面では並べ方を使わず、残りの勘定だけを返す。
+        let clues: Vec<(i32, i32, i32)> = (0..300).map(|i| (2 * i, 0, 1)).collect();
+        let board = board_with(600, 2, &clues);
+        let answer = AnswerModel::new(&board);
+        let report = report(&board, &answer).expect("勘定が出る");
+        assert_eq!(report.arranged_room, report.room);
     }
 
     #[test]
@@ -1238,6 +1557,11 @@ mod tests {
             // 正しい盤面では下限が予算を超えない
             let (boxes, hugs, _) = bounds_and_budget(&board, &full).expect("正しい盤面が破綻と判定された");
             assert!(boxes <= total && hugs <= total, "{cols}x{rows} {white:?}");
+            let arranged = arranged_bound(&board, &full).expect("正しい盤面が破綻と判定された");
+            assert!(boxes <= arranged && arranged <= total, "{cols}x{rows} {white:?}");
+            let blank = AnswerModel::new(&board);
+            let arranged = arranged_bound(&board, &blank).expect("正しい盤面が破綻と判定された");
+            assert!(arranged <= total, "{cols}x{rows} {white:?}");
 
             // マスを一部だけ明かした盤面から手筋を回し、確定が答えに合うか
             for _ in 0..4 {
@@ -1270,5 +1594,128 @@ mod tests {
         }
         assert!(checked > 2_000, "正しい盤面が {checked} 個しか作れなかった");
         assert!(fired > 200, "手筋が {fired} 回しか発火しなかった");
+    }
+    #[test]
+    fn sound_on_boards_grown_from_a_wall_tree() {
+        // かべを 1 マスから木の形に伸ばして作った盤面。かべが少なく、シマが大きく、外周に並ぶ。
+        // 数字はなるべく外周から離して置く(外周の並べ方が働く形)。
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let (mut checked, mut fired, mut tight) = (0, 0, 0);
+        for round in 0..12_000u64 {
+            let cols = 5 + (round % 4) as i32;
+            let rows = 5 + ((round / 4) % 4) as i32;
+            let n = (cols * rows) as usize;
+            let shape = Board::new(cols, rows, vec![NO_CLUE; n]).unwrap();
+            let target = (cols + rows - 3) as usize + (next() % 8) as usize;
+            let mut white = vec![true; n];
+            let mut walls = vec![(next() % n as u64) as usize];
+            white[walls[0]] = false;
+            for _ in 0..40 * target {
+                if walls.len() >= target {
+                    break;
+                }
+                let from = walls[(next() % walls.len() as u64) as usize];
+                let around = shape.neighbours(from);
+                let cell = around[(next() % around.len() as u64) as usize];
+                if !white[cell] {
+                    continue;
+                }
+                white[cell] = false;
+                let (x, y) = shape.position(cell);
+                let square = (x - 1..=x).any(|left| {
+                    (y - 1..=y).any(|top| {
+                        [(left, top), (left + 1, top), (left, top + 1), (left + 1, top + 1)]
+                            .iter()
+                            .all(|&(ax, ay)| shape.in_board(ax, ay) && !white[shape.index(ax, ay)])
+                    })
+                });
+                if square {
+                    white[cell] = true;
+                } else {
+                    walls.push(cell);
+                }
+            }
+            let mut clues = vec![NO_CLUE; n];
+            let mut seen = vec![false; n];
+            for start in 0..n {
+                if !white[start] || seen[start] {
+                    continue;
+                }
+                let mut stack = vec![start];
+                let mut cells = Vec::new();
+                seen[start] = true;
+                while let Some(cell) = stack.pop() {
+                    cells.push(cell);
+                    for next_cell in shape.neighbours(cell) {
+                        if white[next_cell] && !seen[next_cell] {
+                            seen[next_cell] = true;
+                            stack.push(next_cell);
+                        }
+                    }
+                }
+                let inner: Vec<usize> = cells.iter().copied().filter(|&cell| rim_edges(&shape, cell) == 0).collect();
+                let pool = if inner.is_empty() || next() % 4 == 0 { &cells } else { &inner };
+                clues[pool[(next() % pool.len() as u64) as usize]] = cells.len() as i32;
+            }
+            let board = Board::new(cols, rows, clues).unwrap();
+            let mut full = AnswerModel::new(&board);
+            for (index, &is_white) in white.iter().enumerate() {
+                let state = if is_white { CellState::White } else { CellState::Black };
+                full.set(index, state).unwrap();
+            }
+            if !validate_solution(&board, &full).is_empty() {
+                continue;
+            }
+            let Some(total) = budget(&board) else {
+                continue;
+            };
+            if !root_slack(&board).is_some_and(|slack| slack < ROOT_SLACK_LIMIT) {
+                continue;
+            }
+            for answer in [&full, &AnswerModel::new(&board)] {
+                let arranged = arranged_bound(&board, answer).expect("正しい盤面が破綻と判定された");
+                assert!(arranged <= total, "{cols}x{rows} {white:?}");
+                tight += i32::from(arranged == total);
+            }
+            // マスを一部だけ明かした盤面から、止まるまで手筋を回す
+            for reveal in [0u64, 7, 3, 1] {
+                let mut partial = AnswerModel::new(&board);
+                for index in 0..n {
+                    if reveal != 0 && next() % 8 < reveal && partial.is_unknown(index) {
+                        partial.set(index, full.get(index)).unwrap();
+                    }
+                }
+                let before = partial.clone();
+                for _ in 0..8 {
+                    let mut methods = AnswerMethods::new(&board, &mut partial, None);
+                    let status = wall_count(&mut methods);
+                    assert_ne!(status, Status::Broken, "{cols}x{rows} {white:?} {:?}", before.cells());
+                    if status != Status::Advanced {
+                        break;
+                    }
+                    fired += 1;
+                }
+                for index in 0..n {
+                    if !partial.is_unknown(index) {
+                        assert_eq!(
+                            partial.get(index),
+                            full.get(index),
+                            "{cols}x{rows} マス {index} {white:?} {:?}",
+                            before.cells()
+                        );
+                    }
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 10_000, "正しい盤面が {checked} 個しか作れなかった");
+        assert!(fired > 5_000, "手筋が {fired} 回しか発火しなかった");
+        assert!(tight > 500, "下限が予算ちょうどになった盤面が {tight} 個しかなかった");
     }
 }

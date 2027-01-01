@@ -22,7 +22,7 @@ use crate::techniques::separate::separate;
 use crate::techniques::shapes::{shapes, shapes_lattice};
 use crate::techniques::wall::wall;
 use crate::techniques::wall_budget::wall_budget;
-use crate::techniques::wall_count::wall_count;
+use crate::techniques::wall_count::{wall_count, wall_count_plain};
 use crate::techniques::wall_cut::wall_cut;
 use crate::techniques::wall_reach::wall_reach;
 use crate::techniques::white_link::white_link;
@@ -91,7 +91,7 @@ fn techniques_for_tier(tier: u8) -> &'static [Technique] {
 /// 段階 `tier` で回す手筋。`lattice_tier` 以上の段階には格子点の勘定を、
 /// `wall_count_tier` 以上の段階にはかべの数の勘定を足す(0 なら足さない)。
 /// `tier` が 1〜3 でなければ最上段(全部の手筋)。
-fn tier_techniques(tier: u8, lattice_tier: u8, wall_count_tier: u8) -> Vec<Technique> {
+fn tier_techniques(tier: u8, lattice_tier: u8, wall_count_tier: u8, arranging: bool) -> Vec<Technique> {
     let tier = if (1..TIER_COUNT).contains(&tier) {
         tier
     } else {
@@ -110,7 +110,7 @@ fn tier_techniques(tier: u8, lattice_tier: u8, wall_count_tier: u8) -> Vec<Techn
     }
     if wall_count_tier != 0 && tier >= wall_count_tier {
         // 格子点の勘定のすぐ前(`technique_list` も同じ順)。予算がゆるい盤面では何もしないで返る。
-        list.insert(5.min(list.len()), wall_count);
+        list.insert(5.min(list.len()), if arranging { wall_count } else { wall_count_plain });
     }
     list
 }
@@ -177,6 +177,8 @@ pub struct SolveOptions {
     /// 解けない 121 問(1 問 90 秒)で測ると、完解は しきい 4 で 110、7 で 114、それ以上でも 114。
     /// 合計時間は 371 秒・633 秒・788 秒(制限なし)。仮置きで回さないと 95 問。
     pub wall_count_trial_room: i32,
+    /// かべの数の勘定で、外周の並べ方(外周を 1 周してシマの弧とかべを並べる下限)を使う。
+    pub wall_count_arrange: bool,
 }
 
 impl Default for SolveOptions {
@@ -191,6 +193,7 @@ impl Default for SolveOptions {
             wall_count_tier: TIER_COUNT,
             wall_count_in_trial: true,
             wall_count_trial_room: 7,
+            wall_count_arrange: true,
         }
     }
 }
@@ -450,7 +453,7 @@ pub fn solve(answer: &mut AnswerMethods<'_>) -> Status {
 /// 段階を絞って 1 巡する(既定の設定。格子点の勘定は既定の段階以上に入る)。
 pub fn solve_tier(answer: &mut AnswerMethods<'_>, tier: u8) -> Status {
     let options = SolveOptions::default();
-    run(answer, &tier_techniques(tier, options.lattice_tier, options.wall_count_tier))
+    run(answer, &tier_techniques(tier, options.lattice_tier, options.wall_count_tier, options.wall_count_arrange))
 }
 
 fn run(answer: &mut AnswerMethods<'_>, techniques: &[Technique]) -> Status {
@@ -478,7 +481,7 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
     // 易しい問題では重い手筋を一度も回さずに済むので、速度の面でも得。
     let mut level: u8 = 1;
     let tiers: Vec<Vec<Technique>> = (1..=TIER_COUNT)
-        .map(|tier| tier_techniques(tier, options.lattice_tier, options.wall_count_tier))
+        .map(|tier| tier_techniques(tier, options.lattice_tier, options.wall_count_tier, options.wall_count_arrange))
         .collect();
     let mut fast = FAST_TECHNIQUES.to_vec();
     if options.lattice_tier != 0 && options.lattice_in_trial {
@@ -488,11 +491,11 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
     let plain_fast = fast.clone();
     let counting = options.wall_count_tier != 0 && options.wall_count_in_trial;
     if counting {
-        fast.push(wall_count);
+        fast.push(if options.wall_count_arrange { wall_count } else { wall_count_plain });
     }
     let tight = |answer: &AnswerModel| {
         counting
-            && crate::techniques::wall_count::rooms(board, answer)
+            && crate::techniques::wall_count::rooms(board, answer, options.wall_count_arrange)
                 .is_some_and(|(room, hug_room)| room.min(hug_room) <= options.wall_count_trial_room)
     };
     let fast_for = |tight: bool| if tight { &fast[..] } else { &plain_fast[..] };
@@ -688,6 +691,48 @@ mod tests {
             assert_eq!(without.status, SolveStatus::Completed, "{code}");
             assert_eq!(with.answer.cells(), without.answer.cells(), "{code}");
             assert!(with.level < without.level, "{code}");
+        }
+    }
+
+    /// 自前の盤面。数字のほとんどが外周から 1 マス内側にある。外周に確定したシマは 1 つだけなので、
+    /// 「確定したシマどうしのあいだ」では外周のかべを 1 つも数えられず、並べ方を数えないと分からない。
+    const RIM_BOARDS: [&str; 2] = ["nurikabe/6/6/m4m9i4m3m2", "nurikabe/7/6/o7i3o1k6ian"];
+
+    #[test]
+    fn rim_arrangement_solves_boards_without_trial() {
+        for code in RIM_BOARDS {
+            let board = decode_url(code).unwrap();
+            let with = run_all(
+                &board,
+                SolveOptions {
+                    no_trial: true,
+                    ..SolveOptions::default()
+                },
+            );
+            assert_eq!(with.status, SolveStatus::Completed, "{code}");
+            let without = run_all(
+                &board,
+                SolveOptions {
+                    no_trial: true,
+                    wall_count_arrange: false,
+                    ..SolveOptions::default()
+                },
+            );
+            assert_eq!(without.status, SolveStatus::Stopped, "{code}");
+
+            // 探索の答えと一致する(唯一解)。仮置きまで使えば、並べ方なしでも同じ答えになる。
+            let found = crate::search::count_solutions(&board, 2, 2_000_000);
+            assert!(!found.aborted && found.solutions.len() == 1, "{code}");
+            assert_eq!(with.answer.cells(), found.solutions[0].cells(), "{code}");
+            let slow = run_all(
+                &board,
+                SolveOptions {
+                    wall_count_arrange: false,
+                    ..SolveOptions::default()
+                },
+            );
+            assert_eq!(slow.status, SolveStatus::Completed, "{code}");
+            assert_eq!(slow.answer.cells(), with.answer.cells(), "{code}");
         }
     }
 
