@@ -195,7 +195,7 @@ Rust では `gates::solve(p, limits, patterns)` の第3引数で追加の局所�
 `rate` と問題全体の採点式には変更なし。以下は rust ディレクトリでの実行例。
 
 ```sh
-cargo run --release -- trace ../testdata/own.tsv --patterns --gates --gate-work 36000000 --steps
+cargo run --release -- trace ../testdata/own.tsv --patterns --gates --gate-work 40000000 --steps
 ```
 
 1. `gate_escape`（段階8、★5案）。行き止まりに接する部屋を選ぶ。
@@ -210,11 +210,11 @@ cargo run --release -- trace ../testdata/own.tsv --patterns --gates --gate-work 
    深さ40でその時点の盤面を合流に残す。
 
 追加枠でも通常の探索と同じく、読みの準備をするたびに盤面のマス数を探索量に加える。同じ準備を使い回せる仮定では重ねて数えない。
-隣室検査は追加枠のうち最大3,600万を使う。両検査とも、予算が尽きた時点で
+隣室検査は追加枠のうち最大4,000万を使う。隣室検査が追加枠を使い切った場合、経路検査は行わない。両検査とも、予算が尽きた時点で
 調べかけの合流結果は破棄する。既に採用した手は保持し、確定後は段階1〜5を再適用する。
-通常の総上限8,000万と追加3,600万なら合計の上限は1億1,600万。
+通常の総上限8,000万と追加4,000万なら合計の上限は1億2,000万。
 手順表示で通常探索も延長したい場合は `--trial-work 116000000 --total-work 116000000`
-を併用できる。この場合は合計最大1億5,200万。上限変更で仮定の順序や結果も変わり得る。
+を併用できる。この場合は合計最大1億5,600万。上限変更で仮定の順序や結果も変わり得る。
 
 Rust では `gates::solve_with_work(p, limits, patterns, extra)` が
 `(Solved, GateReport)` を返す。追加2種を含む一覧と集計には

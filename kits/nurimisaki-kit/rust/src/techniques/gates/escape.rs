@@ -7,7 +7,7 @@ use serde::Serialize;
 
 const MAX_EXITS: usize = 512;
 const LENGTH: usize = 6;
-const ESCAPE_LIMIT: u64 = 36_000_000;
+const ESCAPE_LIMIT: u64 = 40_000_000;
 
 /// All alternatives actually tried for an adopted step. Cell indices and
 /// step indices start at zero. A true assumption denotes black.
