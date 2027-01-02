@@ -400,13 +400,14 @@ pub(crate) fn summarize(
     for step in &solved.steps {
         let all = techniques::all_techniques();
         let i = all.iter().position(|t| t.id == step.technique).unwrap();
-        // A caller may also pass a trace from patterns::solve to summary.
+        // A caller may also pass a trace from patterns::solve or gates::solve to
+        // summary. Widen to the shortest public list that holds the technique:
+        // patterns::techniques(), gates::techniques() or gates::deep_techniques().
         if i >= result.technique_counts.len() {
-            let width = if i < techniques::gates::INDEX + 2 {
-                techniques::gates::INDEX + 2
-            } else {
-                all.len()
-            };
+            let width = [techniques::gates::INDEX, techniques::gates::INDEX + 2]
+                .into_iter()
+                .find(|&width| i < width)
+                .unwrap_or(all.len());
             result.technique_counts.resize(width, 0);
             result.technique_cells.resize(width, 0);
         }

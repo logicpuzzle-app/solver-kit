@@ -1223,6 +1223,62 @@ fn ring_preserves_white_connectivity_and_cuts() {
     }
 }
 
+// The extra passes count the preparation of each reader, like scan_cells.
+#[test]
+fn gate_readers_are_charged_before_they_are_built() {
+    let p = crate::Puzzle::new(5, 5, vec![Clue::None; 25]).unwrap();
+    let g = Geometry::new(&p);
+    let cells = vec![OPEN; 25];
+    let budget = |limit| Budget { used: 0, limit };
+    // One cell short: nothing is read, and the budget reports a cutoff.
+    let mut short = budget(24);
+    assert_eq!(
+        gate_probe(&g, &cells, &[(12, BLACK)], &mut short),
+        Some(cells.clone())
+    );
+    assert_eq!(short.used, short.limit);
+    let mut short = budget(24);
+    assert!(gate_singles(&g, cells.clone(), &mut short).is_none());
+    assert_eq!(short.used, short.limit);
+    // A seed that already holds needs no reader.
+    let mut free = budget(24);
+    let mut marked = cells.clone();
+    marked[12] = BLACK;
+    assert_eq!(
+        gate_probe(&g, &marked, &[(12, BLACK)], &mut free),
+        Some(marked)
+    );
+    assert_eq!(free.used, 0);
+    // With room, one reader per seed is counted on top of the branch.
+    let mut wide = budget(100_000);
+    let one = gate_probe(&g, &cells, &[(12, BLACK)], &mut wide).unwrap();
+    assert_eq!(one[12], BLACK);
+    let first = wide.used;
+    assert!(first >= 25);
+    let two = gate_probe(&g, &cells, &[(12, BLACK), (0, WHITE)], &mut wide).unwrap();
+    assert_eq!((two[12], two[0]), (BLACK, WHITE));
+    assert!(wide.used - first >= first + 25);
+    // gate_singles shares one reader between the two colours of a cell.
+    let mut clues = vec![Clue::None; 9];
+    for i in [0, 2, 6, 8] {
+        clues[i] = Clue::Unknown;
+    }
+    let p = crate::Puzzle::new(3, 3, clues).unwrap();
+    let g = Geometry::new(&p);
+    let mut cells = vec![WHITE; 9];
+    (cells[1], cells[7], cells[4]) = (BLACK, BLACK, OPEN);
+    let mut direct = budget(100_000);
+    let reader = Reader::new(&g, &cells).without_history();
+    for c in [WHITE, BLACK] {
+        let mode = (Mode { depth: 1, cap: 0 }, None);
+        branch(&g, &reader, &cells, (4, c), &mut direct, mode, None);
+    }
+    let mut shared = budget(100_000);
+    let done = gate_singles(&g, cells.clone(), &mut shared).unwrap();
+    assert_eq!(done[4], WHITE);
+    assert_eq!(shared.used, direct.used + 9);
+}
+
 // The caller discards the entire pending deduction when the budget runs out.
 pub(super) fn gate_probe(
     g: &Geometry<'_>,
@@ -1238,7 +1294,8 @@ pub(super) fn gate_probe(
         if out[i] != OPEN {
             return None;
         }
-        if budget.used == budget.limit {
+        // Preparing a reader costs one pass over the board, as in scan_cells.
+        if !budget.charge(out.len() as u64) {
             break;
         }
         let b = branch(
@@ -1273,6 +1330,9 @@ pub(super) fn gate_singles(
                 continue;
             }
             if reader.is_none() {
+                if !budget.charge(cells.len() as u64) {
+                    return None;
+                }
                 base.clone_from(&cells);
                 reader = Some(Reader::new(g, &base).without_history());
             }

@@ -27,8 +27,9 @@ pub mod patterns {
     pub const DIFFICULTY_VERSION: u32 = 3;
 
     /// Rating of a trace from `patterns::solve`, summarized with `patterns::summary`.
-    /// `None` for a summary of another width (the plain `summary`, `gates::summary`,
-    /// `gates::deep_summary`): the model reads the counts in the order of `techniques()`.
+    /// `None` for a summary of another width (`gates::summary`, `gates::deep_summary`,
+    /// or the plain `summary` of a trace without extra patterns): the model reads the
+    /// counts in the order of `techniques()`.
     pub fn puzsq_rating(summary: &Summary) -> Option<f64> {
         super::puzsq::puzsq_rating_patterns(summary)
     }

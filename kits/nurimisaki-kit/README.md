@@ -36,7 +36,7 @@
 - `techniques()` で手筋の ID、段階、日英の名称と説明を取得する。
 - `summary(&puzzle, &solved)` で状態、段階、手数、手筋別の手数・確定マス数（`techniques()` 順）、段階別の手数（段階1〜8）、読みの段数別の手数（1〜3段）、岬のペアを仮定にした手数、仮置きの回数、使った仮定の最大深さ、場合分けの手数と最大の葉数、探索量、盤面の寸法と丸の数、最初に段階1までで決まったマス数（丸を含む）を取得する。
 - `puzsq_rating(&summary)` は、パズルスクエアの申告難易度に合わせた難易度（1.00〜5.99。★n が n.00〜n.99）を返す。手筋で解ききれなかった盤面にも値を返す。`DIFFICULTY_VERSION` は 2。
-- `patterns::puzsq_rating(&summary)` は、局所の手筋を入れた手順（`patterns::solve` を `patterns::summary` でまとめたもの）の難易度。局所の手筋の手数も材料にして当てはめ直した式で、`patterns::DIFFICULTY_VERSION` は 3。サイト（solver.logicpuzzle.app）はこちらを使う。返す値は `Option<f64>` で、手筋別の手数の幅が `patterns::techniques()`（37 個）と違うまとめ（標準の `summary`、`gates::summary`、`gates::deep_summary`）には `None` を返す。
+- `patterns::puzsq_rating(&summary)` は、局所の手筋を入れた手順（`patterns::solve` を `patterns::summary` でまとめたもの）の難易度。局所の手筋の手数も材料にして当てはめ直した式で、`patterns::DIFFICULTY_VERSION` は 3。サイト（solver.logicpuzzle.app）はこちらを使う。返す値は `Option<f64>` で、手筋別の手数の幅が `patterns::techniques()`（37 個）と違うまとめ（`gates::summary`、`gates::deep_summary`、追加の手筋が出てこなかった手順の標準の `summary`）には `None` を返す。標準の `summary` も手順によっては幅が 37 になるが、局所の手筋で解いた手順は `patterns::summary` でまとめる。
 
 ```sh
 cd kits/nurimisaki-kit/rust
@@ -111,7 +111,7 @@ cargo run --release --offline --example check -- ../testdata/own.tsv
 - `assumed`: 仮定したマスと色の配列（JSON では `[[マス番号, 黒かどうか], ...]`）。1マスの読み・仮置き・場合分けは1組、岬のペアは2組、ほかの手筋は空配列。
 - `rounds`: 読みの段数（1〜3）。
 - `depth`: 仮置きの深さ。段階6は1、段階7は2〜3、段階8は場合分けの木の深さ（根の仮定を1と数える）、それ以外は `null`。型は `Option<u32>`。
-- `cases`: 段階8の矛盾した葉の数（`Option<u32>`）。ほかの手筋では `null`。
+- `cases`: `case_split` では矛盾した葉の数（`Option<u32>`）。追加枠の `gate_escape` では、その手で調べた経路案の数（`gate_work.reads` の `alternatives` の数）。ほかの手筋（`gate_route` を含む）では `null`。
 - `end`: 矛盾の種類。黒の2×2は `"black_square"`、白の2×2は `"white_square"`、封鎖は `"dead_end"`、岬にぶつかる場合は `"cape"`、白地が分かれる場合は `"split"`。黒マスが1つもなくなる場合は `"no_black"`。
 - `pivot`: 岬のペアで使った丸のマス番号。
 - `chain`: 矛盾の原因をさかのぼって必要だった途中の強制（段の順、同じ段はマス番号順）。仮定したマスは含めない。
@@ -119,13 +119,13 @@ cargo run --release --offline --example check -- ../testdata/own.tsv
 
 読み以外は `rounds` が `null`。読みと仮置き以外は `end` が `null`、`chain` が空配列になる。岬のペアを仮定にした手以外は `pivot` が `null` になる。1マスの読みで決めるマスは仮定したマス1つの反対の色。
 
-`Summary.read_rounds` は1・2・3段の読みの手数。岬のペアも段数に応じて数える。 `Summary.tier_counts` は `[usize; 8]`。 `Summary.max_depth` は仮置きと場合分けで使った最大深さ（`u32`）、該当する手がなければ0。 `Summary.case_splits`（`usize`）は場合分けの手数、`Summary.max_cases`（`u32`）は1手の最大の葉数。 `Summary.pair_reads` は岬のペアを仮定にした手数（`cape_pair` と、`short_read` のうち岬のペアのもの）。
+`Summary.read_rounds` は1・2・3段の読みの手数。岬のペアも段数に応じて数える。 `Summary.tier_counts` は `[usize; 8]`。 `Summary.max_depth` は仮置きと場合分けで使った最大深さ（`u32`）、該当する手がなければ0。 `Summary.case_splits`（`usize`）は場合分けの手数、`Summary.max_cases`（`u32`）は1手の最大の葉数。追加枠を使った手順では `gate_escape` の経路案の数も最大値に含むので、場合分けの葉数とは限らない（`case_splits` は `case_split` の手だけを数える）。 `Summary.pair_reads` は岬のペアを仮定にした手数（`cape_pair` と、`short_read` のうち岬のペアのもの）。
 
 小区画は2×3から4×4の長方形で未定9マス以下。周囲の2×2、岬の条件と、関係する丸の見通しを調べる。見通しの組も、単純な色の衝突に加えて周囲の2×2と岬の条件を検査する。
 
 ## 追加の局所手筋（試験用）
 
-標準の22種に次の15種を加えるには、Rust では `patterns::solve`、手順の集計と一覧にはそれぞれ `patterns::summary`、`patterns::techniques` を使う。追加分の集計位置は標準の22種の後ろ。CLI では `show` と `trace` でのみ選べる。
+標準の22種に次の15種を加えるには、Rust では `patterns::solve`、手順の集計と一覧にはそれぞれ `patterns::summary`、`patterns::techniques` を使う。追加分の集計位置は標準の22種の後ろ。集計には、解いた関数に対応する `summary` を使う（`patterns::solve` には `patterns::summary`）。対応するものを使えば、手順に出てこなかった手筋の欄も残り、幅が一定になる。標準の `summary` に追加の手筋を含む手順を渡した場合は、その手順が収まる最短の一覧（`patterns::techniques()` の37、`gates::techniques()` の39、`gates::deep_techniques()` の41）の幅に広げる。追加の手筋が出てこなかった手順は22のままなので、幅は手順によって変わる。CLI では `show` と `trace` でのみ選べる。
 
 ```sh
 ./target/release/nurimisaki trace ../testdata/own.tsv --patterns --steps
@@ -209,6 +209,7 @@ cargo run --release -- trace ../testdata/own.tsv --patterns --gates --gate-work 
    外へ出る候補が最少のまとまりから順に調べ、複数出口の併用も許す。
    深さ40でその時点の盤面を合流に残す。
 
+追加枠でも通常の探索と同じく、読みの準備をするたびに盤面のマス数を探索量に加える。同じ準備を使い回せる仮定では重ねて数えない。
 隣室検査は追加枠のうち最大3,600万を使う。両検査とも、予算が尽きた時点で
 調べかけの合流結果は破棄する。既に採用した手は保持し、確定後は段階1〜5を再適用する。
 通常の総上限8,000万と追加3,600万なら合計の上限は1億1,600万。

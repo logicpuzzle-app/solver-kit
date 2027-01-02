@@ -876,3 +876,65 @@ fn extra_patterns_keep_default_ids_and_obey_tier_limits() {
         );
     }
 }
+
+// 標準の summary に追加の手筋を含む手順を渡すと、その手順が収まる最短の一覧の幅になる。
+#[test]
+fn plain_summary_widens_to_the_matching_technique_list() {
+    use nurimisaki_kit::{gates, patterns, summary, techniques};
+    let mut clues = vec![nurimisaki_kit::Clue::None; 81];
+    clues[22] = nurimisaki_kit::Clue::Number(3);
+    let p = Puzzle::new(9, 9, clues).unwrap();
+    let limits = Limits {
+        max_tier: 2,
+        ..Limits::default()
+    };
+    let plain = nurimisaki_kit::solve(&p, &limits);
+    assert_eq!(
+        summary(&p, &plain).technique_counts.len(),
+        techniques().len()
+    );
+    let local = patterns::solve(&p, &limits);
+    assert!(local.steps.iter().any(|s| s.technique == "number_wall"));
+    let wide = summary(&p, &local);
+    assert_eq!(wide.technique_counts.len(), patterns::techniques().len());
+    assert_eq!(
+        wide.technique_counts,
+        patterns::summary(&p, &local).technique_counts
+    );
+    assert_eq!(
+        wide.technique_cells,
+        patterns::summary(&p, &local).technique_cells
+    );
+    // ゲートを使った手順は gates::techniques() の幅、経路検査まで使えば deep_techniques() の幅。
+    let p = puzzlink::parse("nurimisaki/6/6/m.g.q.s.").unwrap();
+    let gated = gates::solve(
+        &p,
+        &Limits {
+            max_tier: 5,
+            ..Limits::default()
+        },
+        false,
+    );
+    assert!(gated.steps.iter().any(|s| s.technique == "diagonal_gate"));
+    let wide = summary(&p, &gated);
+    assert_eq!(wide.technique_counts.len(), gates::techniques().len());
+    assert_eq!(
+        wide.technique_counts,
+        gates::summary(&p, &gated).technique_counts
+    );
+    let mut clues = vec![nurimisaki_kit::Clue::None; 49];
+    for i in [10, 20, 21, 23, 38, 40, 43, 46] {
+        clues[i] = nurimisaki_kit::Clue::Unknown;
+    }
+    let p = Puzzle::new(7, 7, clues).unwrap();
+    let limits = Limits {
+        trial_work: 1,
+        ..Limits::default()
+    };
+    let (deep, _) = gates::solve_with_work(&p, &limits, false, 400_000);
+    assert!(deep.steps.iter().any(|s| s.technique == "gate_route"));
+    assert_eq!(
+        summary(&p, &deep).technique_counts,
+        gates::deep_summary(&p, &deep).technique_counts
+    );
+}

@@ -75,7 +75,8 @@ pub fn puzsq_rating(summary: &Summary) -> f64 {
 /// 目盛りと、解ききれなかった盤面の扱いは `puzsq_rating` と同じ。
 ///
 /// 手筋ごとの手数を `patterns::techniques()` の並びで読むので、幅の違うまとめ
-/// （標準の `summary`、`gates::summary`、`gates::deep_summary`）には `None` を返す。
+/// （`gates::summary`、`gates::deep_summary`、追加の手筋が出てこなかった手順の標準の `summary`）には
+/// `None` を返す。
 /// 幅が同じでも、局所の手筋を入れずに解いた手順のまとめかどうかは見分けられない。
 pub(crate) fn puzsq_rating_patterns(summary: &Summary) -> Option<f64> {
     let info = crate::patterns::techniques();
