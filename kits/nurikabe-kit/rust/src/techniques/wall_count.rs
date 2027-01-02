@@ -169,6 +169,10 @@ fn rim_cost(board: &Board, ring: &[usize], states: &[Rim], change: Option<(usize
 /// あいだには、かべが 1 マス以上ある。
 ///
 /// 弧を取るシマは、確定しているマスと弧を囲む長方形まで広がるので、(タテ + ヨコ) がそのぶん増える。
+/// 数えるのは、確定しているマスと弧を含み、シマが入りきる長方形のうちの最小(4x1 の範囲に 6 マスのシマは
+/// 入らないので、そういう弧は、シマが入りきる大きさまで広げた長方形で数える)。
+/// 「入りきる」は `Island::measure` の検査(面積と、中の使えるマスの数がシマの大きさ以上)で、
+/// 実際につながった形が作れるかまでは見ていない。余分な長方形が残っても、最小が下がるだけ。
 /// 外周を 1 周する並べ方のうち、「(タテ + ヨコ) の下限からの超過の合計 + 外周に出るかべの辺の数」の
 /// 最小を出す。これが余裕を超える並べ方は捨てられる。
 struct Arrange {
@@ -217,14 +221,33 @@ impl Arrange {
         // かべにできないマス(白と分かっているマス)
         let white: Vec<bool> = ring.iter().map(|&index| answer.get(index) == CellState::White).collect();
 
+        let mut own_cells: Vec<Vec<(i32, i32)>> = vec![Vec::new(); islands.len()];
+        for (index, i) in owner.iter().enumerate() {
+            if let Some(i) = i {
+                own_cells[*i].push(board.position(index));
+            }
+        }
         // arcs[始点] = (長さ, シマ, 超過)
         let mut arcs: Vec<Vec<(usize, usize, i32)>> = vec![Vec::new(); count];
         for (i, island) in islands.iter().enumerate() {
             // すでに外周にある自分のマスは、全部が弧に入る。
             let own_on_rim = ring.iter().filter(|&&index| owner[index] == Some(i)).count();
+            // シマが入りきる長方形(使えるマスがシマの大きさ以上ある長方形)を、(タテ + ヨコ) の小さい順に並べたもの。
+            let mut fits: Vec<((i32, i32, i32, i32), i32)> =
+                island.boxes.iter().map(|&(bounds, m)| (bounds, m.span)).collect();
+            fits.sort_by_key(|&(_, span)| span);
+            // near[外周の位置] = 確定しているマスから、そのマスまでのいちばん近い距離。
+            let near: Vec<i32> = ring
+                .iter()
+                .map(|&index| {
+                    let (x, y) = board.position(index);
+                    own_cells[i].iter().map(|&(ox, oy)| (ox - x).abs() + (oy - y).abs()).min().unwrap_or(0)
+                })
+                .collect();
             for (start, list) in arcs.iter_mut().enumerate() {
                 let mut b = own_boxes[i];
                 let (mut owned, mut cells) = (0, own_counts[i]);
+                let (mut gap, mut fit) = (i32::MAX, 0);
                 for len in 1..count {
                     let at = (start + len - 1) % count;
                     let index = ring[at];
@@ -236,12 +259,24 @@ impl Arrange {
                     } else {
                         cells += 1;
                     }
+                    // 確定しているマスと弧をつなぐには、あいだに (距離 − 1) マスが要る。
+                    gap = gap.min(near[at]);
+                    if cells + (gap - 1).max(0) > island.size {
+                        break;
+                    }
                     let (x, y) = board.position(index);
                     b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
-                    let span = b.2 - b.0 + 1 + b.3 - b.1 + 1;
+                    // シマを囲む長方形は、確定しているマスと弧を含み、シマが入りきるもの。そのうちの最小で数える。
+                    // 弧を伸ばすと囲む範囲は広がる一方なので、前に合った長方形から先だけを見ればよい。
+                    while fits.get(fit).is_some_and(|&(f, _)| f.0 > b.0 || f.1 > b.1 || f.2 < b.2 || f.3 < b.3) {
+                        fit += 1;
+                    }
+                    let Some(&(_, span)) = fits.get(fit) else {
+                        break;
+                    };
                     // つながったシマは、囲む長方形の (タテ + ヨコ − 1) マス以上ある。
-                    let over = (span - island.least).max(0);
-                    if cells > island.size || span - 1 > island.size || over > loose {
+                    let over = span - island.least;
+                    if span - 1 > island.size || over > loose {
                         break;
                     }
                     if owned == own_on_rim {
@@ -1435,6 +1470,23 @@ mod tests {
         let mut methods = AnswerMethods::new(&board, &mut answer, None);
         assert_eq!(wall_count(&mut methods), Status::Advanced);
         assert!(unknown(&answer) + 10 <= unknown(&plain), "{} と {}", unknown(&answer), unknown(&plain));
+    }
+
+    #[test]
+    fn an_arc_is_counted_with_a_box_that_holds_the_island() {
+        // 自前の 6x6。12 のシマ(数字は左から 5 列目・上から 5 行目)が、下の辺の左端の 2 マスを弧に取るとき、
+        // 数字と弧を囲む長方形は 5x2 で 10 マスしかなく、12 マスは入りきらない。
+        // 弧の費用は、数字と弧を含み、12 マスが入りきる長方形のうちの最小(タテ + ヨコ = 10)で数える。
+        let board = board_with(6, 6, &[(1, 0, 3), (2, 1, 1), (1, 3, 4), (3, 3, 1), (4, 4, 12)]);
+        assert_eq!(budget(&board), Some(28));
+        let answer = AnswerModel::new(&board);
+        assert_eq!(bounds_and_budget(&board, &answer), Some((21, 27, 28)));
+        // 数字と弧を囲む長方形だけで数えると 25。
+        assert_eq!(arranged_bound(&board, &answer), Some(26));
+        // 答え(唯一解)では予算を超えない。
+        let found = crate::search::count_solutions(&board, 2, 2_000_000);
+        assert!(!found.aborted && found.solutions.len() == 1);
+        assert!(arranged_bound(&board, &found.solutions[0]).is_some_and(|bound| bound <= 28));
     }
 
     #[test]

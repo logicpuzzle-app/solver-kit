@@ -240,7 +240,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.41.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.42.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -338,7 +338,7 @@ try {
     // Nurikabe counts lattice points: a board with no slack is solved by techniques alone.
     const nk = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurikabe.tight)})`);
     contract(nk, "nurikabe");
-    assert.equal(nk.engine, "kit"); assert.equal(nk.solutions, "1"); assert.equal(nk.difficultyVersion, 4);
+    assert.equal(nk.engine, "kit"); assert.equal(nk.solutions, "1"); assert.equal(nk.difficultyVersion, 5);
     assert.equal(nk.raw.status, "COMPLETED"); assert.equal(nk.raw.level, 4);
     assert.equal(nk.raw.lattice_slack, 0); assert.ok(nk.raw.lattice_cells > 0);
     const nkHidden = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurikabe.hidden)})`);
