@@ -83,6 +83,27 @@ fn run(args: &[String]) -> Result<i32, String> {
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(SolveOptions::default().wall_count_trial_room),
                     wall_count_arrange: !args.iter().any(|a| a == "--no-rim-arrange"),
+                    split_depth: if args.iter().any(|a| a == "--no-split") {
+                        0
+                    } else {
+                        args.iter()
+                            .position(|a| a == "--split-depth")
+                            .and_then(|i| args.get(i + 1))
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(SolveOptions::default().split_depth)
+                    },
+                    split_room: args
+                        .iter()
+                        .position(|a| a == "--split-room")
+                        .and_then(|i| args.get(i + 1))
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(SolveOptions::default().split_room),
+                    split_limit: args
+                        .iter()
+                        .position(|a| a == "--split-limit")
+                        .and_then(|i| args.get(i + 1))
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(SolveOptions::default().split_limit),
                     ..SolveOptions::default()
             };
             let outcome = run_all(&board, opts);
@@ -145,6 +166,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 outcome.stats.nested_deductions,
                 outcome.stats.shallow_unknown
             );
+            println!("SPLIT {}", outcome.stats.split_branches);
             println!("UNKNOWN {}", outcome.answer.unknown_count());
             let mut counts: Vec<_> = outcome.recorder.counts.iter().collect();
             counts.sort_by_key(|(reason, _)| *reason);

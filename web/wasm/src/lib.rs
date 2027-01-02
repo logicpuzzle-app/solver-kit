@@ -823,6 +823,8 @@ struct NurikabeResult {
     wall_count_slack: Option<i32>,
     /// かべの数の勘定で確定したマスの数
     wall_count_cells: i32,
+    /// 余裕の割り振り(かべの数の余裕をどのシマが使うかの場合分け)で調べた枝の数
+    split_branches: i32,
     /// puzsq 1〜5 スケールの推定 ×100(唯一解でないときは None)
     rating_hundredths: Option<i32>,
     difficulty_version: u32,
@@ -919,6 +921,7 @@ fn solve_nurikabe(input: &str) -> Result<String, String> {
         lattice_cells,
         wall_count_slack: nurikabe_kit::techniques::wall_count::root_slack(&board),
         wall_count_cells,
+        split_branches: outcome.stats.split_branches,
         // 「一意でないと分かった」ときだけ評価を伏せる。数えきれなかった(`?`)のは
         // 複数あるという証拠ではないので、評価は出す(CLI と同じ規則)。
         rating_hundredths: (solutions != "2+" && solutions != "0").then(|| nk_rating(score)),

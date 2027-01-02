@@ -915,10 +915,13 @@ fn analyse(board: &Board, answer: &AnswerModel, arranging: bool) -> Result<Optio
     };
     let own_boxes: Vec<(i32, i32, i32, i32)> =
         sets.iter().map(|(own, _)| bounds_of(&mut own.iter().copied())).collect();
+    // 余裕の割り振り(`solver` の `split_search`)が置いた下限・上限があれば、それも使う。
+    let limits: Vec<(i32, i32)> = (0..clues.len()).map(|i| answer.span_limits(i)).collect();
     let floors: Vec<i32> = own_boxes
         .iter()
         .zip(&clues)
-        .map(|(b, &(_, size))| smallest_span(size).max(b.2 - b.0 + 1 + b.3 - b.1 + 1))
+        .zip(&limits)
+        .map(|((b, &(_, size)), &(floor, _))| smallest_span(size).max(b.2 - b.0 + 1 + b.3 - b.1 + 1).max(floor))
         .collect();
     // どのシマも下限ちょうどに収まったとしたときの余裕。本当の余裕はこれ以下なので、
     // シマ i の長方形は (下限 + この余裕) までを調べれば足りる。
@@ -960,10 +963,14 @@ fn analyse(board: &Board, answer: &AnswerModel, arranging: bool) -> Result<Optio
         island.row_lines = Lines::new((0..board.rows).map(|y| island.row_terms(board, y, None)).collect());
         island.col_lines = Lines::new((0..board.cols).map(|x| island.col_terms(board, x, None)).collect());
         let mut found = Vec::new();
-        island.each_box(floors[i] + loose_room, |bounds| {
+        let (floor, cap) = (floors[i], limits[i].1);
+        island.each_box((floor + loose_room).min(cap), |bounds| {
             boxes += 1;
-            if let Some(m) = island.measure(board, bounds, None) {
-                found.push((bounds, m));
+            // シマを囲む長方形そのものは下限以上なので、それより小さい長方形は候補にしない。
+            if bounds.2 - bounds.0 + 1 + bounds.3 - bounds.1 + 1 >= floor {
+                if let Some(m) = island.measure(board, bounds, None) {
+                    found.push((bounds, m));
+                }
             }
             boxes <= BOX_LIMIT
         });
@@ -1083,6 +1090,16 @@ pub fn rooms(board: &Board, answer: &AnswerModel, arranging: bool) -> Option<(i3
     }
     let analysis = analyse(board, answer, arranging).ok()??;
     Some((analysis.arranged_room(), analysis.hug_room))
+}
+
+/// 余裕の割り振り用: シマごとの長方形の下限と、長方形の下限で見た余裕(外周の並べ方も入れたもの)。
+/// この手筋を回さない盤面では `Ok(None)`、すでに破綻していれば `Err`。
+pub(crate) fn span_floors(board: &Board, answer: &AnswerModel, arranging: bool) -> Result<Option<(Vec<i32>, i32)>, ()> {
+    if !root_slack(board).is_some_and(|slack| slack < ROOT_SLACK_LIMIT) {
+        return Ok(None);
+    }
+    Ok(analyse(board, answer, arranging)?
+        .map(|analysis| (analysis.islands.iter().map(|island| island.least).collect(), analysis.arranged_room())))
 }
 
 /// いまの盤面での勘定の中身。確認用。
@@ -1642,6 +1659,43 @@ mod tests {
                     fired += 1;
                 }
                 checked += 1;
+
+                // シマを囲む長方形の本当の (タテ + ヨコ) を下限・上限に置いても、確定は答えに合う。
+                let mut limited = before.clone();
+                for (i, &(clue, _)) in board.clue_cells().iter().enumerate() {
+                    let mut seen = vec![false; n];
+                    let mut stack = vec![clue];
+                    seen[clue] = true;
+                    let mut b = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+                    while let Some(cell) = stack.pop() {
+                        let (x, y) = board.position(cell);
+                        b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+                        for near in board.neighbours(cell) {
+                            if white[near] && !seen[near] {
+                                seen[near] = true;
+                                stack.push(near);
+                            }
+                        }
+                    }
+                    let span = b.2 - b.0 + 1 + b.3 - b.1 + 1;
+                    limited.raise_span_floor(i, span);
+                    limited.lower_span_cap(i, span);
+                }
+                let mut methods = AnswerMethods::new(&board, &mut limited, None);
+                let status = wall_count(&mut methods);
+                assert_ne!(status, Status::Broken, "{cols}x{rows} {white:?} {:?}", before.cells());
+                for index in 0..n {
+                    if !limited.is_unknown(index) {
+                        assert_eq!(limited.get(index), full.get(index), "{cols}x{rows} マス {index} {white:?}");
+                    }
+                }
+                // 上限 1 を置くと破綻する(いちばん小さい 1×1 の長方形でも タテ + ヨコ は 2)。
+                let mut wrong = before.clone();
+                wrong.lower_span_cap(0, 1);
+                let mut methods = AnswerMethods::new(&board, &mut wrong, None);
+                if root_slack(&board).is_some_and(|slack| slack < ROOT_SLACK_LIMIT) {
+                    assert_eq!(wall_count(&mut methods), Status::Broken, "{cols}x{rows} {white:?}");
+                }
             }
         }
         assert!(checked > 2_000, "正しい盤面が {checked} 個しか作れなかった");

@@ -176,9 +176,26 @@ pub struct SolveOptions {
     /// 1 回が重い手筋なので、余裕が大きい盤面で回すと時間だけかかる。余裕 20 未満で手筋だけでは
     /// 解けない 121 問(1 問 90 秒)で測ると、完解は しきい 4 で 110、7 で 114、それ以上でも 114。
     /// 合計時間は 371 秒・633 秒・788 秒(制限なし)。仮置きで回さないと 95 問。
+    ///
+    /// 余裕の割り振り(`split_search`)の中の浅い仮置きには、このしきいと `wall_count_in_trial` は
+    /// 掛からない。そこでは置いた下限・上限を効かせるために、いつも勘定を回す。
     pub wall_count_trial_room: i32,
     /// かべの数の勘定で、外周の並べ方(外周を 1 周してシマの弧とかべを並べる下限)を使う。
     pub wall_count_arrange: bool,
+    /// 余裕の割り振り(`split_search`)を、入れ子の仮置きのこの深さの前に回す。0 なら使わない。
+    ///
+    /// 進んだときの段階は、その深さの入れ子の仮置きと同じに数える。既定は 2(深さ 1 の入れ子でも
+    /// 進まなかったときだけ)。1 にすると、深さ 1 の入れ子で 1 秒かからずに解ける問題でも先に
+    /// 割り振りを回すことになり、数秒ずつ遅くなった(コーパスで割り振りが回る 31 問の合計が
+    /// 313 秒 → 342 秒。2 なら 10 問でしか回らず、293 秒)。
+    pub split_depth: i32,
+    /// 余裕の割り振りを回すのは、その時点の余裕(長方形の下限で見たもの)が 1 以上、この値以下のときだけ。
+    ///
+    /// 余裕が大きいと場合の数が増えるだけなので、仮置きの中でかべの数の勘定を回す条件と同じ 7 にしてある
+    /// (コーパスでは 7・12・19 で結果が同じ。余裕が 8 以上で深さ 1 の入れ子が止まる問題がない)。
+    pub split_room: i32,
+    /// 余裕の割り振りで調べる枝の数の上限(1 問の合計)。
+    pub split_limit: usize,
 }
 
 impl Default for SolveOptions {
@@ -194,6 +211,9 @@ impl Default for SolveOptions {
             wall_count_in_trial: true,
             wall_count_trial_room: 7,
             wall_count_arrange: true,
+            split_depth: 2,
+            split_room: 7,
+            split_limit: 600,
         }
     }
 }
@@ -218,6 +238,8 @@ pub struct TrialStats {
     /// 決まってしまうが、これは申告★1〜5 で中央値 0 / 6 / 39 / 68 / 94 と分離する。
     /// 完解した問題では 0(仮置きなしで解けた)か、仮置きが要った量そのものになる。
     pub pure_unknown: i32,
+    /// 余裕の割り振りで調べた枝の数(打ち切った回や、進まなかった回のぶんも含む努力量)。
+    pub split_branches: i32,
 }
 
 /// 解くのに要った読みの段階。1〜4 は手筋の段階、5 は浅い仮置き、6 以降は入れ子の仮置き、
@@ -421,6 +443,97 @@ fn try_solve(
     Status::Stopped
 }
 
+/// 余裕の割り振りを調べた結果。
+enum Split {
+    /// この仮定のもとでは解がない。
+    Broken,
+    /// この仮定のもとでは、解はこれ 1 つ。
+    Solved(AnswerModel),
+    /// 解が 2 つ以上ある。
+    Many,
+    /// 決めきれなかった。中身は、この仮定のもとで必ず成り立つところまで進めた盤面。
+    Open(AnswerModel),
+}
+
+/// 余裕の割り振り。
+///
+/// かべの数の勘定の余裕は、シマを囲む長方形が下限より大きいぶんと、外周のかべ・かべの輪・
+/// シマのへこみに使われる。どのシマが余裕を使うかが決まらないと勘定が止まるので、場合に分ける。
+/// まだ決めていないシマを 1 つ選び(大きいシマから)、囲む長方形の (タテ + ヨコ) が
+/// 「いまの下限ちょうど」か「それより大きい」かに分けて、それぞれで手筋と浅い仮置きを回す。
+/// 2 つの場合で漏れがないので、片方が破綻すれば他方が成り立つ。全部の枝を調べて解が
+/// 1 つだけ残れば、それが答え。
+///
+/// 大きい側は長方形の下限で見た余裕を 1 減らすが、外周の並べ方まで入れた余裕
+/// (`arranged_room`)は、下限を上げたぶん弧の費用が減って変わらないことがある。
+/// 深さは余裕だけでは決まらないので、止まることは `budget`(残りの枝の数)で保証する。
+/// 使い切ったら、そこから先は調べない(決めきれなかった扱い)。
+fn split_search(
+    board: &Board,
+    mut model: AnswerModel,
+    stats: &mut TrialStats,
+    fast: &[Technique],
+    arranging: bool,
+    budget: &mut usize,
+) -> Split {
+    if *budget == 0 {
+        return Split::Open(model);
+    }
+    *budget -= 1;
+    stats.split_branches += 1;
+    let (status, _) = propagate_trial(board, &mut model, 1, stats, None, fast);
+    if status == Status::Broken {
+        return Split::Broken;
+    }
+    if model.is_complete() {
+        return if validate_solution(board, &model).is_empty() {
+            Split::Solved(model)
+        } else {
+            Split::Broken
+        };
+    }
+    let (floors, room) = match crate::techniques::wall_count::span_floors(board, &model, arranging) {
+        Err(()) => return Split::Broken,
+        Ok(None) => return Split::Open(model),
+        Ok(Some(found)) => found,
+    };
+    if room <= 0 {
+        // 外周の並べ方まで入れた余裕がない。ここから分けても勘定が締まる見込みが薄いので、やめる。
+        // (余裕 0 でも、弧の費用に数えたぶんだけシマが下限より大きいことはある。分ける場合が
+        // 尽きたという意味ではないので、決めきれなかった扱いにする。)
+        return Split::Open(model);
+    }
+    let clues = board.clue_cells();
+    let pick = (0..floors.len())
+        .filter(|&i| model.span_limits(i).1 > floors[i])
+        .max_by_key(|&i| (clues[i].1, std::cmp::Reverse(i)));
+    let Some(i) = pick else {
+        return Split::Open(model);
+    };
+    // 余裕を減らす側(下限より大きい)を先に。つながったシマは、囲む長方形の
+    // (タテ + ヨコ − 1) マス以上あるので、それを超える長方形は調べるまでもない。
+    let first = if floors[i] > clues[i].1 {
+        Split::Broken
+    } else {
+        let mut loose = model.clone_for_trial();
+        loose.raise_span_floor(i, floors[i] + 1);
+        split_search(board, loose, stats, fast, arranging, budget)
+    };
+    if matches!(first, Split::Many) {
+        return Split::Many;
+    }
+    let mut tight = model.clone_for_trial();
+    tight.lower_span_cap(i, floors[i]);
+    let second = split_search(board, tight, stats, fast, arranging, budget);
+    match (first, second) {
+        (Split::Many, _) | (_, Split::Many) | (Split::Solved(_), Split::Solved(_)) => Split::Many,
+        // 片方が破綻すれば、他方の仮定はこの場合でも成り立つ。
+        (Split::Broken, other) | (other, Split::Broken) => other,
+        // どちらも残った。ここまでに分かったことだけを返す。
+        (Split::Open(_), _) | (_, Split::Open(_)) => Split::Open(model),
+    }
+}
+
 /// 手筋を 1 巡する。名前つきの一覧(`trace` 用)。
 pub fn technique_list() -> Vec<(&'static str, Technique)> {
     vec![
@@ -476,6 +589,10 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
     let mut stats = TrialStats::default();
     let mut stalled = false;
     let mut deep_stalled = false;
+    // 余裕の割り振りが進まなかったときの余裕。これより減るまで回し直さない。
+    let mut split_stalled_room = i32::MAX;
+    // 余裕の割り振りで、あと調べてよい枝の数。
+    let mut split_budget = options.split_limit;
     // 安い段階から始めて、止まったら 1 段ずつ上げる。
     // 到達した最大の段階が「その問題に要った読みの深さ」になる。
     // 易しい問題では重い手筋を一度も回さずに済むので、速度の面でも得。
@@ -564,6 +681,45 @@ pub fn run_all(board: &Board, options: SolveOptions) -> SolveOutcome {
         // 「最低どの深さが要ったか」をそのまま段階として残すため。
         let mut advanced = false;
         for depth in 1..=options.trial_depth {
+            // 余裕の割り振り。余裕が小さい盤面でだけ回す。進まなかったら、余裕が減るまで回し直さない。
+            if counting && depth == options.split_depth {
+                let room = crate::techniques::wall_count::rooms(board, &answer, options.wall_count_arrange)
+                    .map_or(i32::MAX, |(room, _)| room);
+                if room >= 1 && room <= options.split_room && room < split_stalled_room && split_budget > 0 {
+                    let found = split_search(
+                        board,
+                        answer.clone_for_trial(),
+                        &mut stats,
+                        &fast,
+                        options.wall_count_arrange,
+                        &mut split_budget,
+                    );
+                    match found {
+                        Split::Broken => {
+                            level = level.max(level_for_depth(depth));
+                            broken = true;
+                            advanced = true;
+                            break;
+                        }
+                        Split::Solved(model) | Split::Open(model) => {
+                            let moved = model.unknown_count() < answer.unknown_count();
+                            // 分かった下限・上限だけでも取り込む(かべの数の勘定が使う)。
+                            if moved || !model.same_span_limits(&answer) {
+                                answer = model;
+                            }
+                            if moved {
+                                level = level.max(level_for_depth(depth));
+                                advanced = true;
+                                break;
+                            }
+                            split_stalled_room =
+                                crate::techniques::wall_count::rooms(board, &answer, options.wall_count_arrange)
+                                    .map_or(0, |(room, _)| room);
+                        }
+                        Split::Many => split_stalled_room = 0,
+                    }
+                }
+            }
             // 段階を上げるのは、その深さで実際に進んだときだけ。
             // 試しただけで上げると、解けなかった問題の段階が一律に最大値になる。
             match try_solve(board, &mut answer, &mut stats, depth, None, trial_fast) {
@@ -734,6 +890,150 @@ mod tests {
             assert_eq!(slow.status, SolveStatus::Completed, "{code}");
             assert_eq!(slow.answer.cells(), with.answer.cells(), "{code}");
         }
+    }
+
+    /// 乱数で作った正しい盤面(白を多めにして、かべの数の勘定が働くようにしたもの)と、その答え。
+    fn random_valid_board(next: &mut impl FnMut() -> u64, cols: i32, rows: i32) -> Option<(Board, Vec<bool>)> {
+        let n = (cols * rows) as usize;
+        let bits = next();
+        let white: Vec<bool> = (0..n).map(|i| (bits >> (2 * i)) & 3 != 0).collect();
+        let shape = Board::new(cols, rows, vec![crate::board::NO_CLUE; n]).unwrap();
+        let mut clues = vec![crate::board::NO_CLUE; n];
+        let mut seen = vec![false; n];
+        for start in 0..n {
+            if !white[start] || seen[start] {
+                continue;
+            }
+            let mut stack = vec![start];
+            let mut cells = Vec::new();
+            seen[start] = true;
+            while let Some(cell) = stack.pop() {
+                cells.push(cell);
+                for near in shape.neighbours(cell) {
+                    if white[near] && !seen[near] {
+                        seen[near] = true;
+                        stack.push(near);
+                    }
+                }
+            }
+            clues[cells[(next() % cells.len() as u64) as usize]] = cells.len() as i32;
+        }
+        let board = Board::new(cols, rows, clues).ok()?;
+        let mut full = AnswerModel::new(&board);
+        for (index, &is_white) in white.iter().enumerate() {
+            full.set(index, if is_white { CellState::White } else { CellState::Black }).ok()?;
+        }
+        validate_solution(&board, &full).is_empty().then_some((board, white))
+    }
+
+    /// 自前の盤面(数字を乱数で置き、唯一解と確かめたもの)。浅い仮置きで止まり、そこで余裕が 7 以下。
+    const SPLIT_BOARDS: [&str; 3] = ["nurikabe/6/6/6i3u5m8m", "nurikabe/6/6/ibn2x2g8h", "nurikabe/7/7/n7nch8r6u"];
+
+    #[test]
+    fn the_slack_split_runs_inside_the_solver() {
+        for code in SPLIT_BOARDS {
+            let board = decode_url(code).unwrap();
+            let found = crate::search::count_solutions(&board, 2, 20_000_000);
+            assert!(!found.aborted && found.solutions.len() == 1, "{code}");
+            // 浅い仮置きの次に回す設定では、割り振りが回って完解する。
+            let early = run_all(
+                &board,
+                SolveOptions {
+                    split_depth: 1,
+                    ..SolveOptions::default()
+                },
+            );
+            assert_eq!(early.status, SolveStatus::Completed, "{code}");
+            assert!(early.stats.split_branches > 0, "{code}");
+            assert_eq!(early.level, level_for_depth(1), "{code}");
+            assert_eq!(early.answer.cells(), found.solutions[0].cells(), "{code}");
+            // 既定(深さ 1 の入れ子で進まなかったときだけ)では回らず、答えは同じ。
+            let default = run_all(&board, SolveOptions::default());
+            assert_eq!(default.status, SolveStatus::Completed, "{code}");
+            assert_eq!(default.stats.split_branches, 0, "{code}");
+            assert_eq!(default.answer.cells(), found.solutions[0].cells(), "{code}");
+            // 枝の数の上限を使い切ったら、そこで止めて入れ子の仮置きに進む。
+            let capped = run_all(
+                &board,
+                SolveOptions {
+                    split_depth: 1,
+                    split_limit: 1,
+                    ..SolveOptions::default()
+                },
+            );
+            assert_eq!(capped.status, SolveStatus::Completed, "{code}");
+            assert_eq!(capped.stats.split_branches, 1, "{code}");
+            assert_eq!(capped.answer.cells(), found.solutions[0].cells(), "{code}");
+        }
+    }
+
+    /// 余裕の割り振りを、何も置いていない盤面から直接回す。結果が探索の答えと食い違わないこと。
+    #[test]
+    fn the_slack_split_agrees_with_the_search() {
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut fast = FAST_TECHNIQUES.to_vec();
+        fast.push(lattice);
+        fast.push(wall_count);
+        let (mut solved, mut open, mut many, mut branched) = (0, 0, 0, 0);
+        for round in 0..6_000 {
+            let cols = 3 + (round % 4) as i32;
+            let rows = 3 + ((round / 4) % 3) as i32;
+            let Some((board, white)) = random_valid_board(&mut next, cols, rows) else {
+                continue;
+            };
+            if !crate::techniques::wall_count::root_slack(&board)
+                .is_some_and(|slack| slack < crate::techniques::wall_count::ROOT_SLACK_LIMIT)
+            {
+                continue;
+            }
+            let found = crate::search::count_solutions(&board, 2, 200_000);
+            if found.aborted {
+                continue; // 検算の探索が終わらない盤面(大きいシマが 1 つだけ、など)
+            }
+            assert!(!found.solutions.is_empty(), "{cols}x{rows} {white:?}");
+            let unique = found.solutions.len() == 1;
+            let mut stats = TrialStats::default();
+            let mut budget = 500;
+            let result = split_search(&board, AnswerModel::new(&board), &mut stats, &fast, true, &mut budget);
+            if stats.split_branches > 1 {
+                branched += 1;
+            }
+            match result {
+                Split::Broken => panic!("正しい盤面が破綻と判定された: {cols}x{rows} {white:?}"),
+                Split::Solved(model) => {
+                    assert!(unique, "解が複数ある盤面を解ききった: {cols}x{rows} {white:?}");
+                    assert_eq!(model.cells(), found.solutions[0].cells(), "{cols}x{rows} {white:?}");
+                    solved += 1;
+                }
+                Split::Many => {
+                    assert!(!unique, "唯一解の盤面で解が複数と判定された: {cols}x{rows} {white:?}");
+                    many += 1;
+                }
+                Split::Open(model) => {
+                    // 決まったマスは、どの解とも合う。
+                    for solution in &found.solutions {
+                        for index in 0..board.cell_count() {
+                            if !model.is_unknown(index) {
+                                assert_eq!(model.get(index), solution.get(index), "{cols}x{rows} マス {index} {white:?}");
+                            }
+                        }
+                    }
+                    open += 1;
+                }
+            }
+        }
+        // 乱数の盤面は解が複数のものが多く、その大半は「決めきれなかった」で終わる。
+        // (検算の探索は解を 2 つまでしか出さないので、`Open` の確定は見つかった解とだけ比べている。)
+        assert!(solved > 20, "解ききった盤面が {solved} 個しかない");
+        assert!(branched > 300, "場合に分けた盤面が {branched} 個しかない");
+        assert!(open > 300, "決めきれなかった盤面が {open} 個しかない");
+        assert!(many > 0, "解が複数と判定された盤面がない");
     }
 
     #[test]

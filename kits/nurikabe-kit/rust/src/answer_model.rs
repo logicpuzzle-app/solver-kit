@@ -14,6 +14,11 @@ pub enum CellState {
 #[derive(Clone, Debug)]
 pub struct AnswerModel {
     cells: Vec<CellState>,
+    /// シマごと(数字マスの並び順)の、シマを囲む長方形の (タテ + ヨコ) の下限と上限。
+    ///
+    /// 余裕の割り振り(`solver` の `split_search`)が置く仮定で、かべの数の勘定が読む。
+    /// 何も置いていなければ (0, `i32::MAX`)。
+    spans: Vec<(i32, i32)>,
 }
 
 impl AnswerModel {
@@ -23,7 +28,28 @@ impl AnswerModel {
         for (index, _) in board.clue_cells() {
             cells[index] = CellState::White;
         }
-        Self { cells }
+        let spans = vec![(0, i32::MAX); board.clue_cells().len()];
+        Self { cells, spans }
+    }
+
+    /// シマ `i` を囲む長方形の (タテ + ヨコ) の (下限, 上限)。
+    pub fn span_limits(&self, i: usize) -> (i32, i32) {
+        self.spans[i]
+    }
+
+    /// シマ `i` を囲む長方形の (タテ + ヨコ) は `floor` 以上、と置く。
+    pub fn raise_span_floor(&mut self, i: usize, floor: i32) {
+        self.spans[i].0 = self.spans[i].0.max(floor);
+    }
+
+    /// シマ `i` を囲む長方形の (タテ + ヨコ) は `cap` 以下、と置く。
+    pub fn lower_span_cap(&mut self, i: usize, cap: i32) {
+        self.spans[i].1 = self.spans[i].1.min(cap);
+    }
+
+    /// どのシマの下限・上限も `other` と同じか。
+    pub fn same_span_limits(&self, other: &Self) -> bool {
+        self.spans == other.spans
     }
 
     pub fn cells(&self) -> &[CellState] {

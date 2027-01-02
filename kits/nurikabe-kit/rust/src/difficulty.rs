@@ -74,6 +74,7 @@ pub fn technique_work(outcome: &SolveOutcome) -> i32 {
         + PURE_UNKNOWN_WEIGHT * outcome.stats.pure_unknown
         + NESTED_TRIAL_COST * outcome.stats.nested_deductions
         + SHALLOW_UNKNOWN_WEIGHT * outcome.stats.shallow_unknown
+        + NESTED_TRIAL_COST * outcome.stats.split_branches
 }
 
 /// 表示・較正に使う難易度。
@@ -92,11 +93,11 @@ pub fn difficulty(outcome: &SolveOutcome) -> i32 {
 }
 
 /// 難易度モデルの版。手筋セットやレーティングのアンカーを変えたら上げる。
-pub const DIFFICULTY_VERSION: u32 = 5;
+pub const DIFFICULTY_VERSION: u32 = 6;
 
 /// DP → puzsq の 1〜5 スケール(×100)の補間アンカー。
 ///
-/// 較正(2027-01-02、puzsq 1,225 問、仮置きの深さ 2、外周の並べ方で弧の費用をシマが入りきる長方形で数える版 = モデル v5)。1.5〜3.5 の境界は
+/// 較正(2027-01-02、puzsq 1,226 問、仮置きの深さ 2、余裕の割り振りを入れた版 = モデル v6)。1.5〜3.5 の境界は
 /// 「四捨五入で申告と一致する数を最大化する単調な境界」を区間 DP で求めたもの。
 /// 4.5 は段階 8(手筋も仮置きも尽きた)の開始点に構造的に固定。上端 5.49 はその段階の最大値。
 ///
@@ -117,6 +118,7 @@ pub const DIFFICULTY_VERSION: u32 = 5;
 /// v3 は固定で完全一致 57.9%(★5 は 8/28。かべの数の勘定で解けるようになった★5 が 5 問ある)。
 /// v4 は固定で完全一致 57.5%(外周の並べ方で解けるようになった★5 がさらに増え、★5 を拾える数は減る)。
 /// v5 は固定で完全一致 57.4%(解ける問題が 6 問増えた。境界は v4 と同じ位置)。
+/// v6 は固定で完全一致 57.4%(余裕の割り振りで解ける問題が 1 問増えた。境界は v5 と同じ位置で、動いたのは段階 7・8 の中の 5 点)。
 ///
 /// 表は `rating_anchors.py` が作る。
 const PUZSQ_RATING_POINTS: [(i32, i32); 51] = [
@@ -156,17 +158,17 @@ const PUZSQ_RATING_POINTS: [(i32, i32); 51] = [
     (5_011_570, 380),
     (6_005_186, 390),
     (6_006_884, 400),
-    (6_008_011, 410),
-    (6_010_559, 420),
-    (6_014_374, 430),
-    (6_022_373, 440),
+    (6_008_050, 410),
+    (6_010_889, 420),
+    (6_015_327, 430),
+    (6_025_412, 440),
     (7_000_000, 450),
     (7_009_684, 459),
     (7_011_580, 469),
     (7_015_257, 479),
     (7_016_618, 489),
     (7_021_748, 499),
-    (7_028_164, 509),
+    (7_029_043, 509),
     (7_031_598, 519),
     (7_038_514, 529),
     (7_059_592, 539),
@@ -236,6 +238,13 @@ pub fn format_breakdown(outcome: &SolveOutcome) -> String {
         outcome.stats.nested_deductions,
         NESTED_TRIAL_COST * outcome.stats.nested_deductions
     ));
+    if outcome.stats.split_branches > 0 {
+        out.push_str(&format!(
+            "  余裕の割り振り\t{} 枝\tweight {NESTED_TRIAL_COST}\tsubtotal {}\n",
+            outcome.stats.split_branches,
+            NESTED_TRIAL_COST * outcome.stats.split_branches
+        ));
+    }
     out
 }
 
@@ -244,6 +253,29 @@ mod tests {
     use super::*;
     use crate::puzzlink::decode_url;
     use crate::solver::{run_all, SolveOptions};
+
+    /// 内訳の小計を足すと手間になる(余裕の割り振りの枝も内訳に出る)。自前の盤面。
+    #[test]
+    fn the_breakdown_adds_up_to_the_work() {
+        let board = decode_url("nurikabe/6/6/6i3u5m8m").unwrap();
+        for split_depth in [1, 2] {
+            let outcome = run_all(
+                &board,
+                SolveOptions {
+                    split_depth,
+                    ..SolveOptions::default()
+                },
+            );
+            assert_eq!(outcome.stats.split_branches > 0, split_depth == 1);
+            let text = format_breakdown(&outcome);
+            assert_eq!(text.contains("余裕の割り振り"), split_depth == 1);
+            let total: i32 = text
+                .lines()
+                .filter_map(|line| line.rsplit_once("subtotal ").map(|(_, value)| value.parse::<i32>().unwrap()))
+                .sum();
+            assert_eq!(total, technique_work(&outcome));
+        }
+    }
 
     #[test]
     fn a_solved_puzzle_stays_below_the_unfinished_scale() {

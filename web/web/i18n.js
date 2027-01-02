@@ -664,6 +664,10 @@ export const I18N = {
     "ja": "かべの数の勘定で決まったマス",
     "en": "Cells decided by wall counting"
   },
+  "split_branches": {
+    "ja": "余裕の割り振りで調べた場合の数",
+    "en": "Cases tried when splitting the slack"
+  },
   "hardest_technique": {
     "ja": "最高手筋: {name}",
     "en": "Hardest technique: {name}"
@@ -727,6 +731,7 @@ export const I18N = {
   "shikaku": {"ja": "四角に切れ", "en": "Shikaku"},
   "shikaku_calibration": {"ja": "418 問", "en": "418 puzzles"},
   "shikaku_too_large": {"ja": "盤面が大きすぎます（四角に切れは 65,536 マスまで）", "en": "Board too large (Shikaku supports up to 65,536 cells)"},
+  "news_nurikabe_slack_split": {"ja": "ぬりかべの難易度推定で、かべの数の余裕をどのシマが使うかを場合に分けて調べるようになりました。かべが少なく、仮置きを重ねても進まなかった問題の一部が解けます。", "en": "Nurikabe ratings now split the cases of which islands use up the spare walls. Some puzzles with few walls that nested trials could not finish are now solved."},
   "news_nurikabe_arc_fit": {"ja": "ぬりかべの難易度推定で、かべの数を数える解き方の精度を上げました。解ける問題が少し増え、一部の問題で推定が変わります。", "en": "Nurikabe ratings now count walls more tightly. A few more puzzles are solved, and some ratings change."},
   "news_nurikabe_rim_arrange": {"ja": "ぬりかべの難易度推定で、かべの数を数える解き方が、外周でのシマの並び方も数えるようになりました。数字が外周から離れている問題で、手筋で解ける問題が増えました。", "en": "Nurikabe ratings now also count how the islands line up around the rim when counting walls. More puzzles whose clues sit away from the rim are solved by techniques alone."},
   "news_nurimisaki_patterns": {"ja": "ぬりみさきの手順に、角の岬の配置や③の正方形などの手筋が加わりました（mukki さん作）。手筋だけで解ける問題が増え、難易度推定もこの手順に合わせました。", "en": "Nurimisaki steps now use more named techniques, such as cape patterns around a corner and squares of threes (by mukki). More puzzles are solved by techniques alone, and the ratings follow the new steps."},

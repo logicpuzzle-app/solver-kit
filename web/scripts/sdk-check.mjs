@@ -240,7 +240,7 @@ try {
     ` });
     await send("Page.navigate", { url: host + "?sdk=" + encodeURIComponent(base + "sdk/v1/index.js") });
     await until("window.sdk");
-    assert.equal(await evaluate("sdk.VERSION"), "1.42.0");
+    assert.equal(await evaluate("sdk.VERSION"), "1.43.0");
     assert.deepEqual(await evaluate("Object.keys(sdk).sort()"), ["VERSION", "renderAnswer", "solve", "supportedKind"]);
     await evaluate("window.renderResults={};document.body.style.cssText='background:#171717;color:#fff;font-family:serif;font-weight:900'");
     const urls = [...Object.values(sampleFixtures.kit), ...sampleFixtures.numlin];
@@ -338,7 +338,7 @@ try {
     // Nurikabe counts lattice points: a board with no slack is solved by techniques alone.
     const nk = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurikabe.tight)})`);
     contract(nk, "nurikabe");
-    assert.equal(nk.engine, "kit"); assert.equal(nk.solutions, "1"); assert.equal(nk.difficultyVersion, 5);
+    assert.equal(nk.engine, "kit"); assert.equal(nk.solutions, "1"); assert.equal(nk.difficultyVersion, 6);
     assert.equal(nk.raw.status, "COMPLETED"); assert.equal(nk.raw.level, 4);
     assert.equal(nk.raw.lattice_slack, 0); assert.ok(nk.raw.lattice_cells > 0);
     const nkHidden = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.nurikabe.hidden)})`);
@@ -354,6 +354,8 @@ try {
     contract(nkRim, "nurikabe");
     assert.equal(nkRim.solutions, "1"); assert.equal(nkRim.raw.status, "COMPLETED"); assert.equal(nkRim.raw.level, 4);
     assert.equal(nkRim.raw.wall_count_slack, 6); assert.ok(nkRim.raw.wall_count_cells > 0);
+    // Splitting the slack only runs when nested trials stall, so these boards never reach it.
+    assert.equal(nk.raw.split_branches, 0); assert.equal(nkRim.raw.split_branches, 0);
     // Hashiwokakero uses the kit for a unique solution, with the same result for all URL aliases.
     const sb = await evaluate("renderResults.star_battle");
     const sb2 = await evaluate(`sdk.solve(${JSON.stringify(sampleFixtures.starbattle.k2)})`);
